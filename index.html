@@ -11,14 +11,93 @@
       background: #1a1c1e;
       overflow: hidden;
     }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    #toolbar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 36px;
+      padding: 0 8px;
+      background: #101214;
+      border-bottom: 1px solid #2e3136;
+    }
+    #toolbar button {
+      appearance: none;
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #b7b2aa;
+      cursor: pointer;
+    }
+    #toolbar button:hover,
+    #toolbar button[aria-pressed="true"] {
+      background: #2e3238;
+      color: #f6f3ee;
+    }
+    #toolbar button:focus-visible {
+      outline: 2px solid #f6f3ee;
+      outline-offset: 1px;
+    }
+    #toolbar svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+    #tabs {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      align-items: center;
+      padding: 8px 12px;
+      background: #141618;
+      border-bottom: 1px solid #2e3136;
+    }
+    #tabs button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #b7b2aa;
+      font: 600 14px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    #tabs button:hover {
+      color: #f6f3ee;
+    }
+    #tabs button[aria-pressed="true"] {
+      background: #2e3238;
+      color: #f6f3ee;
+    }
+    #tabs button:focus-visible {
+      outline: 2px solid #f6f3ee;
+      outline-offset: 1px;
+    }
+    #view {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
     canvas {
+      position: absolute;
+      inset: 0;
       display: block;
       width: 100%;
       height: 100%;
       touch-action: none;
     }
     #nameplate {
-      position: fixed;
+      position: absolute;
       left: 20px;
       bottom: 18px;
       margin: 0;
@@ -30,25 +109,185 @@
       display: none;
     }
     #hint {
-      position: fixed;
-      top: 16px;
-      right: 18px;
-      margin: 0;
+      flex: 1 1 16rem;
+      margin: 0 0 0 auto;
       color: #b7b2aa;
       font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
       text-align: right;
       pointer-events: none;
     }
+    #hint span {
+      white-space: nowrap;
+    }
     #status {
-      position: fixed;
+      position: absolute;
       left: 20px;
       top: 16px;
       margin: 0;
+      max-width: 36rem;
       color: #f0c2b0;
       font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
     }
     #status:empty {
       display: none;
+    }
+    #menu {
+      position: fixed;
+      z-index: 5;
+      min-width: 11.5rem;
+      margin: 0;
+      padding: 4px;
+      background: #141618;
+      border: 1px solid #2e3136;
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    #menu[hidden] {
+      display: none;
+    }
+    #menu button {
+      display: block;
+      width: 100%;
+      margin: 0;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #f6f3ee;
+      font: 14px/1.2 "Segoe UI", system-ui, sans-serif;
+      text-align: left;
+      cursor: pointer;
+    }
+    #menu button:hover,
+    #menu button:focus-visible {
+      background: #2e3238;
+      outline: none;
+    }
+    #menu button.danger {
+      color: #f0c2b0;
+    }
+    #menu hr {
+      margin: 4px 6px;
+      border: 0;
+      border-top: 1px solid #2e3136;
+    }
+    #view.placing canvas {
+      cursor: crosshair;
+    }
+    #place-prompt {
+      position: absolute;
+      z-index: 4;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      max-width: calc(100% - 32px);
+      margin: 0;
+      padding: 6px 6px 6px 14px;
+      background: #141618;
+      border: 1px solid #2e3136;
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      color: #f6f3ee;
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+      user-select: none;
+    }
+    #place-prompt[hidden] {
+      display: none;
+    }
+    #place-prompt p {
+      margin: 0;
+    }
+    #place-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: #2e3238;
+      color: #f6f3ee;
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #place-prompt button:hover,
+    #place-prompt button:focus-visible {
+      background: #3a3f46;
+      outline: none;
+    }
+    #handles {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    #handles[hidden] {
+      display: none;
+    }
+    #handles .box {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+    }
+    #handles polygon {
+      fill: none;
+      stroke: #ff4d2e;
+      stroke-width: 1.5;
+      vector-effect: non-scaling-stroke;
+    }
+    #handles button {
+      position: absolute;
+      display: grid;
+      place-items: center;
+      width: 12px;
+      height: 12px;
+      padding: 0;
+      border: 2px solid #ff4d2e;
+      border-radius: 3px;
+      background: #141618;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+      color: #1a1c1e;
+      pointer-events: auto;
+      touch-action: none;
+      transform: translate(-50%, -50%);
+      cursor: nwse-resize;
+    }
+    #handles button::after {
+      content: "";
+      position: absolute;
+      inset: -7px;
+    }
+    #handles button svg {
+      display: block;
+      width: 11px;
+      height: 11px;
+      pointer-events: none;
+    }
+    #handles button[data-handle="origin"] {
+      z-index: 1;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border-color: #1a1c1e;
+      background: #ff4d2e;
+      cursor: move;
+    }
+    #handles button:hover,
+    #handles button:focus-visible,
+    #handles button[data-dragging="true"] {
+      background: #ff4d2e;
+      transform: translate(-50%, -50%) scale(1.12);
+      outline: none;
+    }
+    #handles button[data-handle="origin"]:hover,
+    #handles button[data-handle="origin"]:focus-visible,
+    #handles button[data-handle="origin"][data-dragging="true"] {
+      background: #ff6a4f;
     }
   </style>
   <script type="importmap">
@@ -61,9 +300,31 @@
   </script>
 </head>
 <body>
-  <p id="status"></p>
-  <p id="hint">Right drag rotates<br>Scroll zooms<br>Wheel drag pans<br>Click a part to name it</p>
-  <p id="nameplate" hidden></p>
+  <div id="toolbar" role="toolbar" aria-label="Tools">
+    <button type="button" id="add-image" aria-label="Place image" title="Place image on a plane" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <circle cx="5.25" cy="6" r="1.15" fill="currentColor"/>
+        <path d="M3.2 11.2 6 8.4l2.1 1.8L10 8.7l2.8 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <input id="image-file" type="file" accept="image/*" hidden>
+  </div>
+  <nav id="tabs" aria-label="View">
+    <button type="button" data-tab="3d" aria-pressed="true">3D</button>
+    <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
+    <p id="hint"><span>Right drag rotates</span> · <span>Right-click a part or image for options</span> · <span>Scroll zooms</span> · <span>Wheel drag pans</span> · <span>Click a part to name it</span> · <span>Click an image to move or scale it</span></p>
+  </nav>
+  <div id="view">
+    <p id="status"></p>
+    <p id="nameplate" hidden></p>
+    <div id="place-prompt" hidden>
+      <p id="place-prompt-text">Select a plane. Click a face.</p>
+      <button type="button" id="place-cancel">Cancel</button>
+    </div>
+    <div id="handles" hidden></div>
+    <div id="menu" hidden role="menu"></div>
+  </div>
   <script type="module" src="viewer.js"></script>
 </body>
 </html>

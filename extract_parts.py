@@ -2,6 +2,8 @@
 
 Reads lex.step, ignores servos, horns, screws, and the PCB, and writes
 parts.json: one record per plate with its plane and 2D loops in millimetres.
+Each loop keeps the sampled points plus the exact edge curves (lines, arcs,
+ellipses, and Bezier spans converted from B-splines) for an SVG laser export.
 """
 
 import json
@@ -595,6 +597,440 @@ def sample_spline(controls, degree, knots, closed, start, end, increasing):
     return pts
 
 
+def lerp(a, b, t):
+    return tuple((1.0 - t) * a[i] + t * b[i] for i in range(len(a)))
+
+
+def dist2d(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def unique_knots(knots, tol=1e-10):
+    out = []
+    for knot in knots:
+        if not out or abs(knot - out[-1]) > tol:
+            out.append(knot)
+    return out
+
+
+def knot_multiplicity(knots, u, tol=1e-10):
+    return sum(1 for knot in knots if abs(knot - u) <= tol)
+
+
+def insert_knot_once(controls, degree, knots, u):
+    """Boehm insertion of one copy of u. Curve geometry is unchanged."""
+    n = len(controls) - 1
+    k = find_span(n, degree, u, knots)
+    multiplicity = 0
+    if abs(knots[k] - u) <= 1e-10:
+        i = k
+        while i >= 0 and abs(knots[i] - u) <= 1e-10:
+            multiplicity += 1
+            i -= 1
+    if multiplicity >= degree:
+        return controls, knots
+    updated = [None] * (n + 2)
+    for i in range(0, k - degree + 1):
+        updated[i] = controls[i]
+    for i in range(k - multiplicity, n + 1):
+        updated[i + 1] = controls[i]
+    for i in range(k - degree + 1, k - multiplicity + 1):
+        denom = knots[i + degree] - knots[i]
+        alpha = 0.0 if abs(denom) < 1e-15 else (u - knots[i]) / denom
+        updated[i] = lerp(controls[i - 1], controls[i], alpha)
+    if any(point is None for point in updated):
+        raise ValueError("knot insertion left a gap in the control polygon")
+    inserted = knots[: k + 1] + [u] + knots[k + 1 :]
+    return updated, inserted
+
+
+def insert_knot_to_mult(controls, degree, knots, u, target):
+    for _ in range(degree + 1):
+        if knot_multiplicity(knots, u) >= target:
+            break
+        controls, knots = insert_knot_once(controls, degree, knots, u)
+    return controls, knots
+
+
+def bezier_point(controls, t):
+    work = list(controls)
+    while len(work) > 1:
+        work = [lerp(work[i], work[i + 1], t) for i in range(len(work) - 1)]
+    return work[0]
+
+
+def split_bezier(controls, t):
+    left = []
+    right = []
+    row = list(controls)
+    left.append(row[0])
+    right.append(row[-1])
+    while len(row) > 1:
+        row = [lerp(row[i], row[i + 1], t) for i in range(len(row) - 1)]
+        left.append(row[0])
+        right.append(row[-1])
+    right.reverse()
+    return left, right
+
+
+def reverse_spline(controls, knots):
+    controls = list(reversed(controls))
+    lo = knots[0]
+    hi = knots[-1]
+    knots = [lo + hi - knot for knot in reversed(knots)]
+    return controls, knots
+
+
+def spline_beziers(controls, degree, knots):
+    """Split a clamped B-spline into Bezier spans covering its whole domain."""
+    controls = list(controls)
+    knots = list(knots)
+    for knot in unique_knots(knots)[1:-1]:
+        controls, knots = insert_knot_to_mult(controls, degree, knots, knot, degree)
+    spans = []
+    for index, knot in enumerate(unique_knots(knots)[:-1]):
+        nxt = unique_knots(knots)[index + 1]
+        if abs(nxt - knot) < 1e-15:
+            continue
+        start = index * degree
+        piece = controls[start : start + degree + 1]
+        if len(piece) != degree + 1:
+            raise ValueError(
+                f"degree {degree} spline did not split into Beziers "
+                f"({len(piece)} controls at span {index})"
+            )
+        spans.append((knot, nxt, piece))
+    if not spans:
+        raise ValueError("spline produced no Bezier spans")
+    return spans
+
+
+def clip_bezier_span(u0, u1, controls, ua, ub):
+    """Return the portion of this Bezier whose parameter lies in [ua, ub]."""
+    if u1 < ua - 1e-12 or u0 > ub + 1e-12:
+        return None
+    span = u1 - u0
+    if span <= 1e-15:
+        return None
+    t0 = 0.0 if u0 >= ua - 1e-12 else max(0.0, (ua - u0) / span)
+    t1 = 1.0 if u1 <= ub + 1e-12 else min(1.0, (ub - u0) / span)
+    if t1 - t0 < 1e-10:
+        return None
+    piece = list(controls)
+    if t1 < 1.0 - 1e-12:
+        piece, _right = split_bezier(piece, t1)
+        t0 = t0 / t1
+    if t0 > 1e-12:
+        _left, piece = split_bezier(piece, t0)
+    return piece
+
+
+def nearest_param(controls, degree, knots, point):
+    u0 = knots[degree]
+    u1 = knots[len(controls)]
+    steps = max(128, len(controls) * 16)
+    best_u = u0
+    best_d = dist(eval_spline(controls, degree, knots, u0), point)
+    for i in range(1, steps + 1):
+        u = u0 + (u1 - u0) * i / steps
+        gap = dist(eval_spline(controls, degree, knots, u), point)
+        if gap < best_d:
+            best_d = gap
+            best_u = u
+    window = (u1 - u0) / steps
+    lo = max(u0, best_u - window)
+    hi = min(u1, best_u + window)
+    for _ in range(40):
+        left = lo + (hi - lo) * 0.382
+        right = lo + (hi - lo) * 0.618
+        if dist(eval_spline(controls, degree, knots, left), point) > dist(
+            eval_spline(controls, degree, knots, right), point
+        ):
+            lo = left
+        else:
+            hi = right
+    found = (lo + hi) * 0.5
+    gap = dist(eval_spline(controls, degree, knots, found), point)
+    if gap > 1e-5:
+        raise ValueError(f"spline does not pass through a vertex (miss {gap * 1000:.4f} mm)")
+    return found
+
+
+def orient_spline(controls, degree, knots, start, end, increasing):
+    """Return the spline traversed from start to end, plus the parameter window."""
+    u0 = knots[degree]
+    u1 = knots[len(controls)]
+    at_start = eval_spline(controls, degree, knots, u0)
+    at_end = eval_spline(controls, degree, knots, u1)
+    tol = 1e-6
+    if not increasing:
+        controls, knots = reverse_spline(controls, knots)
+        at_start, at_end = at_end, at_start
+    if dist(at_start, start) <= tol and dist(at_end, end) <= tol:
+        return controls, knots, knots[degree], knots[len(controls)]
+    ua = nearest_param(controls, degree, knots, start)
+    ub = nearest_param(controls, degree, knots, end)
+    if ub < ua:
+        controls, knots = reverse_spline(controls, knots)
+        lo = knots[0]
+        hi = knots[-1]
+        ua, ub = lo + hi - ua, lo + hi - ub
+    if ub < ua:
+        raise ValueError("spline edge runs backwards after orientation")
+    return controls, knots, ua, ub
+
+
+def check_bezier_spans(controls, degree, knots, spans):
+    worst = 0.0
+    for u0, u1, piece in spans:
+        for t in (0.0, 0.5, 1.0):
+            got = bezier_point(piece, t)
+            expect = eval_spline(controls, degree, knots, u0 + (u1 - u0) * t)
+            worst = max(worst, dist(got, expect))
+    if worst > 1e-7:
+        raise ValueError(f"Bezier conversion drifted by {worst * 1000:.5f} mm")
+    return worst
+
+
+def flatten_spline(controls, degree, knots, start, end, increasing, origin, xdir, ydir):
+    if knots is None:
+        raise ValueError("B_SPLINE_CURVE without knots is not supported")
+    controls, knots, ua, ub = orient_spline(controls, degree, knots, start, end, increasing)
+    spans = spline_beziers(controls, degree, knots)
+    check_bezier_spans(controls, degree, knots, spans)
+    curves = []
+    for u0, u1, piece in spans:
+        clipped = clip_bezier_span(u0, u1, piece, ua, ub)
+        if clipped is None:
+            continue
+        flat = [project(point, origin, xdir, ydir) for point in clipped]
+        if max(dist2d(flat[0], point) for point in flat) < 1e-9:
+            continue
+        if len(flat) == 2:
+            curves.append({"type": "line", "start": flat[0], "end": flat[1]})
+        else:
+            curves.append({"type": "bezier", "points": flat})
+    if not curves:
+        raise ValueError("spline edge produced no curves")
+    return curves
+
+
+def conic_window(place, major, minor, start, end, increasing, full):
+    """Parameter interval of a circle or ellipse edge, in its own plane."""
+    u1 = param_on_circle(place, major, start, minor)
+    if full:
+        delta = 2.0 * math.pi if increasing else -2.0 * math.pi
+        return u1, u1 + delta
+    u2 = param_on_circle(place, major, end, minor)
+    if increasing:
+        while u2 <= u1 + 1e-12:
+            u2 += 2.0 * math.pi
+    else:
+        while u2 >= u1 - 1e-12:
+            u2 -= 2.0 * math.pi
+    return u1, u2
+
+
+def flatten_conic(kind, place, major, minor, start, end, increasing, full, origin, xdir, ydir):
+    """Project a circle or ellipse edge into the part plane.
+
+    Returns None when the curve does not lie in that plane, so the caller can
+    keep the sampled polyline instead of writing a false arc.
+    """
+    center3, normal, axis_x, _axis_y = place
+    if abs(abs(dot(normal, cross(xdir, ydir))) - 1.0) > 1e-5:
+        return None
+    center = project(center3, origin, xdir, ydir)
+    start2 = project(start, origin, xdir, ydir)
+    end2 = project(end, origin, xdir, ydir)
+    u1, u2 = conic_window(place, major, minor, start, end, increasing, full)
+    step = 1e-3 if u2 >= u1 else -1e-3
+    probe = project(circle_point(place, major, u1 + step, minor), origin, xdir, ydir)
+    rel_x = start2[0] - center[0]
+    rel_y = start2[1] - center[1]
+    travel_x = probe[0] - start2[0]
+    travel_y = probe[1] - start2[1]
+    clockwise = (rel_x * travel_y - rel_y * travel_x) <= 0.0
+    span = abs(u2 - u1)
+    full_turn = span > 2.0 * math.pi - 1e-6
+    # SVG's large-arc flag follows the conic parameter, not the drawn bow.
+    large = span > math.pi + 1e-9
+
+    def at(u):
+        return project(circle_point(place, major, u, minor), origin, xdir, ydir)
+
+    if kind == "circle":
+        radius = major
+        end_r = dist2d(end2, center) if not full_turn else dist2d(start2, center)
+        if abs(dist2d(start2, center) - radius) > 1e-5 or abs(end_r - radius) > 1e-5:
+            return None
+        if full_turn:
+            mid = at(u1 + (u2 - u1) * 0.5)
+            return [
+                arc_record(center, radius, start2, mid, clockwise, False),
+                arc_record(center, radius, mid, start2, clockwise, False),
+            ]
+        return [arc_record(center, radius, start2, end2, clockwise, large)]
+
+    tip = project(add(center3, axis_x), origin, xdir, ydir)
+    axis = (tip[0] - center[0], tip[1] - center[1])
+    if math.hypot(axis[0], axis[1]) < 1e-8:
+        return None
+    rotation = math.degrees(math.atan2(axis[1], axis[0]))
+    if full_turn:
+        mid = at(u1 + (u2 - u1) * 0.5)
+        return [
+            ellipse_record(center, major, minor, rotation, start2, mid, clockwise, False),
+            ellipse_record(center, major, minor, rotation, mid, start2, clockwise, False),
+        ]
+    return [ellipse_record(center, major, minor, rotation, start2, end2, clockwise, large)]
+
+
+def arc_record(center, radius, start, end, clockwise, large):
+    return {
+        "type": "arc",
+        "start": start,
+        "end": end,
+        "center": center,
+        "radius": radius,
+        "clockwise": clockwise,
+        "large": large,
+    }
+
+
+def ellipse_record(center, major, minor, rotation, start, end, clockwise, large):
+    return {
+        "type": "ellipse",
+        "start": start,
+        "end": end,
+        "center": center,
+        "major": major,
+        "minor": minor,
+        "rotation": rotation,
+        "clockwise": clockwise,
+        "large": large,
+    }
+
+
+def flatten_curve(curve, start, end, increasing, full, origin, xdir, ydir):
+    """Exact 2D curves for one edge, in metres, running from start to end."""
+    kind = curve[0]
+    if kind == "trimmed":
+        return flatten_curve(curve[1], start, end, increasing, full, origin, xdir, ydir)
+    if kind == "line":
+        start2 = project(start, origin, xdir, ydir)
+        end2 = project(end, origin, xdir, ydir)
+        if dist2d(start2, end2) < 1e-9:
+            return []
+        return [{"type": "line", "start": start2, "end": end2}]
+    if kind == "polyline":
+        pts = curve[1]
+        if dist(pts[0], start) > dist(pts[-1], start):
+            pts = list(reversed(pts))
+        flat = [project(point, origin, xdir, ydir) for point in pts]
+        return [
+            {"type": "line", "start": flat[i], "end": flat[i + 1]}
+            for i in range(len(flat) - 1)
+            if dist2d(flat[i], flat[i + 1]) >= 1e-9
+        ]
+    if kind in ("circle", "ellipse"):
+        minor = curve[3] if kind == "ellipse" else None
+        return flatten_conic(
+            kind, curve[1], curve[2], minor, start, end, increasing, full, origin, xdir, ydir
+        )
+    if kind == "spline":
+        _tag, degree, controls, knots, _closed = curve
+        return flatten_spline(controls, degree, knots, start, end, increasing, origin, xdir, ydir)
+    raise TypeError(f"cannot export {kind}")
+
+
+def lines_from_samples(samples):
+    return [
+        {"type": "line", "start": samples[i], "end": samples[i + 1]}
+        for i in range(len(samples) - 1)
+        if dist2d(samples[i], samples[i + 1]) >= 1e-9
+    ]
+
+
+def reverse_curves(curves):
+    out = []
+    for curve in reversed(curves):
+        kind = curve["type"]
+        if kind == "line":
+            out.append({"type": "line", "start": curve["end"], "end": curve["start"]})
+        elif kind in ("arc", "ellipse"):
+            flipped = dict(curve)
+            flipped["start"] = curve["end"]
+            flipped["end"] = curve["start"]
+            flipped["clockwise"] = not curve["clockwise"]
+            out.append(flipped)
+        elif kind == "bezier":
+            out.append({"type": "bezier", "points": list(reversed(curve["points"]))})
+        else:
+            raise TypeError(kind)
+    return out
+
+
+def curve_start(curve):
+    if curve["type"] == "bezier":
+        return curve["points"][0]
+    return curve["start"]
+
+
+def curve_end(curve):
+    if curve["type"] == "bezier":
+        return curve["points"][-1]
+    return curve["end"]
+
+
+def set_curve_start(curve, point):
+    if curve["type"] == "bezier":
+        curve["points"][0] = point
+    else:
+        curve["start"] = point
+
+
+def set_curve_end(curve, point):
+    if curve["type"] == "bezier":
+        curve["points"][-1] = point
+    else:
+        curve["end"] = point
+
+
+def check_curve_math():
+    """Knot insertion has to reproduce the spline. Fail before touching the STEP file."""
+    controls = [(0.0, 0.0, 0.0), (1.0, 2.0, 0.0), (3.0, 3.0, 0.0), (4.0, 0.0, 0.0)]
+    degree = 3
+    knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    spans = spline_beziers(controls, degree, knots)
+    if len(spans) != 1:
+        raise SystemExit("a single Bezier was split")
+    check_bezier_spans(controls, degree, knots, spans)
+    inserted, inserted_knots = insert_knot_once(controls, degree, knots, 0.5)
+    spans = spline_beziers(inserted, degree, inserted_knots)
+    if len(spans) != 2:
+        raise SystemExit(f"expected 2 Bezier spans, got {len(spans)}")
+    check_bezier_spans(inserted, degree, inserted_knots, spans)
+    place = ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    arcs = flatten_conic(
+        "circle",
+        place,
+        1.0,
+        None,
+        (1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+        True,
+        False,
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+    )
+    if len(arcs) != 1 or arcs[0]["clockwise"] or arcs[0]["large"]:
+        raise SystemExit(f"quarter circle exported wrong: {arcs}")
+    if abs(arcs[0]["radius"] - 1.0) > 1e-9:
+        raise SystemExit("quarter circle lost its radius")
+
+
 def rdp(points, epsilon):
     if len(points) < 3:
         return points
@@ -638,7 +1074,7 @@ def project(point, origin, xdir, ydir):
     return (dot(rel, xdir), dot(rel, ydir))
 
 
-def loop_from_face(model, bound_id, origin, xdir, ydir):
+def loop_from_face(model, bound_id, origin, xdir, ydir, exact=True):
     _typ, args = model.args(bound_id)
     bound_forward = flag(args[2])
     _ltyp, largs = model.args(ref_of(args[1]))
@@ -671,7 +1107,17 @@ def loop_from_face(model, bound_id, origin, xdir, ydir):
         flat = [project(p, origin, xdir, ydir) for p in samples]
         if meta["type"] == "spline" and len(flat) > 4:
             flat = rdp(flat, SAGITTA_M)
-        segments.append((flat, meta, samples[0]))
+        if exact:
+            edge_curves = flatten_curve(
+                curve, start, end, increasing, v1 == v2, origin, xdir, ydir
+            )
+            if edge_curves is None:
+                edge_curves = lines_from_samples(flat)
+                for piece in edge_curves:
+                    piece["approximated"] = True
+        else:
+            edge_curves = []
+        segments.append((flat, edge_curves))
     return segments, gaps
 
 
@@ -727,27 +1173,23 @@ def mm_vec(vector):
     return [round(vector[0], 6), round(vector[1], 6), round(vector[2], 6)]
 
 
-def build_loops(model, frame):
+def build_loops(model, frame, exact=True):
     raw = []
     max_gap = 0.0
     for bound_id in frame["bounds"]:
         segments, gap = loop_from_face(
-            model, bound_id, frame["origin"], frame["x"], frame["y"]
+            model, bound_id, frame["origin"], frame["x"], frame["y"], exact
         )
         max_gap = max(max_gap, gap)
         points = []
-        compiled = []
-        for flat, meta, _start3 in segments:
+        curves = []
+        for flat, exact in segments:
             if points and flat and dist2(points[-1], flat[0]) <= (CHAIN_TOL_M ** 2):
-                start_i = len(points) - 1
                 points.extend(flat[1:])
             else:
-                start_i = len(points)
                 points.extend(flat)
-            end_i = len(points) - 1
-            compiled.append((start_i, end_i, meta))
-        points = points  # metres in the plane
-        raw.append((points, compiled))
+            curves.extend(exact)
+        raw.append((points, curves))
     if not raw:
         raise ValueError("face has no bounds")
     areas = [abs(signed_area(pts)) for pts, _ in raw]
@@ -767,38 +1209,87 @@ def orient_plate(model, face_a, face_b):
         delta = -delta
     raw, outer_index, gap = build_loops(model, frame)
     loops = []
-    for index, (points, compiled) in enumerate(raw):
+    for index, (points, curves) in enumerate(raw):
         points = dedupe(points)
         area = signed_area(points)
         kind = "outer" if index == outer_index else "hole"
         if kind == "outer" and area < 0.0:
             points.reverse()
+            curves = reverse_curves(curves)
             area = -area
         elif kind == "hole" and area > 0.0:
             points.reverse()
+            curves = reverse_curves(curves)
             area = -area
-        segment_out = []
-        # Segments were indexed before dedupe/reverse, so publish points only.
-        # Arc metadata is recovered from the un-indexed meta of each segment
-        # when the segment is a single arc loop (a round hole) or a line.
-        for _i0, _i1, meta in compiled:
-            if meta["type"] == "arc":
-                segment_out.append(meta)
-            elif meta["type"] == "ellipse":
-                segment_out.append(meta)
-            elif meta["type"] == "line":
-                segment_out.append(meta)
-            else:
-                segment_out.append({"type": "spline"})
         loops.append(
             {
                 "kind": kind,
                 "points": points,
                 "area": area,
-                "segments": segment_out,
+                "curves": curves,
             }
         )
     return frame, loops, delta, gap
+
+
+def curve_to_mm(curve):
+    kind = curve["type"]
+    if kind == "line":
+        out = {"type": "line", "start": mm_pt(curve["start"]), "end": mm_pt(curve["end"])}
+    elif kind == "arc":
+        out = {
+            "type": "arc",
+            "start": mm_pt(curve["start"]),
+            "end": mm_pt(curve["end"]),
+            "center": mm_pt(curve["center"]),
+            "radius": mm(curve["radius"]),
+            "clockwise": curve["clockwise"],
+            "large": curve["large"],
+        }
+    elif kind == "ellipse":
+        out = {
+            "type": "ellipse",
+            "start": mm_pt(curve["start"]),
+            "end": mm_pt(curve["end"]),
+            "center": mm_pt(curve["center"]),
+            "major": mm(curve["major"]),
+            "minor": mm(curve["minor"]),
+            "rotation": round(curve["rotation"], 6),
+            "clockwise": curve["clockwise"],
+            "large": curve["large"],
+        }
+    elif kind == "bezier":
+        out = {"type": "bezier", "points": [mm_pt(point) for point in curve["points"]]}
+    else:
+        raise TypeError(kind)
+    if curve.get("approximated"):
+        out["approximated"] = True
+    return out
+
+
+def publish_curves(curves):
+    """Millimetre curves, with joints snapped across rounding error."""
+    out = []
+    for curve in curves:
+        published = curve_to_mm(curve)
+        if published["type"] in ("line", "bezier") and curve_start(published) == curve_end(published):
+            continue
+        out.append(published)
+    for index in range(1, len(out)):
+        if dist2d(curve_end(out[index - 1]), curve_start(out[index])) <= 0.0002:
+            set_curve_start(out[index], list(curve_end(out[index - 1])))
+    if len(out) > 1 and dist2d(curve_end(out[-1]), curve_start(out[0])) <= 0.0002:
+        set_curve_end(out[-1], list(curve_start(out[0])))
+    return out
+
+
+def curve_join_gap(curves):
+    if not curves:
+        return 0.0
+    worst = 0.0
+    for index in range(len(curves)):
+        worst = max(worst, dist2d(curve_end(curves[index - 1]), curve_start(curves[index])))
+    return worst
 
 
 def plane_record(frame, loops, thickness, locked_outer):
@@ -813,11 +1304,13 @@ def plane_record(frame, loops, thickness, locked_outer):
         if len(cleaned) > 2 and cleaned[0] == cleaned[-1]:
             cleaned.pop()
         locked = True if loop["kind"] == "hole" else locked_outer
+        curves = publish_curves(loop["curves"])
         out_loops.append(
             {
                 "kind": loop["kind"],
                 "locked": locked,
                 "points": cleaned,
+                "curves": curves,
             }
         )
     return {
@@ -854,7 +1347,7 @@ def planar_faces(model, solid_id):
             continue
         # Area from a quick sample of the first bound, used only to rank faces.
         try:
-            raw, outer_index, _gap = build_loops(model, frame)
+            raw, outer_index, _gap = build_loops(model, frame, exact=False)
         except Exception:
             continue
         area = abs(signed_area(raw[outer_index][0]))
@@ -951,6 +1444,61 @@ def slug(name, seen):
     return ident, f"{name} {n}"
 
 
+def preview_path(loop):
+    curves = loop.get("curves") or []
+    if not curves:
+        commands = [
+            ("M" if i == 0 else "L") + f"{p[0]:.4f} {p[1]:.4f}"
+            for i, p in enumerate(loop["points"])
+        ]
+        commands.append("Z")
+        return " ".join(commands)
+    start = curve_start(curves[0])
+    commands = [f"M{start[0]:.4f} {start[1]:.4f}"]
+    for curve in curves:
+        commands.append(preview_curve(curve))
+    commands.append("Z")
+    return " ".join(commands)
+
+
+def preview_curve(curve):
+    kind = curve["type"]
+    end = curve_end(curve)
+    if kind == "line":
+        return f"L{end[0]:.4f} {end[1]:.4f}"
+    if kind == "arc":
+        large = 1 if curve["large"] else 0
+        sweep = 0 if curve["clockwise"] else 1
+        radius = curve["radius"]
+        return (
+            f"A{radius:.4f} {radius:.4f} 0 {large} {sweep} {end[0]:.4f} {end[1]:.4f}"
+        )
+    if kind == "ellipse":
+        large = 1 if curve["large"] else 0
+        sweep = 0 if curve["clockwise"] else 1
+        return (
+            f"A{curve['major']:.4f} {curve['minor']:.4f} {curve['rotation']:.4f} "
+            f"{large} {sweep} {end[0]:.4f} {end[1]:.4f}"
+        )
+    points = curve["points"]
+    if len(points) == 4:
+        c1, c2 = points[1], points[2]
+        return (
+            f"C{c1[0]:.4f} {c1[1]:.4f} {c2[0]:.4f} {c2[1]:.4f} {end[0]:.4f} {end[1]:.4f}"
+        )
+    if len(points) == 3:
+        control = points[1]
+        return f"Q{control[0]:.4f} {control[1]:.4f} {end[0]:.4f} {end[1]:.4f}"
+    if len(points) == 2:
+        return f"L{end[0]:.4f} {end[1]:.4f}"
+    steps = max(8, (len(points) - 1) * 4)
+    commands = []
+    for step in range(1, steps + 1):
+        x, y = bezier_point(points, step / steps)
+        commands.append(f"L{x:.4f} {y:.4f}")
+    return " ".join(commands)
+
+
 def write_preview(path, parts):
     # Lay each plate's own 2D profile in a grid, millimetres scaled to pixels.
     cell = 220
@@ -986,11 +1534,7 @@ def write_preview(path, parts):
             f'translate({-minx:.4f} {-miny:.4f})">'
         )
         for loop in loops:
-            d = " ".join(
-                ("M" if i == 0 else "L") + f"{p[0]:.4f} {p[1]:.4f}"
-                for i, p in enumerate(loop["points"])
-            )
-            d += " Z"
+            d = preview_path(loop)
             fill = color if loop["kind"] == "outer" else "#111"
             chunks.append(
                 f'<path d="{d}" fill="{fill}" fill-rule="evenodd" stroke="{color}" stroke-width="{0.4 / scale:.4f}"/>'
@@ -1007,6 +1551,7 @@ def write_preview(path, parts):
 
 
 def main():
+    check_curve_math()
     step_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_STEP
     out_path = Path(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_OUT
     print(f"reading {step_path}", flush=True)
@@ -1061,13 +1606,31 @@ def main():
             "role": role,
             "sourceSolid": eid,
         }
-        if info.get("warning"):
-            record["warning"] = info["warning"]
         record.update(geometry)
+        counts = {}
+        approximated = 0
+        worst_join = 0.0
+        for loop in record["loops"]:
+            worst_join = max(worst_join, curve_join_gap(loop["curves"]))
+            for curve in loop["curves"]:
+                counts[curve["type"]] = counts.get(curve["type"], 0) + 1
+                if curve.get("approximated"):
+                    approximated += 1
+        warnings = []
+        if info.get("warning"):
+            warnings.append(info["warning"])
+        if approximated:
+            warnings.append(f"{approximated} edges kept as sampled lines")
+        if worst_join > 0.02:
+            warnings.append(f"curve join gap {worst_join:.4f} mm")
+        if warnings:
+            record["warning"] = "; ".join(warnings)
         parts.append(record)
+        summary = ", ".join(f"{counts[kind]} {kind}" for kind in ("line", "arc", "ellipse", "bezier") if counts.get(kind))
         print(
             f"  {display}: {record['thickness']} mm, {info['holes']} holes, "
-            f"{info['points']} pts, area {info['outer_area_mm2']} mm^2, "
+            f"{info['points']} pts, {summary or 'no curves'}, "
+            f"area {info['outer_area_mm2']} mm^2, "
             f"chain gap {info['chain_gap_mm']} mm",
             flush=True,
         )
@@ -1077,7 +1640,11 @@ def main():
         "source": step_path.name,
         "thicknessNominal": NOMINAL_MM,
         "notes": [
-            "Points are millimetres in the part plane. A loop is closed back to its first point.",
+            "Points are a 0.02 mm polyline sampling of the loops, kept for the viewer. A loop closes back to its first point.",
+            "curves is the exact edge geometry in the same millimetre plane. Curves run in order and close from the last end to the first start.",
+            "line is a straight cut. arc is a circle: center, radius, clockwise in this y-up plane, and large when the sweep is longer than 180 degrees. A full circle is two semicircles.",
+            "ellipse uses major and minor radii. rotation is degrees from +x to the major axis. Map an arc or ellipse to an SVG A command with sweep-flag 0 when clockwise is true.",
+            "bezier is an exact Bezier span from a STEP B-spline. points includes the start and the end, so four points are an SVG C command and three are a Q command.",
             "Outer loops are counter-clockwise and holes are clockwise when looking along the plane normal.",
             "The solid lies between the plane origin and origin + normal * thickness.",
             "Face outer contours are unlocked. Holes, walls, and mechanism plates are locked.",
