@@ -38,6 +38,17 @@
       color: #b7b2aa;
       cursor: pointer;
     }
+    #toolbar button.text {
+      width: auto;
+      padding: 0 10px;
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #toolbar .sep {
+      width: 1px;
+      height: 16px;
+      margin: 0 4px;
+      background: #2e3136;
+    }
     #toolbar button:hover,
     #toolbar button[aria-pressed="true"] {
       background: #2e3238;
@@ -134,7 +145,7 @@
     #menu {
       position: fixed;
       z-index: 5;
-      min-width: 11.5rem;
+      min-width: 13.5rem;
       margin: 0;
       padding: 4px;
       background: #141618;
@@ -146,7 +157,10 @@
       display: none;
     }
     #menu button {
-      display: block;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
       width: 100%;
       margin: 0;
       padding: 8px 10px;
@@ -156,7 +170,12 @@
       color: #f6f3ee;
       font: 14px/1.2 "Segoe UI", system-ui, sans-serif;
       text-align: left;
+      white-space: nowrap;
       cursor: pointer;
+    }
+    #menu kbd {
+      color: #b7b2aa;
+      font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
     #menu button:hover,
     #menu button:focus-visible {
@@ -173,6 +192,56 @@
     }
     #view.placing canvas {
       cursor: crosshair;
+    }
+    #view.svg-mode canvas {
+      visibility: hidden;
+      pointer-events: none;
+    }
+    #svg-view {
+      position: absolute;
+      inset: 0;
+      background: #1a1c1e;
+      overflow: hidden;
+      touch-action: none;
+      cursor: grab;
+      user-select: none;
+    }
+    #svg-view[hidden] {
+      display: none !important;
+    }
+    #svg-view.dragging,
+    #svg-view.dragging .part {
+      cursor: grabbing;
+    }
+    #sheet-svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #sheet-svg .part {
+      cursor: pointer;
+    }
+    #sheet-svg .shape {
+      stroke: transparent;
+      stroke-width: 2px;
+      vector-effect: non-scaling-stroke;
+    }
+    #sheet-svg .part[data-selected="true"] .shape {
+      stroke: #ff4d2e;
+    }
+    #sheet-svg .part[data-selected="true"] > text {
+      fill: #ff4d2e;
+    }
+    #sheet-svg .anchors {
+      display: none;
+    }
+    #sheet-svg .part[data-selected="true"] .anchors {
+      display: block;
+    }
+    #sheet-svg .anchor {
+      fill: #ff4d2e;
+      stroke: #141618;
+      pointer-events: none;
     }
     #place-prompt {
       position: absolute;
@@ -301,6 +370,8 @@
 </head>
 <body>
   <div id="toolbar" role="toolbar" aria-label="Tools">
+    <button type="button" id="file-menu" class="text" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">File</button>
+    <span class="sep" aria-hidden="true"></span>
     <button type="button" id="add-image" aria-label="Place image" title="Place image on a plane" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -309,13 +380,22 @@
       </svg>
     </button>
     <input id="image-file" type="file" accept="image/*" hidden>
+    <input id="project-file" type="file" accept=".json,application/json" hidden>
   </div>
   <nav id="tabs" aria-label="View">
     <button type="button" data-tab="3d" aria-pressed="true">3D</button>
     <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
+    <button type="button" data-tab="svg" aria-pressed="false">SVG</button>
     <p id="hint"><span>Right drag rotates</span> · <span>Right-click a part or image for options</span> · <span>Scroll zooms</span> · <span>Wheel drag pans</span> · <span>Click a part to name it</span> · <span>Click an image to move or scale it</span></p>
   </nav>
   <div id="view">
+    <div id="svg-view" hidden>
+      <svg id="sheet-svg" aria-label="Parts layout">
+        <g id="svg-camera">
+          <g id="svg-sheet"></g>
+        </g>
+      </svg>
+    </div>
     <p id="status"></p>
     <p id="nameplate" hidden></p>
     <div id="place-prompt" hidden>
