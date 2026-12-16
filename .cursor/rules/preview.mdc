@@ -1,0 +1,34 @@
+---
+description: Open and save talking-head projects in the Cursor browser preview
+alwaysApply: true
+---
+
+# Preview open and save
+
+Projects in this folder open and save by path. Use the path shown beside File.
+
+Start the server when `http://127.0.0.1:5501/` is down:
+
+```
+python serve.py
+```
+
+Open in the Cursor browser:
+
+```
+http://127.0.0.1:5501/?project=projects/santaFace.json
+```
+
+A path inside this folder works the same way when it is absolute. From the page:
+
+```js
+await talkingHead.open("projects/santaFace.json")
+await talkingHead.save()
+await talkingHead.save("projects/other.json")
+```
+
+Ctrl+S writes the open path. File → Open path does the same for a person at the keyboard.
+
+Wait until `document.documentElement.dataset.projectState` is `ready` or `saved`. `dataset.project` is the workspace path. `error` means it failed, and `dataset.projectError` says why. `talkingHead.open` and `talkingHead.save` resolve to `{ ok, path, name }` or `{ ok: false, error }`.
+
+Use this path for a project that already lives in the folder. File → Open and Save as are for a file outside it.
