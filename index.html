@@ -352,7 +352,13 @@
     #view.rect-tool .sketch-point,
     #view.line-tool canvas,
     #view.line-tool .spline-node,
-    #view.line-tool .sketch-point {
+    #view.line-tool .sketch-point,
+    #view.circle-tool canvas,
+    #view.circle-tool .spline-node,
+    #view.circle-tool .sketch-point,
+    #view.arc-tool canvas,
+    #view.arc-tool .spline-node,
+    #view.arc-tool .sketch-point {
       cursor: crosshair;
     }
     #view.spline-tool.spline-merge canvas,
@@ -369,7 +375,13 @@
     #view.rect-tool.rect-snap .sketch-point,
     #view.line-tool.line-snap canvas,
     #view.line-tool.line-snap .spline-node,
-    #view.line-tool.line-snap .sketch-point {
+    #view.line-tool.line-snap .sketch-point,
+    #view.circle-tool.circle-snap canvas,
+    #view.circle-tool.circle-snap .spline-node,
+    #view.circle-tool.circle-snap .sketch-point,
+    #view.arc-tool.arc-snap canvas,
+    #view.arc-tool.arc-snap .spline-node,
+    #view.arc-tool.arc-snap .sketch-point {
       cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #view.edge-tool.edge-corner canvas,
@@ -943,6 +955,19 @@
     #design-sketch .edge {
       stroke-dasharray: 6 5;
     }
+    #design-sketch .snap-guide {
+      fill: none;
+      stroke: #4da3ff;
+      stroke-width: 1;
+      stroke-dasharray: 4 3;
+      pointer-events: none;
+    }
+    #design-sketch .snap-dot {
+      fill: #f6f3ee;
+      stroke: #4da3ff;
+      stroke-width: 1.5;
+      pointer-events: none;
+    }
     #design-sketch .edge-end {
       fill: #4da3ff;
       stroke: #141618;
@@ -1000,7 +1025,9 @@
     #design-sketch .sketch-point.dot,
     #design-sketch .draft-node,
     #design-sketch .rect-anchor,
-    #design-sketch .line-anchor {
+    #design-sketch .line-anchor,
+    #design-sketch .arc-anchor,
+    #design-sketch .arc-start {
       fill: #4da3ff;
     }
     #design-sketch .sketch-point.dot.defined {
@@ -1013,62 +1040,102 @@
       fill: #f6f3ee;
       stroke: #4da3ff;
     }
+    #design-sketch .spline-node.dot.defined {
+      fill: #f6f3ee;
+    }
+    #design-sketch .spline-node.dot.over {
+      fill: #ff3b30;
+    }
     #design-sketch .draft-node,
     #design-sketch .rect-anchor,
-    #design-sketch .line-anchor {
+    #design-sketch .line-anchor,
+    #design-sketch .arc-anchor,
+    #design-sketch .arc-start {
       stroke: #141618;
       stroke-width: 1.5;
       pointer-events: none;
     }
-    #design-sketch .sketch-line {
+    #design-sketch .sketch-line,
+    #design-sketch .sketch-arc {
       fill: none;
       stroke: #4da3ff;
       stroke-width: 2;
       stroke-linecap: round;
       pointer-events: none;
     }
-    #design-sketch .sketch-line.casing {
+    #design-sketch .sketch-line.casing,
+    #design-sketch .sketch-arc.casing {
       stroke: transparent;
       stroke-width: 5;
     }
-    #design-sketch .sketch-line.casing.selected {
+    #design-sketch .sketch-line.casing.selected,
+    #design-sketch .sketch-arc.casing.selected {
       stroke: transparent;
     }
-    #design-sketch .sketch-line.defined:not(.hit):not(.casing):not(.selected) {
+    #design-sketch .sketch-line.defined:not(.hit):not(.casing):not(.selected),
+    #design-sketch .sketch-arc.defined:not(.hit):not(.casing):not(.selected) {
       stroke: #f6f3ee;
     }
-    #design-sketch .sketch-line.over:not(.hit):not(.casing):not(.selected) {
+    #design-sketch .sketch-line.over:not(.hit):not(.casing):not(.selected),
+    #design-sketch .sketch-arc.over:not(.hit):not(.casing):not(.selected) {
       stroke: #ff3b30;
     }
-    #design-sketch .sketch-line.hit {
+    #design-sketch .sketch-line.hit,
+    #design-sketch .sketch-arc.hit {
       stroke: transparent;
       stroke-width: 14;
       pointer-events: stroke;
       cursor: grab;
     }
-    #design-sketch .sketch-line.selected {
+    #design-sketch .sketch-line.selected,
+    #design-sketch .sketch-arc.selected {
       stroke: #ffb020;
       stroke-width: 2.5;
     }
-    #design-sketch .sketch-line.hit.selected {
+    #design-sketch .sketch-line.hit.selected,
+    #design-sketch .sketch-arc.hit.selected {
       stroke: transparent;
       stroke-width: 14;
     }
-    #design-sketch .sketch-line.hit[data-dragging="true"] {
+    #design-sketch .sketch-line.snap:not(.hit):not(.casing),
+    #design-sketch .sketch-arc.snap:not(.hit):not(.casing) {
+      stroke: #f6f3ee;
+      stroke-width: 3.5;
+    }
+    #design-sketch .sketch-line.hit[data-dragging="true"],
+    #design-sketch .sketch-arc.hit[data-dragging="true"] {
       cursor: grabbing;
     }
     #view.spline-tool #design-sketch .sketch-line.hit,
     #view.point-tool #design-sketch .sketch-line.hit,
     #view.edge-tool #design-sketch .sketch-line.hit,
     #view.rect-tool #design-sketch .sketch-line.hit,
-    #view.line-tool #design-sketch .sketch-line.hit {
+    #view.line-tool #design-sketch .sketch-line.hit,
+    #view.circle-tool #design-sketch .sketch-line.hit,
+    #view.arc-tool #design-sketch .sketch-line.hit,
+    #view.spline-tool #design-sketch .sketch-arc.hit,
+    #view.point-tool #design-sketch .sketch-arc.hit,
+    #view.edge-tool #design-sketch .sketch-arc.hit,
+    #view.rect-tool #design-sketch .sketch-arc.hit,
+    #view.line-tool #design-sketch .sketch-arc.hit,
+    #view.circle-tool #design-sketch .sketch-arc.hit,
+    #view.arc-tool #design-sketch .sketch-arc.hit {
       cursor: crosshair;
     }
     #view.spline-tool.spline-merge #design-sketch .sketch-line.hit,
     #view.point-tool.point-snap #design-sketch .sketch-line.hit,
     #view.edge-tool.edge-snap #design-sketch .sketch-line.hit,
     #view.rect-tool.rect-snap #design-sketch .sketch-line.hit,
-    #view.line-tool.line-snap #design-sketch .sketch-line.hit {
+    #view.line-tool.line-snap #design-sketch .sketch-line.hit,
+    #view.circle-tool.circle-snap #design-sketch .sketch-line.hit,
+    #view.arc-tool.arc-snap #design-sketch .sketch-line.hit,
+    #view.spline-tool.spline-merge #design-sketch .sketch-arc.hit,
+    #view.point-tool.point-snap #design-sketch .sketch-arc.hit,
+    #view.edge-tool.edge-snap #design-sketch .sketch-arc.hit,
+    #view.rect-tool.rect-snap #design-sketch .sketch-arc.hit,
+    #view.line-tool.line-snap #design-sketch .sketch-arc.hit,
+    #view.circle-tool.circle-snap #design-sketch .sketch-arc.hit,
+    #view.arc-tool.arc-snap #design-sketch .sketch-arc.hit {
       cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #design-sketch .spline-handle.dot {
@@ -1156,6 +1223,20 @@
         <circle cx="12.8" cy="4.6" r="1.15" fill="currentColor"/>
       </svg>
     </button>
+    <button type="button" id="circle-tool" aria-pressed="false" aria-label="Circle" title="Circle (C)">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <circle cx="8" cy="8" r="1.15" fill="currentColor"/>
+      </svg>
+    </button>
+    <button type="button" id="arc-tool" aria-pressed="false" aria-label="Arc" title="Arc (A)">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3.2 11.2A5.2 5.2 0 0 1 12.8 11.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        <circle cx="8" cy="11.2" r="1.15" fill="currentColor"/>
+        <circle cx="3.2" cy="11.2" r="1.15" fill="currentColor"/>
+        <circle cx="12.8" cy="11.2" r="1.15" fill="currentColor"/>
+      </svg>
+    </button>
     <button type="button" id="spline-tool" aria-pressed="false" aria-label="Spline" title="Spline">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M1.8 11.2C3.6 11.2 4.5 4.6 8 4.6s4.1 6.6 6.2 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -1193,10 +1274,12 @@
       <input id="edge-fit-mm" type="number" min="0.05" max="50" step="0.1" value="1" aria-label="Fit tolerance in millimetres">
       mm
     </label>
-    <span id="point-hint" hidden>Click to place a point. Other points snap. Hold Shift to ignore them. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, or coincident through the origin. Two points, the origin and a point, or a point and a line take coincident (I). Three points put the clicked point on the line through the other two. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to ignore snapping. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points. Select a point and the line, then press I to put the point on the line. Delete removes the line, or the line and any points no other line uses.</span>
-    <span id="spline-hint" hidden>Click to place points. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Other nodes snap for this point only. Hold Shift to ignore them. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes.</span>
-    <span id="rect-hint" hidden>Click the centre, then a corner. Other points snap. Hold Shift to ignore them. Escape or Backspace cancels. G switches to corner corner.</span>
+    <span id="point-hint" hidden>Click to place a point. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, or coincident through the origin. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two. Escape leaves the tool.</span>
+    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points. Select a point and the line, then press I to put the point on the line. Delete removes the line, or the line and any points no other line or spline uses.</span>
+    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot for the point's distance, horizontal, vertical, or coincident, and for tangent lock.</span>
+    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
   </div>
@@ -1251,6 +1334,12 @@
       <path class="draft"></path>
       <path class="edge"></path>
       <g class="sketch-lines"></g>
+      <g class="sketch-arcs"></g>
+      <g class="snap-guides">
+        <line class="snap-guide" visibility="hidden"></line>
+        <line class="snap-guide" visibility="hidden"></line>
+        <circle class="snap-dot" r="4.5" visibility="hidden"></circle>
+      </g>
       <g class="relations"></g>
       <g class="leaders"></g>
       <g class="manipulators"></g>
@@ -1262,6 +1351,8 @@
       <circle class="edge-anchor" r="5" visibility="hidden"></circle>
       <circle class="rect-anchor" r="5" visibility="hidden"></circle>
       <circle class="line-anchor" r="5" visibility="hidden"></circle>
+      <circle class="arc-anchor" r="5" visibility="hidden"></circle>
+      <circle class="arc-start" r="5" visibility="hidden"></circle>
       <g class="edge-nodes"></g>
     </svg>
     <div id="menu" hidden role="menu"></div>

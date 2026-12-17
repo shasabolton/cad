@@ -27,6 +27,10 @@ const pointButton = document.getElementById("point-tool");
 const pointHint = document.getElementById("point-hint");
 const lineButton = document.getElementById("line-tool");
 const lineHint = document.getElementById("line-hint");
+const circleButton = document.getElementById("circle-tool");
+const circleHint = document.getElementById("circle-hint");
+const arcButton = document.getElementById("arc-tool");
+const arcHint = document.getElementById("arc-hint");
 const splineButton = document.getElementById("spline-tool");
 const splineHint = document.getElementById("spline-hint");
 const rectButton = document.getElementById("rect-tool");
@@ -235,12 +239,20 @@ let pointSelection = [];
 let pointDrag = null;
 let pointHover = null;
 let lineTool = false;
+let circleTool = false;
+let arcTool = false;
 let lineSelection = [];
+let arcSelection = [];
+let arcDrag = null;
+let roundAnchor = null;
+let roundCursor = null;
+let roundHover = null;
 let sketchOriginSelected = false;
 let lineDrag = null;
 let lineAnchor = null;
 let lineCursor = null;
 let lineHover = null;
+let activeSketchSnap = null;
 let lastLineStamp = 0;
 let lastLineX = 0;
 let lastLineY = 0;
@@ -260,6 +272,7 @@ let splineHover = null;
 let splineDrag = null;
 let splineSelection = [];
 let splineSuppressUntil = 0;
+let splineHistory = false;
 let lastSplineStamp = 0;
 let lastSplineX = 0;
 let lastSplineY = 0;
@@ -382,6 +395,7 @@ fitDatumPlanes();
 // The origin is a datum, like the planes. It is not stored in a project file,
 // so every project has the same point at (0, 0, 0).
 const ORIGIN_KEY = "origin";
+const PENDING_ANCHOR = "pending-anchor";
 const ORIGIN_PICK_PX = 14;
 const originGroup = new THREE.Group();
 originGroup.name = "origin";
@@ -924,11 +938,6 @@ function fitDatumPlanes() {
   };
   for (const sketch of sketches) {
     for (const point of sketch.points || []) includePoint(sketch.plane, point && point.at);
-    for (const curve of sketch.curves || []) {
-      const outline = curve.type === "rectangle" ? rectangleOutline(curve) : null;
-      const points = outline || curve.points || [];
-      for (const point of points) includePoint(sketch.plane, point);
-    }
     for (const image of sketch.images || []) {
       if (!image || image.retained || !image.center) continue;
       for (const role of ["nw", "ne", "se", "sw"]) includePoint(sketch.plane, imageAnchorAt(image, role));
@@ -1092,6 +1101,7 @@ function createSketch(axis) {
     plane: axis,
     points: [],
     lines: [],
+    arcs: [],
     curves: [],
     relations: [],
     images: [],
@@ -2449,9 +2459,149 @@ function sampleSplineCurve(points, closed, handles) {
   return samples;
 }
 
+// A spline is an ordered list of sketch points, plus a tangent handle at each
+// one. The point carries the position, so a relation or a drag moves the knot.
+function splineCoords(sketch, curve) {
+  if (!sketch || !curve || !Array.isArray(curve.pointIds)) return [];
+  return curve.pointIds.map((id) => {
+    const point = sketchPointById(sketch, id);
+    return point && point.at ? point.at : null;
+  });
+}
+
+function splineKnotAt(sketch, curve, index) {
+  const coords = splineCoords(sketch, curve);
+  return coords[index] || null;
+}
+
+function splineKnotId(curve, index) {
+  if (!curve || !Array.isArray(curve.pointIds)) return null;
+  const id = curve.pointIds[index];
+  return typeof id === "string" && id ? id : null;
+}
+
+function splineKnotIdSet(sketch) {
+  const ids = new Set();
+  for (const curve of (sketch && sketch.curves) || []) {
+    if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    for (const id of curve.pointIds) if (id) ids.add(id);
+  }
+  return ids;
+}
+
+function splineHandleList(curve) {
+  const count = curve && Array.isArray(curve.pointIds) ? curve.pointIds.length : 0;
+  if (!curve.handles || curve.handles.length !== count) {
+    const next = [];
+    for (let i = 0; i < count; i++) next.push(copyHandle(curve.handles && curve.handles[i]));
+    curve.handles = next;
+  }
+  return curve.handles;
+}
+
+function assembleSpline(sketch, ids, handles, closed) {
+  const pointIds = [];
+  const kept = [];
+  for (let i = 0; i < (ids || []).length; i++) {
+    const id = ids[i];
+    const point = sketchPointById(sketch, id);
+    if (!point || !point.at) continue;
+    if (pointIds[pointIds.length - 1] === id) continue;
+    const previous = pointIds.length ? sketchPointById(sketch, pointIds[pointIds.length - 1]) : null;
+    if (previous && previous.at && Math.hypot(previous.at[0] - point.at[0], previous.at[1] - point.at[1]) <= 1e-5) continue;
+    pointIds.push(id);
+    kept.push(copyHandle(handles && handles[i]));
+  }
+  if (closed && pointIds.length > 1 && pointIds[0] === pointIds[pointIds.length - 1]) {
+    pointIds.pop();
+    kept.pop();
+  }
+  return {
+    pointIds,
+    handles: kept,
+    closed: !!closed && pointIds.length >= 3,
+  };
+}
+
+// Coords may include ids already. A missing id becomes a new point. Snap
+// relations apply only to those new points, after every knot exists.
+function adoptSplineKnots(sketch, coords, handles, closed, reuseIds, snapSpecs) {
+  const pointIds = [];
+  const kept = [];
+  const pending = [];
+  const created = [];
+  for (let i = 0; i < (coords || []).length; i++) {
+    const raw = coords[i];
+    if (!raw) continue;
+    const x = Number(raw[0]);
+    const y = Number(raw[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const previous = pointIds.length ? sketchPointById(sketch, pointIds[pointIds.length - 1]) : null;
+    if (previous && previous.at && Math.hypot(previous.at[0] - x, previous.at[1] - y) <= 1e-5) continue;
+    const reuse = reuseIds && reuseIds[i];
+    let point = reuse && sketchPointById(sketch, reuse);
+    const fresh = !point;
+    if (!point) {
+      point = ensureSketchPointAt(sketch, [x, y], null);
+      if (point) created.push(point.id);
+    }
+    if (!point || !point.at || pointIds[pointIds.length - 1] === point.id) continue;
+    pointIds.push(point.id);
+    kept.push(copyHandle(handles && handles[i]));
+    const specs = fresh && snapSpecs && snapSpecs[i];
+    if (specs && specs.length) pending.push({ id: point.id, specs });
+  }
+  if (closed && pointIds.length > 1 && pointIds[0] === pointIds[pointIds.length - 1]) {
+    pointIds.pop();
+    kept.pop();
+  }
+  const isClosed = !!closed && pointIds.length >= 3;
+  for (const item of pending) {
+    if (!pointIds.includes(item.id)) continue;
+    applySnapRelations(sketch, item.id, item.specs);
+  }
+  return { pointIds, handles: kept, closed: isClosed, created };
+}
+
+function dropSketchPoint(sketch, id) {
+  const point = sketchPointById(sketch, id);
+  if (!sketch || !point || point.imageId) return;
+  sketch.points = (sketch.points || []).filter((item) => item && item.id !== id);
+  sketch.relations = (sketch.relations || []).filter((relation) => (
+    relationPointRefs(relation).every((ref) => ref === ORIGIN_KEY || ref !== id)
+  ));
+  sketch.lines = (sketch.lines || []).filter((line) => line && line.a !== id && line.b !== id);
+  detachSketchArcs(sketch, new Set([id]));
+}
+
+function beginSplineHistory() {
+  if (splineHistory) return;
+  historyOpen();
+  splineHistory = true;
+}
+
+function endSplineHistory() {
+  if (!splineHistory) return;
+  splineHistory = false;
+  historyClose();
+}
+
+function discardSplineDraft() {
+  const draft = splineDraft;
+  splineDraft = null;
+  splineRedo = [];
+  if (draft && draft.created && draft.created.length) {
+    const sketch = sketches.find((item) => item.id === draft.sketchId) || null;
+    if (sketch) {
+      for (const id of draft.created) dropSketchPoint(sketch, id);
+    }
+  }
+  endSplineHistory();
+}
+
 function splineHandleOffsets(curve) {
-  const points = curve && curve.points;
-  if (!points || points.length < 2) return null;
+  const points = splineCoords(selectedSketch, curve);
+  if (!points || points.length < 2 || points.some((point) => !point)) return null;
   if (curve.closed && points.length < 3) return null;
   const derivatives = splineDerivatives(points, !!curve.closed, curve.handles);
   if (!derivatives) return null;
@@ -2524,9 +2674,11 @@ function pathFromSamples(axis, samples, width, height) {
   return commands;
 }
 
+const SKETCH_SNAP_PX = 14;
+
 function screenNearPoint(axis, point, event) {
   const at = screenPoint(axis, point, event);
-  return !!at && at.dist <= 14;
+  return !!at && at.dist <= SKETCH_SNAP_PX;
 }
 
 function screenPoint(axis, point, event) {
@@ -2540,29 +2692,43 @@ function screenPoint(axis, point, event) {
   return { dist: Math.hypot(x - at.x, y - at.y) };
 }
 
+function splineKnotHit(pointId) {
+  if (!selectedSketch || !pointId) return null;
+  let endHit = null;
+  let anyHit = null;
+  for (const curve of selectedSketch.curves || []) {
+    if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    if (splineDraft && splineDraft.sourceId === curve.id) continue;
+    const last = curve.pointIds.length - 1;
+    curve.pointIds.forEach((id, index) => {
+      if (id !== pointId) return;
+      const point = splineKnotAt(selectedSketch, curve, index);
+      if (!point) return;
+      const hit = {
+        curve,
+        index,
+        point,
+        pointId,
+        end: !curve.closed && (index === 0 || index === last),
+      };
+      if (!anyHit) anyHit = hit;
+      if (hit.end && !endHit) endHit = hit;
+    });
+  }
+  return endHit || anyHit;
+}
+
 function mergeTargetAt(event) {
   if (!selectedSketch || event.shiftKey) return null;
   let best = null;
-  let bestDist = 14;
+  let bestDist = SKETCH_SNAP_PX;
   for (const point of selectedSketch.points || []) {
     if (!point || !point.at) continue;
     const at = screenPoint(selectedSketch.plane, point.at, event);
     if (!at || at.dist > bestDist) continue;
     bestDist = at.dist;
-    best = [point.at[0], point.at[1]];
-  }
-  for (const curve of selectedSketch.curves || []) {
-    if (curve.type !== "spline") continue;
-    if (splineDraft && splineDraft.sourceId === curve.id) continue;
-    const last = curve.points.length - 1;
-    curve.points.forEach((point, index) => {
-      if (!point) return;
-      const at = screenPoint(selectedSketch.plane, point, event);
-      if (!at || at.dist > bestDist) return;
-      bestDist = at.dist;
-      const end = !curve.closed && (index === 0 || index === last);
-      best = { curve, index, point, end };
-    });
+    const knot = splineKnotHit(point.id);
+    best = knot || { curve: null, index: -1, point: point.at, pointId: point.id, end: false };
   }
   return best;
 }
@@ -2575,20 +2741,23 @@ function flipHandle(handle) {
 }
 
 function orientedChain(curve, index, atStart) {
-  const points = curve.points.map((point) => [point[0], point[1]]);
-  const handles = curve.points.map((_, pointIndex) => copyHandle(curve.handles && curve.handles[pointIndex]));
+  const points = splineCoords(selectedSketch, curve).map((point) => (point ? [point[0], point[1]] : null));
+  const pointIds = (curve.pointIds || []).slice();
+  const handles = pointIds.map((_, pointIndex) => copyHandle(curve.handles && curve.handles[pointIndex]));
   if ((index === 0) !== atStart) {
     points.reverse();
+    pointIds.reverse();
     handles.reverse();
     for (let i = 0; i < handles.length; i++) handles[i] = flipHandle(handles[i]);
   }
-  return { points, handles };
+  return { points, handles, pointIds };
 }
 
 function clearSplineCursor() {
   splineCursor = null;
   splineCursorClose = false;
   splineCursorMerge = null;
+  activeSketchSnap = null;
   viewport.classList.remove("spline-merge");
 }
 
@@ -2659,13 +2828,16 @@ function rebuildSketchLines() {
   }
   for (const sketch of sketches) {
     for (const curve of sketch.curves || []) {
-      if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(curve.points, curve.closed, curve.handles));
-      else if (curve.type === "rectangle") addSketchPolyline(sketch, rectangleOutline(curve));
+      if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
     }
     const status = sketchConstraintStatuses(sketch);
     for (const line of sketch.lines || []) {
       const ends = sketchLineEnds(sketch, line);
       if (ends) addSketchPolyline(sketch, ends, status.lines.get(line.id));
+    }
+    for (const arc of sketch.arcs || []) {
+      const samples = sketchArcSamples(sketch, arc);
+      if (samples) addSketchPolyline(sketch, samples, status.arcs && status.arcs.get(arc.id));
     }
     addSketchPointCloud(sketch, status.points);
   }
@@ -2679,6 +2851,8 @@ function paintSplineTool() {
   if (splineButton) splineButton.setAttribute("aria-pressed", splineTool && show ? "true" : "false");
   if (pointButton) pointButton.setAttribute("aria-pressed", pointTool && show ? "true" : "false");
   if (lineButton) lineButton.setAttribute("aria-pressed", lineTool && show ? "true" : "false");
+  if (circleButton) circleButton.setAttribute("aria-pressed", circleTool && show ? "true" : "false");
+  if (arcButton) arcButton.setAttribute("aria-pressed", arcTool && show ? "true" : "false");
   if (rectButton) {
     rectButton.setAttribute("aria-pressed", rectangleTool && show ? "true" : "false");
     rectButton.title = rectangleMode === "center"
@@ -2690,20 +2864,26 @@ function paintSplineTool() {
   viewport.classList.toggle("spline-tool", !!(splineTool && show));
   viewport.classList.toggle("point-tool", !!(pointTool && show));
   viewport.classList.toggle("line-tool", !!(lineTool && show));
+  viewport.classList.toggle("circle-tool", !!(circleTool && show));
+  viewport.classList.toggle("arc-tool", !!(arcTool && show));
   viewport.classList.toggle("rect-tool", !!(rectangleTool && show));
   viewport.classList.toggle("edge-tool", !!(edgeTool && show));
   if (!(edgeTool && show)) viewport.classList.remove("edge-snap");
   if (!(rectangleTool && show)) viewport.classList.remove("rect-snap");
   if (!(pointTool && show)) viewport.classList.remove("point-snap");
   if (!(lineTool && show)) viewport.classList.remove("line-snap");
+  if (!(circleTool && show)) viewport.classList.remove("circle-snap");
+  if (!(arcTool && show)) viewport.classList.remove("arc-snap");
   if (splineHint) splineHint.hidden = !(splineTool && show);
   if (pointHint) pointHint.hidden = !(pointTool && show);
   if (lineHint) lineHint.hidden = !(lineTool && show);
+  if (circleHint) circleHint.hidden = !(circleTool && show);
+  if (arcHint) arcHint.hidden = !(arcTool && show);
   if (rectHint) {
     rectHint.hidden = !(rectangleTool && show);
     rectHint.textContent = rectangleMode === "center"
-      ? "Click the centre, then a corner. Other points snap. Hold Shift to ignore them. Escape or Backspace cancels. G switches to corner corner."
-      : "Click one corner, then the opposite corner. Other points snap. Hold Shift to ignore them. Escape or Backspace cancels. R switches to centre and corner.";
+      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
+      : "Click one corner, then the opposite corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. R switches to centre and corner.";
   }
   if (imageHint) imageHint.hidden = !(placeState === "loading" && show);
   if (edgeHint) edgeHint.hidden = !(edgeTool && show);
@@ -2715,12 +2895,12 @@ function syncSketchChrome() {
   const id = selectedSketch && mode === "3d" ? selectedSketch.id : null;
   if (id !== splineSketchId) {
     splineSketchId = id;
-    splineDraft = null;
-    splineRedo = [];
+    discardSplineDraft();
     clearSplineCursor();
     splineDrag = null;
     splineTool = false;
     splineSelection = [];
+    activeSketchSnap = null;
     pointDrag = null;
     pointHover = null;
     pointTool = false;
@@ -2732,8 +2912,15 @@ function syncSketchChrome() {
     lineCursor = null;
     lineTool = false;
     lineSelection = [];
+    circleTool = false;
+    arcTool = false;
+    arcSelection = [];
+    arcDrag = null;
+    roundAnchor = null;
+    roundCursor = null;
+    roundHover = null;
     sketchOriginSelected = false;
-    viewport.classList.remove("line-snap");
+    viewport.classList.remove("line-snap", "circle-snap", "arc-snap");
     rectangleTool = false;
     rectangleAnchor = null;
     rectangleCursor = null;
@@ -2750,17 +2937,23 @@ function syncSketchChrome() {
   paintOrigin();
 }
 
-// A sketch point is the primitive. A line is two of those points. The line can
-// be selected on its own. A relation on the line is stored on its points.
-// Deleting the line can leave the points, or delete points no other line uses.
+// A sketch point is the primitive. A line is two of those points. A spline is
+// an ordered list of those points, plus a tangent handle at each knot. An arc
+// is a centre and two points on one radius. A circle is that arc constrained
+// to a full turn, so the two points are one. The line, spline, and arc can be
+// selected on their own. A relation is stored on the points. Deleting the
+// curve can leave the points, or delete points no other curve uses.
 function setPointTool(on) {
   if (!selectedSketch || mode !== "3d") on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
   if (on && lineTool) setLineTool(false);
+  if (on && circleTool) setCircleTool(false);
+  if (on && arcTool) setArcTool(false);
   if (!on) {
     pointHover = null;
+    activeSketchSnap = null;
     viewport.classList.remove("point-snap");
   }
   pointTool = !!on;
@@ -2785,6 +2978,7 @@ function placeSketchPoint(event) {
   const point = { id: newId(), at: [hit.point[0], hit.point[1]] };
   if (!selectedSketch.points) selectedSketch.points = [];
   selectedSketch.points.push(point);
+  applySnapRelations(selectedSketch, point.id, hit.relations);
   pointSelection = [point.id];
   fitDatumPlanes();
   rebuildSketchLines();
@@ -2812,13 +3006,161 @@ function findSketchLine(sketch, a, b) {
   )) || null;
 }
 
-function snappedSketchPointId(event, at) {
-  if (!selectedSketch || !event || event.shiftKey || !at) return null;
-  for (const point of selectedSketch.points || []) {
-    if (!point || !point.at || !point.id) continue;
-    if (point.at[0] === at[0] && point.at[1] === at[1]) return point.id;
+// A circle is an arc constrained to a full turn. The arc stores a centre and
+// two points that share one radius. The circle uses one point for both ends,
+// and the full flag is what makes the sweep a whole turn instead of nothing.
+// A partial arc keeps those ends apart with an equal-radius relation.
+function sketchArcById(sketch, id) {
+  if (!sketch || !id) return null;
+  return (sketch.arcs || []).find((arc) => arc && arc.id === id) || null;
+}
+
+function arcClockwiseOf(center, start, end) {
+  const a0 = Math.atan2(start[1] - center[1], start[0] - center[0]);
+  const a1 = Math.atan2(end[1] - center[1], end[0] - center[0]);
+  let sweep = a1 - a0;
+  while (sweep <= -Math.PI) sweep += Math.PI * 2;
+  while (sweep > Math.PI) sweep -= Math.PI * 2;
+  return sweep < 0;
+}
+
+function pointOnCircle(center, rim, toward) {
+  if (!center || !rim || !toward) return null;
+  const radius = Math.hypot(rim[0] - center[0], rim[1] - center[1]);
+  const dx = toward[0] - center[0];
+  const dy = toward[1] - center[1];
+  const len = Math.hypot(dx, dy);
+  if (!(radius > 1e-6) || len < 1e-8) return null;
+  const scale = radius / len;
+  return [center[0] + dx * scale, center[1] + dy * scale];
+}
+
+function arcPointSamples(center, start, end, full, clockwise) {
+  if (!center || !start) return null;
+  const radius = Math.hypot(start[0] - center[0], start[1] - center[1]);
+  if (!(radius > 1e-6)) return null;
+  const a0 = Math.atan2(start[1] - center[1], start[0] - center[0]);
+  let sweep;
+  if (full) sweep = clockwise ? -Math.PI * 2 : Math.PI * 2;
+  else {
+    if (!end) return null;
+    sweep = Math.atan2(end[1] - center[1], end[0] - center[0]) - a0;
+    if (clockwise) {
+      while (sweep >= -1e-6) sweep -= Math.PI * 2;
+    } else {
+      while (sweep <= 1e-6) sweep += Math.PI * 2;
+    }
+    if (Math.abs(sweep) < 1e-4 || Math.abs(Math.abs(sweep) - Math.PI * 2) < 1e-4) return null;
   }
-  return null;
+  const steps = Math.max(16, Math.ceil(Math.abs(sweep) / (Math.PI / 32)));
+  const samples = [];
+  for (let i = 0; i <= steps; i++) {
+    const angle = a0 + sweep * (i / steps);
+    samples.push([
+      center[0] + radius * Math.cos(angle),
+      center[1] + radius * Math.sin(angle),
+    ]);
+  }
+  return samples;
+}
+
+function sketchArcSamples(sketch, arc) {
+  if (!sketch || !arc) return null;
+  const center = sketchEndpoint(sketch, arc.center);
+  const start = sketchEndpoint(sketch, arc.start);
+  if (!center || !start) return null;
+  const end = arc.full ? start : sketchEndpoint(sketch, arc.end);
+  if (!end) return null;
+  return arcPointSamples(center, start, end, !!arc.full, !!arc.clockwise);
+}
+
+function detachSketchArcs(sketch, drop) {
+  if (!sketch || !drop || !drop.size) return;
+  const before = sketch.arcs || [];
+  sketch.arcs = before.filter((arc) => (
+    arc && !drop.has(arc.center) && !drop.has(arc.start) && !drop.has(arc.end)
+  ));
+  if (sketch.arcs.length !== before.length) {
+    const live = new Set(sketch.arcs.map((arc) => arc.id));
+    arcSelection = arcSelection.filter((id) => live.has(id));
+  }
+}
+
+function findRadiusRelation(sketch, center, start, end) {
+  return (sketch.relations || []).find((relation) => (
+    relation
+    && relation.type === "radius"
+    && relation.center === center
+    && ((relation.start === start && relation.end === end) || (relation.start === end && relation.end === start))
+  )) || null;
+}
+
+function bindSnapThrough(specs, pendingId) {
+  const bound = [];
+  for (const spec of specs || []) {
+    if (!spec) continue;
+    const through = spec.through === PENDING_ANCHOR ? pendingId : spec.through;
+    const toward = spec.toward === PENDING_ANCHOR ? pendingId : spec.toward;
+    if (!through) continue;
+    const next = { through };
+    if (spec.axis) next.axis = spec.axis;
+    if (toward) next.toward = toward;
+    bound.push(next);
+  }
+  return bound;
+}
+
+function applySnapRelations(sketch, pointId, specs) {
+  if (!sketch || !pointId || !specs || !specs.length) return;
+  const accepted = [];
+  for (const spec of specs) {
+    if (!spec || !spec.through || spec.through === pointId || spec.through === PENDING_ANCHOR) continue;
+    if (spec.toward) {
+      if (spec.toward === pointId || spec.toward === spec.through || spec.toward === PENDING_ANCHOR) continue;
+      if (!sketchPointById(sketch, spec.through) || !sketchPointById(sketch, spec.toward)) continue;
+      if (findLineRelation(sketch, { point: pointId, through: spec.through, toward: spec.toward })) continue;
+      accepted.push({ through: spec.through, toward: spec.toward });
+      continue;
+    }
+    if (spec.axis !== "x" && spec.axis !== "y") continue;
+    if (spec.through !== ORIGIN_KEY && !sketchPointById(sketch, spec.through)) continue;
+    if (findLineRelation(sketch, { point: pointId, through: spec.through, axis: spec.axis })) continue;
+    accepted.push({ through: spec.through, axis: spec.axis });
+  }
+  if (!accepted.length) return;
+  if (!sketch.relations) sketch.relations = [];
+  for (const spec of accepted) {
+    const relation = {
+      id: newId(),
+      type: "line",
+      point: pointId,
+      through: spec.through,
+    };
+    if (spec.axis) relation.axis = spec.axis;
+    if (spec.toward) relation.toward = spec.toward;
+    sketch.relations.push(relation);
+    snapOntoLine(sketch, relation);
+  }
+  const preferred = new Map();
+  const point = sketchPointById(sketch, pointId);
+  if (point && point.at) preferred.set(point.id, [point.at[0], point.at[1]]);
+  const held = new Map();
+  const hold = (id) => {
+    if (!id || id === pointId || id === ORIGIN_KEY || held.has(id)) return;
+    const other = sketchPointById(sketch, id);
+    if (!other || !other.at) return;
+    held.set(id, [other.at[0], other.at[1]]);
+  };
+  for (const spec of accepted) {
+    hold(spec.through);
+    if (spec.toward) hold(spec.toward);
+  }
+  for (const item of sketch.points || []) {
+    if (!item || !item.at || item.id === pointId) continue;
+    if (!pointHasRelation(sketch, item.id)) continue;
+    hold(item.id);
+  }
+  solveSketchDistances(sketch, preferred, held);
 }
 
 function ensureSketchPointAt(sketch, at, pointId) {
@@ -2836,11 +3178,14 @@ function setLineTool(on) {
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
   if (on && pointTool) setPointTool(false);
+  if (on && circleTool) setCircleTool(false);
+  if (on && arcTool) setArcTool(false);
   if (!on) {
     lineAnchor = null;
     lineCursor = null;
     lineHover = null;
     lastLineStamp = 0;
+    activeSketchSnap = null;
     viewport.classList.remove("line-snap");
   }
   lineTool = !!on;
@@ -2878,13 +3223,13 @@ function placeLinePoint(event) {
   }
   const hit = pointerOnSketch(event);
   if (!hit) return;
-  const pointId = snappedSketchPointId(event, hit.point);
+  const pointId = hit.reuseId || null;
   const at = [hit.point[0], hit.point[1]];
   lastLineStamp = now;
   lastLineX = event.clientX;
   lastLineY = event.clientY;
   if (!lineAnchor) {
-    lineAnchor = { at, pointId };
+    lineAnchor = { at, pointId, axes: pointId ? [] : (hit.relations || []) };
     lineCursor = at.slice();
     layoutDesignSketch();
     return;
@@ -2901,6 +3246,9 @@ function placeLinePoint(event) {
     }
   }
   historyNote();
+  const startIsNew = !lineAnchor.pointId;
+  const endIsNew = !pointId;
+  const startAxes = lineAnchor.axes;
   const start = ensureSketchPointAt(selectedSketch, lineAnchor.at, lineAnchor.pointId);
   const end = ensureSketchPointAt(selectedSketch, at, pointId);
   lineCursor = at.slice();
@@ -2908,6 +3256,8 @@ function placeLinePoint(event) {
     layoutDesignSketch();
     return;
   }
+  if (startIsNew) applySnapRelations(selectedSketch, start.id, startAxes);
+  if (endIsNew) applySnapRelations(selectedSketch, end.id, bindSnapThrough(hit.relations, start.id));
   const duplicate = findSketchLine(selectedSketch, start.id, end.id);
   if (pointId) lineAnchor = null;
   else lineAnchor = { at: [end.at[0], end.at[1]], pointId: end.id };
@@ -2926,15 +3276,201 @@ function placeLinePoint(event) {
   layoutDesignSketch();
 }
 
+function clearRoundAnchor() {
+  roundAnchor = null;
+  roundCursor = null;
+  roundHover = null;
+  viewport.classList.remove("circle-snap", "arc-snap");
+}
+
+function setCircleTool(on) {
+  if (!selectedSketch || mode !== "3d") on = false;
+  if (on && splineTool) setSplineTool(false);
+  if (on && edgeTool) setEdgeTool(false);
+  if (on && rectangleTool) setRectangleTool(false);
+  if (on && pointTool) setPointTool(false);
+  if (on && lineTool) setLineTool(false);
+  if (on && arcTool) setArcTool(false);
+  if (!on) clearRoundAnchor();
+  circleTool = !!on;
+  paintSplineTool();
+  layoutDesignSketch();
+}
+
+function setArcTool(on) {
+  if (!selectedSketch || mode !== "3d") on = false;
+  if (on && splineTool) setSplineTool(false);
+  if (on && edgeTool) setEdgeTool(false);
+  if (on && rectangleTool) setRectangleTool(false);
+  if (on && pointTool) setPointTool(false);
+  if (on && lineTool) setLineTool(false);
+  if (on && circleTool) setCircleTool(false);
+  if (!on) clearRoundAnchor();
+  arcTool = !!on;
+  paintSplineTool();
+  layoutDesignSketch();
+}
+
+function updateRoundCursor(event) {
+  if ((!circleTool && !arcTool) || !selectedSketch || arcDrag || mode !== "3d") return;
+  if (event && Number.isFinite(event.clientX)) {
+    roundHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
+  }
+  const hit = pointerOnSketch(event);
+  roundCursor = hit ? [hit.point[0], hit.point[1]] : null;
+  viewport.classList.toggle("circle-snap", !!(circleTool && hit && hit.snapped));
+  viewport.classList.toggle("arc-snap", !!(arcTool && hit && hit.snapped));
+  if (roundAnchor) layoutDesignSketch();
+}
+
+function roundClick(hit) {
+  return {
+    at: [hit.point[0], hit.point[1]],
+    pointId: hit.reuseId || null,
+    axes: hit.reuseId ? [] : (hit.relations || []),
+  };
+}
+
+function commitRound(spec) {
+  const sketch = selectedSketch;
+  if (!sketch) return;
+  if (Math.hypot(spec.start.at[0] - spec.center.at[0], spec.start.at[1] - spec.center.at[1]) < 1e-4) return;
+  if (!spec.full) {
+    const aimed = spec.end.pointId
+      ? spec.end.at
+      : pointOnCircle(spec.center.at, spec.start.at, spec.end.at);
+    if (!aimed) return;
+    if (Math.hypot(aimed[0] - spec.start.at[0], aimed[1] - spec.start.at[1]) < 1e-4) return;
+    if (Math.hypot(aimed[0] - spec.center.at[0], aimed[1] - spec.center.at[1]) < 1e-4) return;
+  }
+  historyNote();
+  const centerFresh = !spec.center.pointId;
+  const startFresh = !spec.start.pointId;
+  const center = ensureSketchPointAt(sketch, spec.center.at, spec.center.pointId);
+  const start = ensureSketchPointAt(sketch, spec.start.at, spec.start.pointId);
+  if (!center || !start || center.id === start.id) {
+    layoutDesignSketch();
+    return;
+  }
+  if (centerFresh) applySnapRelations(sketch, center.id, spec.center.axes);
+  if (startFresh) applySnapRelations(sketch, start.id, bindSnapThrough(spec.start.axes, center.id));
+  let end = start;
+  if (!spec.full) {
+    const endFresh = !spec.end.pointId;
+    const seeded = spec.end.at.slice();
+    if (endFresh) {
+      const onCircle = pointOnCircle(center.at, start.at, seeded);
+      if (onCircle) {
+        seeded[0] = onCircle[0];
+        seeded[1] = onCircle[1];
+      }
+    }
+    end = ensureSketchPointAt(sketch, seeded, spec.end.pointId);
+    if (!end || end.id === center.id || end.id === start.id) {
+      layoutDesignSketch();
+      return;
+    }
+    if (!sketch.relations) sketch.relations = [];
+    if (!findRadiusRelation(sketch, center.id, start.id, end.id)) {
+      sketch.relations.push({
+        id: newId(),
+        type: "radius",
+        center: center.id,
+        start: start.id,
+        end: end.id,
+      });
+    }
+    if (endFresh) applySnapRelations(sketch, end.id, bindSnapThrough(spec.end.axes, center.id));
+    else {
+      const preferred = new Map([[end.id, [end.at[0], end.at[1]]]]);
+      const held = new Map();
+      for (const point of sketch.points || []) {
+        if (!point || !point.at || point.id === end.id) continue;
+        if (!pointHasRelation(sketch, point.id)) continue;
+        held.set(point.id, [point.at[0], point.at[1]]);
+      }
+      solveSketchDistances(sketch, preferred, held);
+    }
+  }
+  const clockwise = spec.full ? true : arcClockwiseOf(center.at, start.at, end.at);
+  if (!sketch.arcs) sketch.arcs = [];
+  const arc = {
+    id: newId(),
+    center: center.id,
+    start: start.id,
+    end: spec.full ? start.id : end.id,
+    full: !!spec.full,
+    clockwise,
+  };
+  sketch.arcs.push(arc);
+  arcSelection = [arc.id];
+  fitDatumPlanes();
+  rebuildSketchLines();
+  syncDesignSketchModel();
+  layoutDesignSketch();
+}
+
+function placeRoundPoint(event, tool) {
+  if (tool === "circle" && !circleTool) return;
+  if (tool === "arc" && !arcTool) return;
+  if (!selectedSketch || mode !== "3d") return;
+  const hit = pointerOnSketch(event);
+  if (!hit) return;
+  const click = roundClick(hit);
+  if (!roundAnchor || roundAnchor.tool !== tool) {
+    roundAnchor = { tool, center: click, start: null };
+    roundCursor = click.at.slice();
+    layoutDesignSketch();
+    return;
+  }
+  const center = roundAnchor.center;
+  if (Math.hypot(click.at[0] - center.at[0], click.at[1] - center.at[1]) < 1e-4) return;
+  if (click.pointId && click.pointId === center.pointId) return;
+  if (tool === "circle") {
+    commitRound({ full: true, center, start: click });
+    roundAnchor = null;
+    roundCursor = click.at.slice();
+    return;
+  }
+  if (!roundAnchor.start) {
+    roundAnchor = { tool, center, start: click };
+    roundCursor = click.at.slice();
+    layoutDesignSketch();
+    return;
+  }
+  const start = roundAnchor.start;
+  if (click.pointId && (click.pointId === start.pointId || click.pointId === center.pointId)) return;
+  const aimed = click.pointId ? click.at : pointOnCircle(center.at, start.at, click.at);
+  if (!aimed || Math.hypot(aimed[0] - start.at[0], aimed[1] - start.at[1]) < 1e-4) return;
+  commitRound({
+    full: false,
+    center,
+    start,
+    end: { at: click.pointId ? click.at : aimed, pointId: click.pointId, axes: click.axes },
+  });
+  roundAnchor = null;
+  roundCursor = aimed.slice();
+}
+
+function forwardRoundPlacement(event) {
+  if (event.button !== 0 || (!circleTool && !arcTool)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  placeRoundPoint(event, circleTool ? "circle" : "arc");
+  return true;
+}
+
 function setSplineTool(on) {
   if (!selectedSketch || mode !== "3d") on = false;
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
   if (on && pointTool) setPointTool(false);
   if (on && lineTool) setLineTool(false);
+  if (on && circleTool) setCircleTool(false);
+  if (on && arcTool) setArcTool(false);
   if (!on) {
-    splineDraft = null;
-    splineRedo = [];
+    discardSplineDraft();
     clearSplineCursor();
     lastSplineStamp = 0;
   }
@@ -3006,7 +3542,12 @@ function setEdgeTool(on) {
   if (on && rectangleTool) setRectangleTool(false);
   if (on && pointTool) setPointTool(false);
   if (on && lineTool) setLineTool(false);
-  if (!on) clearEdgePreview();
+  if (on && circleTool) setCircleTool(false);
+  if (on && arcTool) setArcTool(false);
+  if (!on) {
+    clearEdgePreview();
+    activeSketchSnap = null;
+  }
   edgeTool = !!on;
   paintSplineTool();
   layoutDesignSketch();
@@ -3014,7 +3555,9 @@ function setEdgeTool(on) {
 
 // A rectangle is axis-aligned on the sketch plane. Centre and corner uses the
 // first click as the centre and the second as a corner. Corner corner uses the
-// two clicks as opposite corners. R and G select those definitions.
+// two clicks as opposite corners. The committed shape is four lines: the
+// horizontal edges share Y, and the vertical edges share X. R and G select
+// those definitions.
 function rectangleCorners(anchor, other, definition) {
   if (!anchor || !other) return null;
   const ax = anchor[0];
@@ -3047,61 +3590,390 @@ function rectangleCorners(anchor, other, definition) {
   ];
 }
 
-function rectangleOutline(curve) {
-  if (!curve || curve.type !== "rectangle" || !curve.points || curve.points.length < 2) return null;
-  const corners = rectangleCorners(
-    curve.points[0],
-    curve.points[1],
-    curve.mode === "center" ? "center" : "corner"
-  );
-  if (!corners) return null;
-  return corners.concat([corners[0]]);
-}
-
-function curveSnapPoints(curve) {
-  if (!curve) return [];
-  if (curve.type === "rectangle") {
-    const corners = rectangleCorners(
-      curve.points && curve.points[0],
-      curve.points && curve.points[1],
-      curve.mode === "center" ? "center" : "corner"
-    ) || [];
-    if (curve.mode === "center" && curve.points && curve.points[0]) return corners.concat([curve.points[0]]);
-    return corners;
-  }
-  if (curve.type === "spline") return curve.points || [];
+function curveSnapPoints() {
   return [];
 }
 
-function sketchSnapPoint(event) {
-  if (!selectedSketch || !event || event.shiftKey) return null;
-  let best = null;
-  let bestDist = 14;
-  for (const point of selectedSketch.points || []) {
-    if (!point || !point.at) continue;
-    const at = screenPoint(selectedSketch.plane, point.at, event);
-    if (!at || at.dist > bestDist) continue;
-    bestDist = at.dist;
-    best = [point.at[0], point.at[1]];
+function sketchPointIdAt(sketch, at) {
+  if (!sketch || !at) return null;
+  for (const point of sketch.points || []) {
+    if (!point || !point.id || !point.at) continue;
+    if (Math.hypot(point.at[0] - at[0], point.at[1] - at[1]) < 1e-4) return point.id;
   }
-  for (const curve of selectedSketch.curves || []) {
+  return null;
+}
+
+function pushAxisRelation(sketch, pointId, throughId, axis) {
+  if (!sketch || !pointId || !throughId || pointId === throughId) return false;
+  if (axis !== "x" && axis !== "y") return false;
+  if (!sketchPointById(sketch, pointId)) return false;
+  if (throughId !== ORIGIN_KEY && !sketchPointById(sketch, throughId)) return false;
+  if (findLineRelation(sketch, { point: pointId, through: throughId, axis })) return false;
+  if (!sketch.relations) sketch.relations = [];
+  const relation = {
+    id: newId(),
+    type: "line",
+    point: pointId,
+    through: throughId,
+    axis,
+  };
+  sketch.relations.push(relation);
+  snapOntoLine(sketch, relation);
+  return true;
+}
+
+function pushOnLineRelation(sketch, pointId, throughId, towardId) {
+  if (!sketch || !pointId || !throughId || !towardId) return false;
+  if (pointId === throughId || pointId === towardId || throughId === towardId) return false;
+  if (!sketchPointById(sketch, pointId)) return false;
+  if (!sketchPointById(sketch, throughId) || !sketchPointById(sketch, towardId)) return false;
+  if (findLineRelation(sketch, { point: pointId, through: throughId, toward: towardId })) return false;
+  if (!sketch.relations) sketch.relations = [];
+  const relation = {
+    id: newId(),
+    type: "line",
+    point: pointId,
+    through: throughId,
+    toward: towardId,
+  };
+  sketch.relations.push(relation);
+  snapOntoLine(sketch, relation);
+  return true;
+}
+
+// Corners run anti-clockwise from the minimum. Even edges are horizontal.
+// A click can reuse the point it landed on and keep that snap's relations.
+// Passing solve settles those relations against the rest of the sketch.
+function commitRectangleCorners(sketch, corners, clicks, solve) {
+  const ids = [];
+  const fresh = new Set();
+  for (const at of corners) {
+    const click = (clicks || []).find((item) => (
+      item && Math.hypot(item.at[0] - at[0], item.at[1] - at[1]) < 1e-4
+    ));
+    const reuse = (click && click.reuseId) || sketchPointIdAt(sketch, at) || null;
+    const point = ensureSketchPointAt(sketch, at, reuse);
+    ids.push(point.id);
+    if (!reuse) fresh.add(point.id);
+    if (click) click.pointId = point.id;
+  }
+  if (!sketch.lines) sketch.lines = [];
+  const lineIds = [];
+  for (let i = 0; i < 4; i++) {
+    const a = ids[i];
+    const b = ids[(i + 1) % 4];
+    if (!a || !b || a === b) continue;
+    let line = findSketchLine(sketch, a, b);
+    if (!line) {
+      line = { id: newId(), a, b };
+      sketch.lines.push(line);
+    }
+    lineIds.push(line.id);
+    pushAxisRelation(sketch, a, b, i % 2 === 0 ? "y" : "x");
+  }
+  for (const click of clicks || []) {
+    if (!click || !click.pointId || !fresh.has(click.pointId)) continue;
+    for (const spec of click.axes || []) {
+      if (!spec) continue;
+      if (spec.toward) pushOnLineRelation(sketch, click.pointId, spec.through, spec.toward);
+      else pushAxisRelation(sketch, click.pointId, spec.through, spec.axis);
+    }
+  }
+  if (solve) {
+    const preferred = new Map();
+    const held = new Map();
+    for (const id of fresh) {
+      const point = sketchPointById(sketch, id);
+      if (point && point.at) preferred.set(id, [point.at[0], point.at[1]]);
+    }
+    for (const point of sketch.points || []) {
+      if (!point || !point.at || preferred.has(point.id)) continue;
+      if (!pointHasRelation(sketch, point.id)) continue;
+      held.set(point.id, [point.at[0], point.at[1]]);
+    }
+    solveSketchDistances(sketch, preferred, held);
+  }
+  return lineIds;
+}
+
+function blankSnap(raw) {
+  return {
+    point: raw ? [raw[0], raw[1]] : null,
+    snapped: false,
+    reuseId: null,
+    relations: [],
+    guides: [],
+  };
+}
+
+function snapRank(ref) {
+  if (!ref || !ref.id) return 0;
+  if (ref.id === PENDING_ANCHOR) return 3;
+  if (ref.id === ORIGIN_KEY) return 1;
+  return 2;
+}
+
+function takeSnap(best, candidate) {
+  if (!best) return true;
+  if (candidate.dist < best.dist - 0.5) return true;
+  if (candidate.dist > best.dist + 0.5) return false;
+  if (candidate.along + 0.5 < best.along) return true;
+  if (candidate.along > best.along + 0.5) return false;
+  return candidate.rank > best.rank;
+}
+
+function sketchSnapRefs(sketch, extra) {
+  const refs = [{ id: ORIGIN_KEY, at: [0, 0] }];
+  for (const point of sketch.points || []) {
+    if (!point || !point.id) continue;
+    const at = sketchEndpoint(sketch, point.id);
+    if (!at) continue;
+    refs.push({ id: point.id, at: [at[0], at[1]] });
+  }
+  for (const curve of sketch.curves || []) {
     for (const point of curveSnapPoints(curve)) {
       if (!point) continue;
-      const at = screenPoint(selectedSketch.plane, point, event);
-      if (!at || at.dist > bestDist) continue;
-      bestDist = at.dist;
-      best = [point[0], point[1]];
+      refs.push({ id: null, at: [point[0], point[1]] });
     }
+  }
+  for (const ref of extra || []) {
+    if (!ref || !ref.at) continue;
+    refs.push({ id: ref.id || null, at: [ref.at[0], ref.at[1]] });
+  }
+  return refs;
+}
+
+function segmentClosest(a, b, p) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-12) return null;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return { at: [a[0] + t * dx, a[1] + t * dy], t };
+}
+
+function closestSketchLine(plane, raw) {
+  if (!selectedSketch) return null;
+  let best = null;
+  for (const line of selectedSketch.lines || []) {
+    const ends = sketchLineEnds(selectedSketch, line);
+    if (!ends) continue;
+    const foot = segmentClosest(ends[0], ends[1], raw);
+    if (!foot) continue;
+    const dist = screenSpan(plane, raw, foot.at);
+    if (dist > SKETCH_SNAP_PX) continue;
+    const along = Math.min(screenSpan(plane, foot.at, ends[0]), screenSpan(plane, foot.at, ends[1]));
+    if (best && (dist > best.dist + 0.5 || (dist >= best.dist - 0.5 && along >= best.along))) continue;
+    best = { line, ends, at: foot.at, dist, along };
   }
   return best;
 }
 
+function axisRestatesLine(axisSnap, ends) {
+  if (!axisSnap || !axisSnap.ref || !axisSnap.ref.at || !ends) return false;
+  const a = ends[0];
+  const b = ends[1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-8) return false;
+  const parallel = axisSnap.axis === "x" ? Math.abs(dx) / len < 1e-3 : Math.abs(dy) / len < 1e-3;
+  if (!parallel) return false;
+  const ref = axisSnap.ref.at;
+  const cross = Math.abs((ref[0] - a[0]) * dy - (ref[1] - a[1]) * dx) / len;
+  return cross <= 1e-3;
+}
+
+function intersectSegmentAxis(lineSnap, axisSnap, plane, raw) {
+  if (!axisSnap || !axisSnap.ref || !axisSnap.ref.id) return null;
+  if (axisRestatesLine(axisSnap, lineSnap.ends)) return null;
+  const a = lineSnap.ends[0];
+  const b = lineSnap.ends[1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  if (Math.hypot(dx, dy) < 1e-8) return null;
+  let t;
+  if (axisSnap.axis === "x") {
+    if (Math.abs(dx) < 1e-9) return null;
+    t = (axisSnap.ref.at[0] - a[0]) / dx;
+  } else {
+    if (Math.abs(dy) < 1e-9) return null;
+    t = (axisSnap.ref.at[1] - a[1]) / dy;
+  }
+  if (t < -1e-4 || t > 1 + 1e-4) return null;
+  t = Math.max(0, Math.min(1, t));
+  const at = [a[0] + t * dx, a[1] + t * dy];
+  const endGap = Math.min(screenSpan(plane, at, a), screenSpan(plane, at, b));
+  if (endGap < 2) return null;
+  return { at, dist: screenSpan(plane, raw, at) };
+}
+
+function onOpenSegment(plane, ends, at) {
+  const foot = segmentClosest(ends[0], ends[1], at);
+  if (!foot) return false;
+  if (screenSpan(plane, at, foot.at) > 1.5) return false;
+  const endGap = Math.min(screenSpan(plane, foot.at, ends[0]), screenSpan(plane, foot.at, ends[1]));
+  return endGap >= 2;
+}
+
+// The pointer snaps to a point, a line, or a horizontal or vertical alignment,
+// only inside SKETCH_SNAP_PX. A point wins. A line wins a tie with an alignment.
+// Shift leaves the raw pointer. Relations are the coincident, on-line,
+// horizontal, or vertical constraint that matches the snap; a curve point can
+// move the pointer without a relation.
+function resolveSketchSnap(event, raw, options) {
+  if (!selectedSketch || !raw) return blankSnap(raw);
+  if (!event || event.shiftKey) return blankSnap(raw);
+  const plane = selectedSketch.plane;
+  const extra = options && options.extra || [];
+  const axisOnly = options && options.axisOnly || [];
+  const refs = sketchSnapRefs(selectedSketch, extra);
+  const axisRefs = axisOnly.reduce((list, ref) => {
+    if (ref && ref.at) list.push({ id: null, at: [ref.at[0], ref.at[1]] });
+    return list;
+  }, refs.slice());
+  let bestPoint = null;
+  for (const ref of refs) {
+    const dist = screenSpan(plane, raw, ref.at);
+    if (dist > SKETCH_SNAP_PX) continue;
+    const candidate = { ref, dist, along: dist, rank: snapRank(ref) };
+    if (takeSnap(bestPoint, candidate)) bestPoint = candidate;
+  }
+  let bestX = null;
+  let bestY = null;
+  for (const ref of axisRefs) {
+    for (const axis of ["x", "y"]) {
+      const at = axis === "x" ? [ref.at[0], raw[1]] : [raw[0], ref.at[1]];
+      const dist = screenSpan(plane, raw, at);
+      if (dist > SKETCH_SNAP_PX) continue;
+      const along = screenSpan(plane, ref.at, at);
+      const candidate = { ref, dist, along, rank: snapRank(ref), axis };
+      const best = axis === "x" ? bestX : bestY;
+      if (!takeSnap(best, candidate)) continue;
+      if (axis === "x") bestX = candidate;
+      else bestY = candidate;
+    }
+  }
+  const finish = (at, relationList, guideList, reuseId, lineId) => ({
+    point: [at[0], at[1]],
+    snapped: true,
+    reuseId: reuseId || null,
+    relations: relationList,
+    guides: guideList,
+    lineId: lineId || null,
+  });
+  if (bestPoint) {
+    const ref = bestPoint.ref;
+    const landed = ref.at;
+    const relations = [];
+    if (ref.id) {
+      relations.push({ through: ref.id, axis: "x" }, { through: ref.id, axis: "y" });
+    }
+    for (const candidate of [bestX, bestY]) {
+      if (!candidate || !candidate.ref.id || candidate.ref.id === ref.id) continue;
+      const mismatch = candidate.axis === "x"
+        ? Math.abs(landed[0] - candidate.ref.at[0])
+        : Math.abs(landed[1] - candidate.ref.at[1]);
+      if (mismatch <= 1e-4) relations.push({ through: candidate.ref.id, axis: candidate.axis });
+    }
+    const reuseId = ref.id && ref.id !== PENDING_ANCHOR && ref.id !== ORIGIN_KEY ? ref.id : null;
+    return finish(landed, relations, [], reuseId);
+  }
+  const guidesFor = (candidates) => candidates.filter(Boolean).map((candidate) => ({
+    at: [candidate.ref.at[0], candidate.ref.at[1]],
+    axis: candidate.axis,
+  }));
+  const relationsFor = (candidates) => candidates.filter((candidate) => candidate && candidate.ref.id).map((candidate) => ({
+    through: candidate.ref.id,
+    axis: candidate.axis,
+  }));
+  let legacy = null;
+  if (bestX && bestY) {
+    const at = [bestX.ref.at[0], bestY.ref.at[1]];
+    if (screenSpan(plane, raw, at) <= SKETCH_SNAP_PX * Math.SQRT2) {
+      const same = bestX.ref === bestY.ref || (
+        bestX.ref.id && bestX.ref.id === bestY.ref.id
+      );
+      const reuseId = same && bestX.ref.id && bestX.ref.id !== PENDING_ANCHOR && bestX.ref.id !== ORIGIN_KEY
+        ? bestX.ref.id
+        : null;
+      legacy = finish(same ? bestX.ref.at : at, relationsFor([bestX, bestY]), guidesFor([bestX, bestY]), reuseId);
+    }
+  }
+  if (!legacy) {
+    const one = !bestX ? bestY : !bestY ? bestX : bestX.dist <= bestY.dist ? bestX : bestY;
+    if (one) {
+      const at = one.axis === "x" ? [one.ref.at[0], raw[1]] : [raw[0], one.ref.at[1]];
+      legacy = finish(at, relationsFor([one]), guidesFor([one]), null);
+    }
+  }
+  const lineSnap = closestSketchLine(plane, raw);
+  if (!lineSnap) return legacy || blankSnap(raw);
+  const onLine = [{ through: lineSnap.line.a, toward: lineSnap.line.b }];
+  const axisCount = (list) => (list || []).filter((spec) => spec && (spec.axis === "x" || spec.axis === "y")).length;
+  let lineBest = {
+    at: lineSnap.at,
+    dist: lineSnap.dist,
+    relations: onLine,
+    guides: [],
+    rank: 2,
+  };
+  for (const axis of [bestX, bestY]) {
+    const hit = intersectSegmentAxis(lineSnap, axis, plane, raw);
+    if (!hit || hit.dist > SKETCH_SNAP_PX * Math.SQRT2) continue;
+    const candidate = {
+      at: hit.at,
+      dist: hit.dist,
+      relations: onLine.concat(relationsFor([axis])),
+      guides: guidesFor([axis]),
+      rank: 3,
+    };
+    const better = candidate.dist < lineBest.dist - 0.5
+      || (candidate.dist <= lineBest.dist + 0.5 && candidate.rank > lineBest.rank);
+    if (better) lineBest = candidate;
+  }
+  if (!legacy) return finish(lineBest.at, lineBest.relations, lineBest.guides, null, lineSnap.line.id);
+  const legacyDist = screenSpan(plane, raw, legacy.point);
+  const samePlace = screenSpan(plane, legacy.point, lineBest.at) <= 1.5;
+  if (samePlace && axisCount(legacy.relations) >= 2) return legacy;
+  if (!samePlace && legacyDist < lineBest.dist - 0.5) {
+    if (!legacy.reuseId && axisCount(legacy.relations) < 2 && onOpenSegment(plane, lineSnap.ends, legacy.point)) {
+      return finish(legacy.point, legacy.relations.concat(onLine), legacy.guides, null, lineSnap.line.id);
+    }
+    return legacy;
+  }
+  if (samePlace) {
+    const relations = lineBest.relations.slice();
+    for (const spec of legacy.relations) {
+      if (!spec || spec.toward || (spec.axis !== "x" && spec.axis !== "y")) continue;
+      const axis = spec.axis === "x" ? bestX : bestY;
+      if (axis && axis.axis === spec.axis && axisRestatesLine(axis, lineSnap.ends)) continue;
+      const dup = relations.some((item) => item.axis === spec.axis && item.through === spec.through && !item.toward);
+      if (!dup) relations.push(spec);
+    }
+    const guides = lineBest.guides.concat(legacy.guides).slice(0, 2);
+    return finish(lineBest.at, relations, guides, legacy.reuseId, lineSnap.line.id);
+  }
+  return finish(lineBest.at, lineBest.relations, lineBest.guides, null, lineSnap.line.id);
+}
+
 function pointerOnSketch(event) {
-  if (!selectedSketch || !event || !Number.isFinite(event.clientX)) return null;
+  if (!selectedSketch || !event || !Number.isFinite(event.clientX)) {
+    activeSketchSnap = null;
+    return null;
+  }
   const raw = eventToPlanePoint(event, selectedSketch.plane);
-  if (!raw) return null;
-  const snap = sketchSnapPoint(event);
-  return { point: snap || raw, snapped: !!snap };
+  if (!raw) {
+    activeSketchSnap = null;
+    return null;
+  }
+  const extra = [];
+  if (lineTool && lineAnchor && !lineAnchor.pointId && lineAnchor.at) {
+    extra.push({ id: PENDING_ANCHOR, at: lineAnchor.at });
+  }
+  const snap = resolveSketchSnap(event, raw, { extra });
+  activeSketchSnap = snap.snapped ? snap : null;
+  return snap;
 }
 
 function setRectangleTool(on) {
@@ -3110,10 +3982,13 @@ function setRectangleTool(on) {
   if (on && edgeTool) setEdgeTool(false);
   if (on && pointTool) setPointTool(false);
   if (on && lineTool) setLineTool(false);
+  if (on && circleTool) setCircleTool(false);
+  if (on && arcTool) setArcTool(false);
   if (!on) {
     rectangleAnchor = null;
     rectangleCursor = null;
     rectangleHover = null;
+    activeSketchSnap = null;
     viewport.classList.remove("rect-snap");
   }
   rectangleTool = !!on;
@@ -3161,20 +4036,32 @@ function placeRectanglePoint(event) {
   const hit = pointerOnSketch(event);
   if (!hit) return;
   if (!rectangleAnchor) {
-    rectangleAnchor = [hit.point[0], hit.point[1]];
-    rectangleCursor = rectangleAnchor.slice();
+    rectangleAnchor = {
+      at: [hit.point[0], hit.point[1]],
+      pointId: hit.reuseId || null,
+      axes: hit.reuseId ? [] : (hit.relations || []).slice(),
+    };
+    rectangleCursor = rectangleAnchor.at.slice();
     layoutDesignSketch();
     return;
   }
-  const corners = rectangleCorners(rectangleAnchor, hit.point, rectangleMode);
+  const corners = rectangleCorners(rectangleAnchor.at, hit.point, rectangleMode);
   if (!corners) return;
   historyNote();
-  selectedSketch.curves.push({
-    id: newId(),
-    type: "rectangle",
-    mode: rectangleMode,
-    points: [rectangleAnchor.slice(), [hit.point[0], hit.point[1]]],
+  const clicks = [];
+  if (rectangleMode === "corner") {
+    clicks.push({
+      at: rectangleAnchor.at,
+      reuseId: rectangleAnchor.pointId,
+      axes: rectangleAnchor.axes,
+    });
+  }
+  clicks.push({
+    at: [hit.point[0], hit.point[1]],
+    reuseId: hit.reuseId || null,
+    axes: hit.reuseId ? [] : (hit.relations || []),
   });
+  lineSelection = commitRectangleCorners(selectedSketch, corners, clicks, true);
   rectangleAnchor = null;
   rectangleCursor = [hit.point[0], hit.point[1]];
   fitDatumPlanes();
@@ -3226,8 +4113,9 @@ function unitTangentAtEnd(points, handles, atStart) {
 }
 
 function unitNodeTangent(curve, index) {
-  if (!curve || !curve.points || curve.points.length < 2) return null;
-  const deriv = splineDerivatives(curve.points, !!curve.closed, curve.handles);
+  const points = splineCoords(selectedSketch, curve);
+  if (!points || points.length < 2 || points.some((point) => !point)) return null;
+  const deriv = splineDerivatives(points, !!curve.closed, curve.handles);
   const raw = deriv && (deriv.out[index] || deriv.inn[index]);
   if (!raw) return null;
   const len = Math.hypot(raw[0], raw[1]);
@@ -3266,9 +4154,10 @@ function findEndSnaps(points, event) {
     let best = null;
     let bestDist = EDGE_NODE_PX;
     for (const curve of selectedSketch.curves || []) {
-      if (!curve || curve.type !== "spline" || !curve.points) continue;
-      const last = curve.points.length - 1;
-      curve.points.forEach((point, index) => {
+      if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+      const last = curve.pointIds.length - 1;
+      curve.pointIds.forEach((id, index) => {
+        const point = splineKnotAt(selectedSketch, curve, index);
         if (!point) return;
         const dist = screenSpan(selectedSketch.plane, at, point);
         if (dist > bestDist) return;
@@ -3277,6 +4166,7 @@ function findEndSnaps(points, event) {
           curve,
           index,
           point,
+          pointId: id,
           end: !curve.closed && (index === 0 || index === last),
           dist,
           tangent: false,
@@ -3323,32 +4213,40 @@ function shapeEnds(points, handles, snaps) {
   if (snaps[1]) lockEnd(points, handles, false, snaps[1]);
 }
 
-function prependChain(points, handles, chain, joinHandle) {
+function prependChain(points, handles, chain, joinHandle, ids) {
   const chainPoints = chain.points.map((point) => [point[0], point[1]]);
   const chainHandles = chain.handles.map((handle) => copyHandle(handle));
+  const chainIds = (chain.pointIds || []).slice();
+  const traceIds = (ids || points.map(() => null)).slice();
   if (chainPoints.length && points.length && Math.hypot(chainPoints[chainPoints.length - 1][0] - points[0][0], chainPoints[chainPoints.length - 1][1] - points[0][1]) <= 1e-4) {
+    const junctionId = chainIds.pop() || traceIds[0] || null;
     chainPoints.pop();
     chainHandles.pop();
+    if (traceIds.length) traceIds[0] = junctionId;
   }
   const junction = chainPoints.length;
   const nextPoints = chainPoints.concat(points);
   const nextHandles = chainHandles.concat(handles);
+  const nextIds = chainIds.concat(traceIds);
   if (junction < nextHandles.length) nextHandles[junction] = joinHandle;
-  return { points: nextPoints, handles: nextHandles };
+  return { points: nextPoints, handles: nextHandles, pointIds: nextIds };
 }
 
-function appendChain(points, handles, chain, joinHandle) {
+function appendChain(points, handles, chain, joinHandle, ids) {
   const chainPoints = chain.points;
   const chainHandles = chain.handles;
+  const chainIds = chain.pointIds || [];
   let start = 0;
   const last = points.length - 1;
   if (chainPoints.length && Math.hypot(points[last][0] - chainPoints[0][0], points[last][1] - chainPoints[0][1]) <= 1e-4) {
     start = 1;
+    if (ids && chainIds[0]) ids[last] = chainIds[0];
   }
   handles[last] = joinHandle;
   for (let i = start; i < chainPoints.length; i++) {
     points.push([chainPoints[i][0], chainPoints[i][1]]);
     handles.push(copyHandle(chainHandles[i]));
+    if (ids) ids.push(chainIds[i] || null);
   }
 }
 
@@ -3372,13 +4270,18 @@ function placeTracedSpline(rawPoints, closed, event) {
   historyNote();
   let points = rawPoints.map((point) => [point[0], point[1]]);
   let handles = points.map(() => null);
+  let ids = points.map(() => null);
   const remove = new Set();
   if (!closed && points.length >= 2 && !(event && event.shiftKey)) {
     const snaps = findEndSnaps(points, event);
-    if (snaps[0]) points[0] = [snaps[0].point[0], snaps[0].point[1]];
+    if (snaps[0]) {
+      points[0] = [snaps[0].point[0], snaps[0].point[1]];
+      ids[0] = snaps[0].pointId || null;
+    }
     if (snaps[1]) {
       const last = points.length - 1;
       points[last] = [snaps[1].point[0], snaps[1].point[1]];
+      ids[last] = snaps[1].pointId || null;
     }
     const startJoins = snaps[0] && snaps[0].end;
     const endJoins = snaps[1] && snaps[1].end && (!snaps[0] || snaps[1].curve !== snaps[0].curve || snaps[1].index !== snaps[0].index);
@@ -3388,9 +4291,10 @@ function placeTracedSpline(rawPoints, closed, event) {
       const tOut = unitTangentAtEnd(points, handles, true);
       const parallel = tangentsParallel(tIn, tOut);
       const handle = makeJunctionHandle(tIn, tOut, parallel, (endChord(chain.points, false) + endChord(points, true)) / 2);
-      const joined = prependChain(points, handles, chain, handle);
+      const joined = prependChain(points, handles, chain, handle, ids);
       points = joined.points;
       handles = joined.handles;
+      ids = joined.pointIds;
       remove.add(snaps[0].curve.id);
       if (endJoins && snaps[1].curve === snaps[0].curve && Math.hypot(points[0][0] - points[points.length - 1][0], points[0][1] - points[points.length - 1][1]) <= 1e-4) {
         const arriving = unitTangentAtEnd(points, handles, false);
@@ -3403,6 +4307,7 @@ function placeTracedSpline(rawPoints, closed, event) {
         );
         points.pop();
         handles.pop();
+        ids.pop();
         closed = points.length >= 3;
       }
     }
@@ -3416,15 +4321,17 @@ function placeTracedSpline(rawPoints, closed, event) {
         tangentsParallel(tIn, tOut),
         (endChord(points, false) + endChord(chain.points, true)) / 2
       );
-      appendChain(points, handles, chain, handle);
+      appendChain(points, handles, chain, handle, ids);
       remove.add(snaps[1].curve.id);
     }
     if (snaps[0] && !remove.has(snaps[0].curve.id)) lockEnd(points, handles, true, snaps[0]);
     if (snaps[1] && !remove.has(snaps[1].curve.id)) lockEnd(points, handles, false, snaps[1]);
   }
-  const kept = keepSplinePoints(points, !!closed, handles);
-  const isClosed = !!closed && kept.points.length >= 3;
-  if (kept.points.length < 2 || (closed && !isClosed)) return;
+  const adopted = adoptSplineKnots(selectedSketch, points, handles, !!closed, ids, null);
+  if (adopted.pointIds.length < 2 || (closed && !adopted.closed)) {
+    for (const id of adopted.created) dropSketchPoint(selectedSketch, id);
+    return;
+  }
   const curves = selectedSketch.curves;
   for (let i = curves.length - 1; i >= 0; i--) {
     if (remove.has(curves[i].id)) curves.splice(i, 1);
@@ -3432,9 +4339,9 @@ function placeTracedSpline(rawPoints, closed, event) {
   curves.push({
     id: newId(),
     type: "spline",
-    points: kept.points,
-    closed: isClosed,
-    handles: kept.handles,
+    pointIds: adopted.pointIds,
+    closed: adopted.closed,
+    handles: adopted.handles,
   });
   fitDatumPlanes();
   rebuildSketchLines();
@@ -4217,9 +5124,10 @@ function nearbyNode(point, event) {
   let best = null;
   let bestDist = EDGE_NODE_PX;
   for (const curve of selectedSketch.curves || []) {
-    if (!curve || curve.type !== "spline" || !curve.points) continue;
-    const last = curve.points.length - 1;
-    curve.points.forEach((node, index) => {
+    if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    const last = curve.pointIds.length - 1;
+    curve.pointIds.forEach((id, index) => {
+      const node = splineKnotAt(selectedSketch, curve, index);
       if (!node) return;
       if (edgeAnchor && curve.id === edgeAnchor.curveId && index === last) return;
       const dist = screenSpan(selectedSketch.plane, point, node);
@@ -4229,6 +5137,7 @@ function nearbyNode(point, event) {
         curve,
         index,
         point: node,
+        pointId: id,
         end: !curve.closed && (index === 0 || index === last),
       };
     });
@@ -4236,57 +5145,63 @@ function nearbyNode(point, event) {
   return best;
 }
 
+function splineFromSection(section) {
+  const adopted = adoptSplineKnots(selectedSketch, section, section.map(() => null), false, null, null);
+  if (adopted.pointIds.length < 2) {
+    for (const id of adopted.created) dropSketchPoint(selectedSketch, id);
+    return null;
+  }
+  return {
+    id: newId(),
+    type: "spline",
+    pointIds: adopted.pointIds,
+    handles: adopted.handles,
+    closed: false,
+  };
+}
+
+function reverseSplineKnots(curve) {
+  curve.pointIds.reverse();
+  splineHandleList(curve).reverse();
+  for (let i = 0; i < curve.handles.length; i++) curve.handles[i] = flipHandle(curve.handles[i]);
+}
+
 function appendFittedSection(section) {
   const curves = selectedSketch.curves;
   let curve = edgeAnchor && edgeAnchor.curveId ? curves.find((item) => item.id === edgeAnchor.curveId) : null;
   if (curve && curve.closed) curve = null;
-  const copyPoints = () => section.map((point) => [point[0], point[1]]);
-  if (!curve || !curve.points.length) {
-    curve = {
-      id: newId(),
-      type: "spline",
-      points: copyPoints(),
-      handles: section.map(() => null),
-      closed: false,
-    };
-    curves.push(curve);
+  if (!curve || !curve.pointIds || !curve.pointIds.length) {
+    curve = splineFromSection(section);
+    if (curve) curves.push(curve);
     return curve;
   }
-  if (!curve.handles || curve.handles.length !== curve.points.length) {
-    curve.handles = curve.points.map((_, index) => (curve.handles && curve.handles[index]) || null);
-  }
+  splineHandleList(curve);
   const anchor = section[0];
-  const start = curve.points[0];
-  const end = curve.points[curve.points.length - 1];
-  const atStart = Math.hypot(start[0] - anchor[0], start[1] - anchor[1]) <= 0.05;
-  const atEnd = Math.hypot(end[0] - anchor[0], end[1] - anchor[1]) <= 0.05;
+  const coords = splineCoords(selectedSketch, curve);
+  const start = coords[0];
+  const end = coords[coords.length - 1];
+  const atStart = start && Math.hypot(start[0] - anchor[0], start[1] - anchor[1]) <= 0.05;
+  const atEnd = end && Math.hypot(end[0] - anchor[0], end[1] - anchor[1]) <= 0.05;
   if (!atStart && !atEnd) {
-    curve = {
-      id: newId(),
-      type: "spline",
-      points: copyPoints(),
-      handles: section.map(() => null),
-      closed: false,
-    };
-    curves.push(curve);
+    curve = splineFromSection(section);
+    if (curve) curves.push(curve);
     return curve;
   }
-  if (atStart && !atEnd) {
-    curve.points.reverse();
-    curve.handles.reverse();
-    for (let i = 0; i < curve.handles.length; i++) curve.handles[i] = flipHandle(curve.handles[i]);
-  }
+  if (atStart && !atEnd) reverseSplineKnots(curve);
+  const live = splineCoords(selectedSketch, curve);
   const handles = section.map(() => null);
-  const tIn = unitTangentAtEnd(curve.points, curve.handles, false);
+  const tIn = unitTangentAtEnd(live, curve.handles, false);
   const tOut = unitTangentAtEnd(section, handles, true);
-  curve.handles[curve.points.length - 1] = makeJunctionHandle(
+  curve.handles[curve.pointIds.length - 1] = makeJunctionHandle(
     tIn,
     tOut,
     tangentsParallel(tIn, tOut),
-    (endChord(curve.points, false) + endChord(section, true)) / 2
+    (endChord(live, false) + endChord(section, true)) / 2
   );
   for (let i = 1; i < section.length; i++) {
-    curve.points.push([section[i][0], section[i][1]]);
+    const point = ensureSketchPointAt(selectedSketch, section[i], null);
+    if (!point || curve.pointIds[curve.pointIds.length - 1] === point.id) continue;
+    curve.pointIds.push(point.id);
     curve.handles.push(null);
   }
   return curve;
@@ -4322,23 +5237,32 @@ function commitEdgeStroke(preview, corner, event) {
   const snap = nearbyNode(points[points.length - 1], event);
   if (snap) points[points.length - 1] = [snap.point[0], snap.point[1]];
   const curve = appendFittedSection(points);
-  const end = curve.points[curve.points.length - 1];
-  const start = curve.points[0];
+  if (!curve) {
+    edgePreview = null;
+    layoutDesignSketch();
+    return;
+  }
+  const coords = splineCoords(selectedSketch, curve);
+  const end = coords[coords.length - 1];
+  const start = coords[0];
   const closes = snap && snap.curve.id === curve.id && snap.index === 0
-    && curve.points.length >= 4
+    && curve.pointIds.length >= 4
+    && end && start
     && Math.hypot(end[0] - start[0], end[1] - start[1]) <= 0.05;
   if (closes) {
-    curve.points.pop();
+    const dropped = curve.pointIds.pop();
     curve.handles.pop();
-    const arriving = unitTangentAtEnd(curve.points, curve.handles, false);
-    const leaving = unitTangentAtEnd(curve.points, curve.handles, true);
+    const live = splineCoords(selectedSketch, curve);
+    const arriving = unitTangentAtEnd(live, curve.handles, false);
+    const leaving = unitTangentAtEnd(live, curve.handles, true);
     curve.handles[0] = makeJunctionHandle(
       arriving,
       leaving,
       tangentsParallel(arriving, leaving),
-      (endChord(curve.points, false) + endChord(curve.points, true)) / 2
+      (endChord(live, false) + endChord(live, true)) / 2
     );
-    curve.closed = curve.points.length >= 3;
+    curve.closed = curve.pointIds.length >= 3;
+    if (dropped && pointsUnusedByLines([dropped]).includes(dropped)) dropSketchPoint(selectedSketch, dropped);
     edgeAnchor = null;
   } else {
     rememberAnchor(end, corner, curve.id);
@@ -4469,9 +5393,32 @@ function updateEdgeCursor(event) {
   layoutDesignSketch();
 }
 
+function blankSplineDraft() {
+  return {
+    points: [],
+    handles: [],
+    ids: [],
+    created: [],
+    closed: false,
+    sourceId: null,
+    removeId: null,
+    steps: [],
+    sketchId: selectedSketch ? selectedSketch.id : null,
+  };
+}
+
+function liveKnotPositions(ids, fallback) {
+  return (ids || []).map((id, index) => {
+    const point = sketchPointById(selectedSketch, id);
+    if (point && point.at) return point.at;
+    const copy = fallback && fallback[index];
+    return copy ? [copy[0], copy[1]] : [0, 0];
+  });
+}
+
 function finishSplineDraft() {
+  if (!splineHistory) beginSplineHistory();
   splineRedo = [];
-  historyNote();
   const draft = splineDraft;
   splineDraft = null;
   splineSelection = [];
@@ -4479,31 +5426,36 @@ function finishSplineDraft() {
   lastSplineStamp = 0;
   if (draft && selectedSketch) {
     const closed = !!draft.closed;
-    const kept = keepSplinePoints(draft.points, closed, draft.handles);
+    const assembled = assembleSpline(selectedSketch, draft.ids, draft.handles, closed);
+    const keep = new Set(assembled.pointIds);
+    for (const id of draft.created || []) {
+      if (!keep.has(id)) dropSketchPoint(selectedSketch, id);
+    }
     const curves = selectedSketch.curves;
     if (draft.removeId) {
       const removeAt = curves.findIndex((curve) => curve.id === draft.removeId);
       if (removeAt >= 0) curves.splice(removeAt, 1);
     }
     const source = draft.sourceId ? curves.find((curve) => curve.id === draft.sourceId) : null;
-    if (kept.points.length >= 2 && (!closed || kept.points.length >= 3)) {
+    if (assembled.pointIds.length >= 2 && (!closed || assembled.closed)) {
       if (source) {
-        source.points = kept.points;
-        source.handles = kept.handles;
-        source.closed = closed && kept.points.length >= 3;
-        delete source.pointIds;
+        source.pointIds = assembled.pointIds;
+        source.handles = assembled.handles;
+        source.closed = assembled.closed;
+        delete source.points;
       } else {
         curves.push({
           id: newId(),
           type: "spline",
-          points: kept.points,
-          closed: closed && kept.points.length >= 3,
-          handles: kept.handles,
+          pointIds: assembled.pointIds,
+          closed: assembled.closed,
+          handles: assembled.handles,
         });
       }
       fitDatumPlanes();
     }
   }
+  endSplineHistory();
   rebuildSketchLines();
   syncDesignSketchModel();
   layoutDesignSketch();
@@ -4511,10 +5463,10 @@ function finishSplineDraft() {
 
 function cancelSplineDraft() {
   if (!splineDraft && !splineCursor && !splineRedo.length) return;
-  splineDraft = null;
-  splineRedo = [];
+  discardSplineDraft();
   clearSplineCursor();
   lastSplineStamp = 0;
+  rebuildSketchLines();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -4533,30 +5485,43 @@ function undoSplinePlacement() {
     splineRedo.push({
       kind: "chain",
       started: true,
-      points: draft.points.map((point) => point.slice()),
+      points: draft.points.map((point) => [point[0], point[1]]),
       handles: draft.handles.map((handle) => copyHandle(handle)),
+      ids: (draft.ids || []).slice(),
       sourceId: draft.sourceId,
     });
     splineDraft = null;
     clearSplineCursor();
+    endSplineHistory();
     refreshOpenSpline();
     return true;
   }
   const count = step.kind === "chain" ? Math.max(1, step.count || 1) : 1;
   const points = draft.points.splice(Math.max(0, draft.points.length - count), count);
   const handles = draft.handles.splice(Math.max(0, draft.handles.length - count), count);
+  const ids = (draft.ids || []).splice(Math.max(0, (draft.ids || []).length - count), count);
+  if (step.created) {
+    for (const id of ids) dropSketchPoint(selectedSketch, id);
+    const dropped = new Set(ids);
+    draft.created = (draft.created || []).filter((id) => !dropped.has(id));
+  }
   splineRedo.push({
     kind: step.kind === "chain" ? "chain" : "point",
     started: false,
     count,
-    points: points.map((point) => point.slice()),
+    created: !!step.created,
+    relations: step.relations || null,
+    points: points.map((point) => [point[0], point[1]]),
     handles: handles.map((handle) => copyHandle(handle)),
+    ids,
   });
   if (!draft.points.length) {
     splineDraft = null;
     clearSplineCursor();
+    endSplineHistory();
   }
   refreshOpenSpline();
+  rebuildSketchLines();
   return true;
 }
 
@@ -4566,23 +5531,41 @@ function redoSplinePlacement() {
     if (step) splineRedo.push(step);
     return false;
   }
-  if (!splineDraft) {
-    splineDraft = { points: [], handles: [], closed: false, sourceId: null, removeId: null, steps: [] };
-  }
+  if (!splineDraft) splineDraft = blankSplineDraft();
   if (!splineDraft.steps) splineDraft.steps = [];
   if (!splineDraft.handles) splineDraft.handles = [];
+  if (!splineDraft.ids) splineDraft.ids = [];
+  if (!splineDraft.created) splineDraft.created = [];
   if (step.started) {
-    splineDraft.points = step.points.map((point) => point.slice());
+    splineDraft.ids = (step.ids || []).slice();
+    splineDraft.points = liveKnotPositions(splineDraft.ids, step.points);
     splineDraft.handles = step.handles.map((handle) => copyHandle(handle));
     splineDraft.sourceId = step.sourceId || null;
     splineDraft.steps.push({ kind: "chain", count: step.points.length, started: true });
+  } else if (step.created) {
+    beginSplineHistory();
+    const at = step.points[0];
+    const point = ensureSketchPointAt(selectedSketch, at, null);
+    if (step.relations && step.relations.length) applySnapRelations(selectedSketch, point.id, step.relations);
+    splineDraft.created.push(point.id);
+    splineDraft.points.push(point.at);
+    splineDraft.ids.push(point.id);
+    splineDraft.handles.push(copyHandle(step.handles && step.handles[0]));
+    splineDraft.steps.push({ kind: "point", created: true, relations: step.relations || [] });
   } else {
-    for (const point of step.points) splineDraft.points.push(point.slice());
-    for (const handle of step.handles) splineDraft.handles.push(copyHandle(handle));
+    const ids = step.ids || [];
+    for (let i = 0; i < step.points.length; i++) {
+      const id = ids[i] || null;
+      const point = id && sketchPointById(selectedSketch, id);
+      splineDraft.points.push(point && point.at ? point.at : step.points[i].slice());
+      splineDraft.ids.push(id);
+      splineDraft.handles.push(copyHandle(step.handles[i]));
+    }
     splineDraft.steps.push(step.kind === "chain"
       ? { kind: "chain", count: step.count || step.points.length, started: false }
-      : { kind: "point" });
+      : { kind: "point", created: false });
   }
+  rebuildSketchLines();
   refreshOpenSpline();
   return true;
 }
@@ -4600,22 +5583,25 @@ function placeSplinePoint(event) {
     else cancelSplineDraft();
     return;
   }
-  const point = eventToPlanePoint(event, selectedSketch.plane);
-  if (!point) return;
-  if (!splineDraft) splineDraft = { points: [], handles: [], closed: false, sourceId: null, removeId: null, steps: [] };
+  const aimed = splinePointerPoint(event);
+  if (!aimed) return;
+  if (!splineDraft) splineDraft = blankSplineDraft();
   if (!splineDraft.handles) splineDraft.handles = splineDraft.points.map(() => null);
+  if (!splineDraft.ids) splineDraft.ids = [];
+  if (!splineDraft.created) splineDraft.created = [];
   if (!splineDraft.steps) splineDraft.steps = [];
-  if (splineDraft.points.length >= 3 && screenNearPoint(selectedSketch.plane, splineDraft.points[0], event)) {
+  if (aimed.close) {
     splineDraft.closed = true;
     splineSuppressUntil = performance.now() + 450;
     finishSplineDraft();
     return;
   }
-  const target = mergeTargetAt(event);
-  if (target && target.end && target.curve.id !== splineDraft.sourceId) {
+  const target = aimed.merge;
+  if (target && target.end && target.curve && target.curve.id !== splineDraft.sourceId) {
     if (!splineDraft.points.length) {
       const chain = orientedChain(target.curve, target.index, false);
-      splineDraft.points = chain.points;
+      splineDraft.ids = chain.pointIds.slice();
+      splineDraft.points = liveKnotPositions(splineDraft.ids, chain.points);
       splineDraft.handles = chain.handles;
       splineDraft.sourceId = target.curve.id;
       splineDraft.steps = [{ kind: "chain", count: chain.points.length, started: true }];
@@ -4628,7 +5614,8 @@ function placeSplinePoint(event) {
       return;
     }
     const chain = orientedChain(target.curve, target.index, true);
-    splineDraft.points.push(...chain.points);
+    splineDraft.ids.push(...chain.pointIds);
+    splineDraft.points.push(...liveKnotPositions(chain.pointIds, chain.points));
     splineDraft.handles.push(...chain.handles);
     if (!splineDraft.sourceId) splineDraft.sourceId = target.curve.id;
     else splineDraft.removeId = target.curve.id;
@@ -4638,18 +5625,62 @@ function placeSplinePoint(event) {
     lastSplineY = event.clientY;
     return;
   }
-  const placed = target ? [target.point[0], target.point[1]] : point;
+  const placed = aimed.point;
   const last = splineDraft.points[splineDraft.points.length - 1];
+  const lastId = splineDraft.ids[splineDraft.ids.length - 1];
+  if (lastId && aimed.reuseId && lastId === aimed.reuseId) return;
   if (last && Math.hypot(last[0] - placed[0], last[1] - placed[1]) < 1e-5) return;
-  splineDraft.points.push(placed);
+  beginSplineHistory();
+  const reuse = aimed.reuseId && sketchPointById(selectedSketch, aimed.reuseId);
+  const created = !reuse;
+  const specs = created && aimed.snap && aimed.snap.relations ? aimed.snap.relations : [];
+  const point = reuse || ensureSketchPointAt(selectedSketch, placed, null);
+  if (!point) return;
+  if (created && specs.length) applySnapRelations(selectedSketch, point.id, specs);
+  if (created) splineDraft.created.push(point.id);
+  splineDraft.points.push(point.at);
+  splineDraft.ids.push(point.id);
   splineDraft.handles.push(null);
-  splineDraft.steps.push({ kind: "point" });
+  splineDraft.steps.push({ kind: "point", created, relations: specs });
   splineRedo = [];
   lastSplineStamp = now;
   lastSplineX = event.clientX;
   lastSplineY = event.clientY;
+  rebuildSketchLines();
   syncDesignSketchModel();
   layoutDesignSketch();
+}
+
+function splinePointerPoint(event) {
+  if (!selectedSketch || !event) return null;
+  const raw = eventToPlanePoint(event, selectedSketch.plane);
+  if (!raw) return null;
+  const points = splineDraft && splineDraft.points;
+  const close = !!(points && points.length >= 3 && screenNearPoint(selectedSketch.plane, points[0], event));
+  if (close) return { point: [points[0][0], points[0][1]], close: true, merge: null, reuseId: null, snap: null };
+  if (event.shiftKey) return { point: [raw[0], raw[1]], close: false, merge: null, reuseId: null, snap: null };
+  const found = mergeTargetAt(event);
+  if (found && found.point) {
+    const point = [found.point[0], found.point[1]];
+    return {
+      point,
+      close: false,
+      merge: found.curve ? found : null,
+      reuseId: found.pointId || null,
+      snap: { snapped: true, point, guides: [], relations: [] },
+    };
+  }
+  const axisOnly = [];
+  const last = points && points[points.length - 1];
+  if (last) axisOnly.push({ at: last });
+  const snap = resolveSketchSnap(event, raw, { axisOnly });
+  return {
+    point: snap.point,
+    close: false,
+    merge: null,
+    reuseId: snap.reuseId || null,
+    snap: snap.snapped ? snap : null,
+  };
 }
 
 function updateSplineCursor(event) {
@@ -4657,17 +5688,16 @@ function updateSplineCursor(event) {
   if (event && Number.isFinite(event.clientX)) {
     splineHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
-  const point = eventToPlanePoint(event, selectedSketch.plane);
-  if (!point) {
+  const aimed = splinePointerPoint(event);
+  if (!aimed) {
     clearSplineCursor();
     return;
   }
-  const points = splineDraft && splineDraft.points;
-  splineCursorClose = !!(points && points.length >= 3 && screenNearPoint(selectedSketch.plane, points[0], event));
-  const merge = splineCursorClose ? null : mergeTargetAt(event);
-  splineCursorMerge = merge;
-  splineCursor = merge ? [merge.point[0], merge.point[1]] : point;
-  viewport.classList.toggle("spline-merge", !!merge);
+  splineCursorClose = aimed.close;
+  splineCursorMerge = aimed.merge;
+  splineCursor = aimed.point;
+  activeSketchSnap = aimed.snap && aimed.snap.snapped ? aimed.snap : null;
+  viewport.classList.toggle("spline-merge", !!activeSketchSnap);
 }
 
 function designSketchKey() {
@@ -4675,12 +5705,13 @@ function designSketchKey() {
   const pointKey = (selectedSketch.points || []).map((point) => point.id).join(",");
   const relationKey = (selectedSketch.relations || []).map((relation) => relation.id).join(",");
   const lineKey = (selectedSketch.lines || []).map((line) => line && line.id).join(",");
-  if (splineDraft) return `draft:${splineDraft.points.length}:${splineDraft.sourceId || ""}#${pointKey}#${relationKey}#${lineKey}`;
+  const arcKey = (selectedSketch.arcs || []).map((arc) => arc && `${arc.id}:${arc.full ? "f" : "a"}`).join(",");
+  if (splineDraft) return `draft:${splineDraft.points.length}:${splineDraft.sourceId || ""}#${pointKey}#${relationKey}#${lineKey}#${arcKey}`;
   const curveKey = (selectedSketch.curves || [])
     .filter((curve) => curve.type === "spline")
-    .map((curve) => `${curve.id}:${curve.points.length}:${curve.closed ? "c" : "o"}`)
+    .map((curve) => `${curve.id}:${(curve.pointIds || []).length}:${curve.closed ? "c" : "o"}`)
     .join("|");
-  return `${curveKey}#${pointKey}#${relationKey}#${lineKey}`;
+  return `${curveKey}#${pointKey}#${relationKey}#${lineKey}#${arcKey}`;
 }
 
 function overlayPair(className, label) {
@@ -4702,8 +5733,9 @@ function tagManipulator(el, fields) {
 }
 
 function appendSketchPointHandles(manipulators, interactive) {
+  const knots = splineKnotIdSet(selectedSketch);
   for (const point of selectedSketch.points || []) {
-    if (!point || !point.at) continue;
+    if (!point || !point.at || knots.has(point.id)) continue;
     if (!interactive) {
       const dot = svgEl("circle");
       dot.setAttribute("class", "sketch-point dot");
@@ -4746,12 +5778,38 @@ function syncSketchLineElements() {
   }
 }
 
+function syncSketchArcElements() {
+  const group = designSketch && designSketch.querySelector(".sketch-arcs");
+  if (!group) return;
+  group.replaceChildren();
+  if (!selectedSketch || mode !== "3d") return;
+  for (const arc of selectedSketch.arcs || []) {
+    if (!arc || !arc.id) continue;
+    const label = arc.full ? "Circle" : "Arc";
+    const casing = svgEl("path");
+    casing.setAttribute("class", "sketch-arc casing");
+    tagManipulator(casing, { role: "sketch-arc", arcId: arc.id });
+    const hit = svgEl("path");
+    hit.setAttribute("class", "sketch-arc hit");
+    hit.setAttribute("role", "button");
+    hit.setAttribute("aria-label", label);
+    tagManipulator(hit, { role: "sketch-arc", arcId: arc.id });
+    if (splineDraft) hit.setAttribute("pointer-events", "none");
+    else hit.addEventListener("pointerdown", onArcPointerDown);
+    const visible = svgEl("path");
+    visible.setAttribute("class", "sketch-arc");
+    tagManipulator(visible, { role: "sketch-arc", arcId: arc.id });
+    group.append(casing, hit, visible);
+  }
+}
+
 function syncDesignSketchModel() {
   if (!designSketch) return;
   const key = designSketchKey();
   if (key === designSketchSignature) return;
   designSketchSignature = key;
   syncSketchLineElements();
+  syncSketchArcElements();
   const leaders = designSketch.querySelector(".leaders");
   const manipulators = designSketch.querySelector(".manipulators");
   leaders.replaceChildren();
@@ -4769,12 +5827,12 @@ function syncDesignSketchModel() {
       dot.dataset.index = String(index);
       dot.setAttribute("pointer-events", "none");
       manipulators.append(dot);
-      point.el = null;
     });
     const seen = new Set();
     for (const curve of selectedSketch.curves || []) {
       if (curve.type !== "spline" || curve.id === splineDraft.sourceId) continue;
-      curve.points.forEach((point, index) => {
+      (curve.pointIds || []).forEach((id, index) => {
+        const point = splineKnotAt(selectedSketch, curve, index);
         if (!point || seen.has(point)) return;
         seen.add(point);
         const dot = svgEl("circle");
@@ -4791,16 +5849,17 @@ function syncDesignSketchModel() {
   }
   for (const curve of selectedSketch.curves || []) {
     if (curve.type !== "spline") continue;
-    curve.points.forEach((point, index) => {
+    (curve.pointIds || []).forEach((id, index) => {
+      if (!splineKnotAt(selectedSketch, curve, index)) return;
       const pair = overlayPair("spline-node", "Spline point");
-      const fields = { curveId: curve.id, role: "node", index: String(index) };
+      const fields = { curveId: curve.id, role: "node", index: String(index), pointId: id };
       tagManipulator(pair.hit, fields);
       tagManipulator(pair.dot, fields);
       pair.hit.addEventListener("pointerdown", onSplinePointerDown);
       manipulators.append(pair.hit, pair.dot);
     });
-    if (curve.points.length < 2 || (curve.closed && curve.points.length < 3)) continue;
-    curve.points.forEach((point, index) => {
+    if (!curve.pointIds || curve.pointIds.length < 2 || (curve.closed && curve.pointIds.length < 3)) continue;
+    curve.pointIds.forEach((id, index) => {
       for (const side of ["pos", "neg"]) {
         const leader = svgEl("line");
         leader.setAttribute("class", "leader");
@@ -4842,15 +5901,10 @@ function layoutDesignSketch() {
   const draftPath = designSketch.querySelector(".draft");
   let committed = "";
   for (const curve of selectedSketch.curves || []) {
-    if (curve.type === "rectangle") {
-      const outline = rectangleOutline(curve);
-      if (outline) committed += pathFromSamples(axis, outline, width, height);
-      continue;
-    }
     if (curve.type !== "spline" || (splineDraft && splineDraft.sourceId === curve.id)) continue;
     committed += pathFromSamples(
       axis,
-      sampleSplineCurve(curve.points, curve.closed, curve.handles),
+      sampleSplineCurve(splineCoords(selectedSketch, curve), curve.closed, curve.handles),
       width,
       height
     );
@@ -4872,12 +5926,26 @@ function layoutDesignSketch() {
     draftCommands = pathFromSamples(axis, samples, width, height);
   }
   if (rectangleTool && rectangleAnchor && rectangleCursor) {
-    const preview = rectangleCorners(rectangleAnchor, rectangleCursor, rectangleMode);
+    const preview = rectangleCorners(rectangleAnchor.at, rectangleCursor, rectangleMode);
     if (preview) draftCommands = pathFromSamples(axis, preview.concat([preview[0]]), width, height);
   }
   if (lineTool && lineAnchor && lineCursor) {
     const span = Math.hypot(lineCursor[0] - lineAnchor.at[0], lineCursor[1] - lineAnchor.at[1]);
     if (span > 1e-4) draftCommands = pathFromSamples(axis, [lineAnchor.at, lineCursor], width, height);
+  }
+  if ((circleTool || arcTool) && roundAnchor && roundCursor) {
+    const center = roundAnchor.center.at;
+    let samples = null;
+    if (circleTool || !roundAnchor.start) {
+      if (circleTool) samples = arcPointSamples(center, roundCursor, roundCursor, true, true);
+      else if (Math.hypot(roundCursor[0] - center[0], roundCursor[1] - center[1]) > 1e-4) {
+        samples = [center, roundCursor];
+      }
+    } else {
+      const end = pointOnCircle(center, roundAnchor.start.at, roundCursor);
+      if (end) samples = arcPointSamples(center, roundAnchor.start.at, end, false, arcClockwiseOf(center, roundAnchor.start.at, end));
+    }
+    if (samples) draftCommands = pathFromSamples(axis, samples, width, height);
   }
   if (draftPath) draftPath.setAttribute("d", draftCommands);
   const edgePath = designSketch.querySelector(".edge");
@@ -4898,7 +5966,7 @@ function layoutDesignSketch() {
     placeOverlayDot(
       rectAnchorDot,
       rectangleTool && rectangleAnchor
-        ? projectPlanePoint(axis, rectangleAnchor[0], rectangleAnchor[1], width, height)
+        ? projectPlanePoint(axis, rectangleAnchor.at[0], rectangleAnchor.at[1], width, height)
         : null
     );
   }
@@ -4911,11 +5979,31 @@ function layoutDesignSketch() {
         : null
     );
   }
+  const arcAnchorDot = designSketch.querySelector(".arc-anchor");
+  if (arcAnchorDot) {
+    placeOverlayDot(
+      arcAnchorDot,
+      (circleTool || arcTool) && roundAnchor
+        ? projectPlanePoint(axis, roundAnchor.center.at[0], roundAnchor.center.at[1], width, height)
+        : null
+    );
+  }
+  const arcStartDot = designSketch.querySelector(".arc-start");
+  if (arcStartDot) {
+    placeOverlayDot(
+      arcStartDot,
+      arcTool && roundAnchor && roundAnchor.start
+        ? projectPlanePoint(axis, roundAnchor.start.at[0], roundAnchor.start.at[1], width, height)
+        : null
+    );
+  }
   for (const el of designSketch.querySelectorAll(".sketch-line")) {
     const line = sketchLineById(selectedSketch, el.dataset.lineId);
     const ends = line && sketchLineEnds(selectedSketch, line);
     const a = ends && projectPlanePoint(axis, ends[0][0], ends[0][1], width, height);
     const b = ends && projectPlanePoint(axis, ends[1][0], ends[1][1], width, height);
+    const snapLine = !!(activeSketchSnap && activeSketchSnap.lineId && el.dataset.lineId === activeSketchSnap.lineId);
+    el.classList.toggle("snap", snapLine && !el.classList.contains("hit") && !el.classList.contains("casing"));
     if (!a || !b) {
       el.setAttribute("visibility", "hidden");
       continue;
@@ -4925,6 +6013,18 @@ function layoutDesignSketch() {
     el.setAttribute("y1", a.y.toFixed(2));
     el.setAttribute("x2", b.x.toFixed(2));
     el.setAttribute("y2", b.y.toFixed(2));
+  }
+  for (const el of designSketch.querySelectorAll(".sketch-arc")) {
+    const arc = sketchArcById(selectedSketch, el.dataset.arcId);
+    const samples = arc && sketchArcSamples(selectedSketch, arc);
+    const d = samples ? pathFromSamples(axis, samples, width, height) : "";
+    if (!d) {
+      el.setAttribute("visibility", "hidden");
+      el.removeAttribute("d");
+      continue;
+    }
+    el.setAttribute("visibility", "visible");
+    el.setAttribute("d", d);
   }
   const nodeGroup = designSketch.querySelector(".edge-nodes");
   if (nodeGroup) {
@@ -4948,7 +6048,7 @@ function layoutDesignSketch() {
   }
   for (const dot of designSketch.querySelectorAll(".merge-node")) {
     const curve = (selectedSketch.curves || []).find((item) => item.id === dot.dataset.curveId);
-    const point = curve && curve.points[Number(dot.dataset.index)];
+    const point = curve && splineKnotAt(selectedSketch, curve, Number(dot.dataset.index));
     placeOverlayDot(dot, point ? projectPlanePoint(axis, point[0], point[1], width, height) : null);
     dot.classList.toggle("snap", !!(
       splineCursorMerge &&
@@ -4994,7 +6094,7 @@ function layoutDesignSketch() {
     }
     const index = Number(el.dataset.index);
     if (el.dataset.role === "node") {
-      const point = curve.points[index];
+      const point = splineKnotAt(selectedSketch, curve, index);
       el.classList.toggle("unlocked", isSplitHandle(curve.handles && curve.handles[index]));
       el.classList.toggle("snap", !!(
         splineCursorMerge &&
@@ -5024,10 +6124,42 @@ function layoutDesignSketch() {
     const at = manipulatorAt(curve, index, el.dataset.side);
     placeOverlayDot(el, at ? projectPlanePoint(axis, at[0], at[1], width, height) : null);
   }
+  const guideLines = designSketch.querySelectorAll(".snap-guide");
+  const guides = activeSketchSnap && activeSketchSnap.guides || [];
+  const cursor = activeSketchSnap && activeSketchSnap.point;
+  for (let i = 0; i < guideLines.length; i++) {
+    const spec = guides[i];
+    const el = guideLines[i];
+    if (!spec || !cursor || !spec.at) {
+      el.setAttribute("visibility", "hidden");
+      continue;
+    }
+    const end = spec.axis === "x" ? [spec.at[0], cursor[1]] : [cursor[0], spec.at[1]];
+    const a = projectPlanePoint(axis, spec.at[0], spec.at[1], width, height);
+    const b = projectPlanePoint(axis, end[0], end[1], width, height);
+    if (!a || !b || Math.hypot(a.x - b.x, a.y - b.y) < 2) {
+      el.setAttribute("visibility", "hidden");
+      continue;
+    }
+    el.setAttribute("visibility", "visible");
+    el.setAttribute("x1", a.x.toFixed(2));
+    el.setAttribute("y1", a.y.toFixed(2));
+    el.setAttribute("x2", b.x.toFixed(2));
+    el.setAttribute("y2", b.y.toFixed(2));
+  }
+  const snapDot = designSketch.querySelector(".snap-dot");
+  if (snapDot) {
+    const show = activeSketchSnap && activeSketchSnap.lineId && activeSketchSnap.point;
+    placeOverlayDot(
+      snapDot,
+      show ? projectPlanePoint(axis, activeSketchSnap.point[0], activeSketchSnap.point[1], width, height) : null
+    );
+  }
   layoutSketchRelations();
   paintSplineSelection();
   paintPointSelection();
   paintLineSelection();
+  paintArcSelection();
 }
 
 function handleAnchor(curve, index, side) {
@@ -5063,7 +6195,7 @@ function liveSplineSelection() {
   const curves = new Map((selectedSketch.curves || []).map((curve) => [curve.id, curve]));
   splineSelection = splineSelection.filter((node) => {
     const curve = curves.get(node.curveId);
-    return !!(curve && curve.type === "spline" && curve.points[node.index]);
+    return !!(curve && curve.type === "spline" && splineKnotAt(selectedSketch, curve, node.index));
   });
   return splineSelection;
 }
@@ -5071,10 +6203,14 @@ function liveSplineSelection() {
 function paintSplineSelection() {
   if (!designSketch) return;
   const live = new Set(liveSplineSelection().map((node) => splineSelectionKey(node.curveId, node.index)));
+  const status = selectedSketch ? sketchConstraintStatuses(selectedSketch).points : new Map();
   for (const el of designSketch.querySelectorAll(".spline-node")) {
     const on = live.has(splineSelectionKey(el.dataset.curveId, el.dataset.index));
     el.classList.toggle("selected", on);
     if (el.getAttribute("role") === "button") el.setAttribute("aria-pressed", on ? "true" : "false");
+    const state = status.get(el.dataset.pointId) || "under";
+    el.classList.toggle("defined", state === "full");
+    el.classList.toggle("over", state === "over");
   }
 }
 
@@ -5095,19 +6231,24 @@ function startSplineNodeDrag(drag) {
   } else if (!splineSelectionHas(curveId, index)) {
     splineSelection = [{ curveId, index }];
   }
+  const seen = new Set();
   drag.group = liveSplineSelection().flatMap((node) => {
     const curve = (selectedSketch.curves || []).find((item) => item.id === node.curveId);
-    const point = curve && curve.points[node.index];
-    if (!point) return [];
-    return [{ curve, index: node.index, origin: [point[0], point[1]] }];
+    const id = splineKnotId(curve, node.index);
+    if (!id || seen.has(id)) return [];
+    const point = sketchPointById(selectedSketch, id);
+    if (!point || !point.at) return [];
+    seen.add(id);
+    return [{ point, origin: [point.at[0], point.at[1]] }];
   });
   if (!drag.group.length) {
-    const point = drag.curve.points[index];
-    drag.group = point ? [{ curve: drag.curve, index, origin: [point[0], point[1]] }] : [];
+    const id = splineKnotId(drag.curve, index);
+    const point = id && sketchPointById(selectedSketch, id);
+    drag.group = point && point.at ? [{ point, origin: [point.at[0], point.at[1]] }] : [];
   }
   paintSplineSelection();
   if (designSketch) {
-    const keys = new Set(drag.group.map((item) => splineSelectionKey(item.curve.id, item.index)));
+    const keys = new Set(liveSplineSelection().map((node) => splineSelectionKey(node.curveId, node.index)));
     for (const el of designSketch.querySelectorAll(".spline-node")) {
       if (el.classList.contains("dot")) continue;
       if (keys.has(splineSelectionKey(el.dataset.curveId, el.dataset.index))) el.setAttribute("data-dragging", "true");
@@ -5137,9 +6278,19 @@ function forwardLinePlacement(event) {
   return true;
 }
 
+function forwardPointPlacement(event) {
+  if (!pointTool || event.button !== 0) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  placeSketchPoint(event);
+  return true;
+}
+
 function onSplinePointerDown(event) {
+  if (forwardRoundPlacement(event)) return;
   if (forwardLinePlacement(event)) return;
-  if (event.button !== 0 || !selectedSketch || splineDraft || edgeTool || rectangleTool || pointTool) return;
+  if (event.button !== 0 || !selectedSketch || splineDraft || edgeTool || rectangleTool || pointTool || circleTool || arcTool) return;
   const el = event.currentTarget;
   const curve = (selectedSketch.curves || []).find((item) => item.id === el.dataset.curveId);
   if (!curve) return;
@@ -5151,6 +6302,8 @@ function onSplinePointerDown(event) {
   const role = el.dataset.role;
   const index = Number(el.dataset.index);
   const side = el.dataset.side || "";
+  const knot = splineKnotAt(selectedSketch, curve, index);
+  if (!knot) return;
   splineDrag = {
     pointerId: event.pointerId,
     curve,
@@ -5158,9 +6311,9 @@ function onSplinePointerDown(event) {
     side,
     index,
     shiftKey: !!event.shiftKey,
-    origin: role === "node" ? [curve.points[index][0], curve.points[index][1]] : null,
+    origin: role === "node" ? [knot[0], knot[1]] : null,
     anchor: role === "node" ? null : handleAnchor(curve, index, side),
-    pointOrigin: role === "node" ? null : curve.points[index].slice(),
+    pointOrigin: role === "node" ? null : [knot[0], knot[1]],
     grab: point,
     downX: event.clientX,
     downY: event.clientY,
@@ -5189,16 +6342,11 @@ function onSplinePointerMove(event) {
   if (drag.role === "node") {
     if (Math.hypot(event.clientX - drag.downX, event.clientY - drag.downY) <= 4) return;
     if (!drag.group) startSplineNodeDrag(drag);
-    for (const item of drag.group) {
-      item.curve.points[item.index][0] = item.origin[0] + dx;
-      item.curve.points[item.index][1] = item.origin[1] + dy;
-    }
+    if (drag.group.length) moveSketchDrag(drag.group, dx, dy);
   } else {
     const at = [drag.anchor[0] + dx, drag.anchor[1] + dy];
     const offset = offsetFromHandle(drag.side, drag.pointOrigin, at);
-    if (!drag.curve.handles || drag.curve.handles.length !== drag.curve.points.length) {
-      drag.curve.handles = drag.curve.points.map(() => null);
-    }
+    splineHandleList(drag.curve);
     const current = drag.curve.handles[drag.index];
     if (isSplitHandle(current)) {
       if (drag.side === "pos") current.pos = offset;
@@ -5252,6 +6400,22 @@ if (lineButton) {
     closeMenu();
     if (!selectedSketch) return;
     setLineTool(!lineTool);
+  });
+}
+
+if (circleButton) {
+  circleButton.addEventListener("click", () => {
+    closeMenu();
+    if (!selectedSketch) return;
+    setCircleTool(!circleTool);
+  });
+}
+
+if (arcButton) {
+  arcButton.addEventListener("click", () => {
+    closeMenu();
+    if (!selectedSketch) return;
+    setArcTool(!arcTool);
   });
 }
 
@@ -5315,15 +6479,18 @@ if (designSketch) {
     if (splineTool && !splineDrag) updateSplineCursor(event);
     if (pointTool && !pointDrag) updatePointCursor(event);
     if (lineTool && !lineDrag) updateLineCursor(event);
+    if ((circleTool || arcTool) && !arcDrag) updateRoundCursor(event);
     if (edgeTool && selectedSketch && mode === "3d") updateEdgeCursor(event);
     if (rectangleTool && selectedSketch && mode === "3d") updateRectangleCursor(event);
     onSplinePointerMove(event);
     onPointPointerMove(event);
     onLinePointerMove(event);
+    onArcPointerMove(event);
   });
   designSketch.addEventListener("pointerup", onSplinePointerUp);
   designSketch.addEventListener("pointerup", onPointPointerUp);
   designSketch.addEventListener("pointerup", onLinePointerUp);
+  designSketch.addEventListener("pointerup", onArcPointerUp);
   designSketch.addEventListener("pointerup", (event) => {
     if (!rectangleTool || event.button !== 0) return;
     onViewClick(event);
@@ -5331,6 +6498,7 @@ if (designSketch) {
   designSketch.addEventListener("pointercancel", onSplinePointerUp);
   designSketch.addEventListener("pointercancel", onPointPointerUp);
   designSketch.addEventListener("pointercancel", onLinePointerUp);
+  designSketch.addEventListener("pointercancel", onArcPointerUp);
   designSketch.addEventListener("wheel", (event) => onViewWheel(event), { passive: false });
   designSketch.addEventListener("contextmenu", (event) => {
     const relationHit = event.target.closest && event.target.closest(".relation-label");
@@ -5341,6 +6509,11 @@ if (designSketch) {
     const lineHit = event.target.closest && event.target.closest(".sketch-line.hit");
     if (lineHit) {
       openSketchLineMenu(event, lineHit);
+      return;
+    }
+    const arcHit = event.target.closest && event.target.closest(".sketch-arc.hit");
+    if (arcHit) {
+      openSketchArcMenu(event, arcHit);
       return;
     }
     const pointHit = event.target.closest && event.target.closest(".sketch-point");
@@ -5359,9 +6532,7 @@ function toggleSplineTangentLock(curve, index, refresh = true) {
   const pair = frame && frame.offsets[index];
   if (!pair) return;
   historyNote();
-  if (!curve.handles || curve.handles.length !== curve.points.length) {
-    curve.handles = curve.points.map(() => null);
-  }
+  splineHandleList(curve);
   if (isSplitHandle(curve.handles[index])) {
     const forward = [-pair.neg[0], -pair.neg[1]];
     let avg = [(pair.pos[0] + forward[0]) / 2, (pair.pos[1] + forward[1]) / 2];
@@ -5397,35 +6568,37 @@ function deleteSplineNodes(nodes) {
     drop.add(node.index);
   }
   const curves = selectedSketch.curves || [];
+  const removedIds = [];
   let changed = false;
   for (let i = curves.length - 1; i >= 0; i--) {
     const curve = curves[i];
     const drop = grouped.get(curve.id);
-    if (!drop || curve.type !== "spline") continue;
-    const points = [];
+    if (!drop || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    const pointIds = [];
     const handles = [];
-    const pointIds = Array.isArray(curve.pointIds) ? [] : null;
     let removed = 0;
-    curve.points.forEach((point, index) => {
+    curve.pointIds.forEach((id, index) => {
       if (drop.has(index)) {
         removed += 1;
+        if (id) removedIds.push(id);
         return;
       }
-      points.push(point);
+      pointIds.push(id);
       handles.push(copyHandle(curve.handles && curve.handles[index]));
-      if (pointIds) pointIds.push(curve.pointIds[index] || null);
     });
     if (!removed) continue;
     changed = true;
-    if (points.length < 2) {
+    if (pointIds.length < 2 || (curve.closed && pointIds.length < 3)) {
+      for (const id of pointIds) if (id) removedIds.push(id);
       curves.splice(i, 1);
       continue;
     }
-    curve.points = points;
+    curve.pointIds = pointIds;
     curve.handles = handles;
-    curve.closed = !!curve.closed && points.length >= 3;
-    if (pointIds) curve.pointIds = pointIds;
+    curve.closed = !!curve.closed && pointIds.length >= 3;
   }
+  const unused = pointsUnusedByLines(removedIds);
+  for (const id of unused) dropSketchPoint(selectedSketch, id);
   splineSelection = [];
   if (!changed) {
     paintSplineSelection();
@@ -5448,7 +6621,7 @@ function openSplineNodeMenu(event, el) {
   const curve = (selectedSketch.curves || []).find((item) => item.id === el.dataset.curveId);
   if (!curve) return;
   const index = Number(el.dataset.index);
-  if (!curve.points[index]) return;
+  if (!splineKnotAt(selectedSketch, curve, index)) return;
   event.preventDefault();
   event.stopPropagation();
   closeMenu();
@@ -5457,12 +6630,23 @@ function openSplineNodeMenu(event, el) {
     const item = (selectedSketch.curves || []).find((entry) => entry.id === node.curveId);
     return item && splineNodeLocked(item, node.index);
   });
+  const pointIds = [];
+  const seenPoints = new Set();
+  for (const node of targets) {
+    const item = (selectedSketch.curves || []).find((entry) => entry.id === node.curveId);
+    const id = splineKnotId(item, node.index);
+    if (!id || seenPoints.has(id)) continue;
+    seenPoints.add(id);
+    pointIds.push(id);
+  }
+  appendSketchPointRelations(pointIds, splineKnotId(curve, index));
+  if (pointIds.length) menu.append(document.createElement("hr"));
   menu.append(
     menuItem("Tangent lock", () => {
       const wantLocked = !locked;
       for (const node of targets) {
         const item = (selectedSketch.curves || []).find((entry) => entry.id === node.curveId);
-        if (!item || !item.points[node.index] || splineNodeLocked(item, node.index) === wantLocked) continue;
+        if (!item || !splineKnotAt(selectedSketch, item, node.index) || splineNodeLocked(item, node.index) === wantLocked) continue;
         toggleSplineTangentLock(item, node.index, false);
       }
       rebuildSketchLines();
@@ -5670,6 +6854,7 @@ function sketchEndpoint(sketch, ref) {
 function relationPointRefs(relation) {
   if (!relation) return [];
   if (relation.type === "distance") return [relation.a, relation.b];
+  if (relation.type === "radius") return [relation.center, relation.start, relation.end];
   if (relation.type === "line") {
     const refs = [relation.point, relation.through];
     if (typeof relation.toward === "string") refs.push(relation.toward);
@@ -5718,6 +6903,9 @@ function activeSketchRelations(sketch) {
       const toward = typeof relation.toward === "string" && relation.toward;
       if (axis === !!toward) continue;
       if (toward && (toward === relation.point || toward === relation.through)) continue;
+    } else if (relation.type === "radius") {
+      if (!relation.center || !relation.start || !relation.end) continue;
+      if (relation.start === relation.end || relation.center === relation.start || relation.center === relation.end) continue;
     } else {
       continue;
     }
@@ -5733,8 +6921,9 @@ function activeSketchRelations(sketch) {
 function sketchConstraintStatuses(sketch) {
   const lineStatuses = new Map();
   const pointStatuses = new Map();
+  const arcStatuses = new Map();
   const lines = (sketch && sketch.lines) || [];
-  if (!sketch) return { lines: lineStatuses, points: pointStatuses };
+  if (!sketch) return { lines: lineStatuses, points: pointStatuses, arcs: arcStatuses };
   const over = new Set();
   const fixed = new Set();
   const relations = activeSketchRelations(sketch);
@@ -5798,6 +6987,30 @@ function sketchConstraintStatuses(sketch) {
         add(row, relation.b, 0, ux);
         add(row, relation.b, 1, uy);
         consider(row, dist - relation.value, refs);
+        continue;
+      }
+      if (relation.type === "radius") {
+        const center = atOf(relation.center);
+        const start = atOf(relation.start);
+        const end = atOf(relation.end);
+        if (!center || !start || !end) continue;
+        const sx = start[0] - center[0];
+        const sy = start[1] - center[1];
+        const ex = end[0] - center[0];
+        const ey = end[1] - center[1];
+        const ds = Math.hypot(sx, sy);
+        const de = Math.hypot(ex, ey);
+        if (ds < 1e-8 || de < 1e-8) {
+          consider(row, 1, refs);
+          continue;
+        }
+        add(row, relation.start, 0, sx / ds);
+        add(row, relation.start, 1, sy / ds);
+        add(row, relation.end, 0, -ex / de);
+        add(row, relation.end, 1, -ey / de);
+        add(row, relation.center, 0, -sx / ds + ex / de);
+        add(row, relation.center, 1, -sy / ds + ey / de);
+        consider(row, ds - de, refs);
         continue;
       }
       if (relation.type !== "line") continue;
@@ -5915,7 +7128,16 @@ function sketchConstraintStatuses(sketch) {
     const b = pointStatuses.get(line.b) || pointState(line.b);
     lineStatuses.set(line.id, a === "over" || b === "over" ? "over" : a === "full" && b === "full" ? "full" : "under");
   }
-  return { lines: lineStatuses, points: pointStatuses };
+  for (const arc of (sketch && sketch.arcs) || []) {
+    if (!arc || !arc.id) continue;
+    const ids = arc.full ? [arc.center, arc.start] : [arc.center, arc.start, arc.end];
+    const states = ids.map((id) => pointStatuses.get(id) || pointState(id));
+    arcStatuses.set(
+      arc.id,
+      states.some((state) => state === "over") ? "over" : states.every((state) => state === "full") ? "full" : "under"
+    );
+  }
+  return { lines: lineStatuses, points: pointStatuses, arcs: arcStatuses };
 }
 
 // Drop the dragged point onto the line. An axis line keeps one coordinate.
@@ -5941,6 +7163,14 @@ function lineWarmPoint(relation, mover, want, at) {
   if (len2 < 1e-12) return null;
   const t = ((want[0] - a[0]) * dx + (want[1] - a[1]) * dy) / len2;
   return [a[0] + t * dx, a[1] + t * dy];
+}
+
+function radiusWarmPoint(relation, mover, want, at) {
+  if (!want || (mover !== relation.start && mover !== relation.end)) return null;
+  const center = at(relation.center);
+  const other = at(mover === relation.start ? relation.end : relation.start);
+  if (!center || !other) return null;
+  return pointOnCircle(center, other, want);
 }
 
 function solveLinearSystem(matrix, rhs) {
@@ -6168,6 +7398,38 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
       coords[index * 2 + 1] = next[1];
     }
   }
+  // One rim of an equal radius is a circle around the centre. Park the dragged
+  // rim on that circle so a long drag does not walk there one step at a time.
+  // A point coincident with a circle or arc is the driven rim. It parks on the
+  // circle of the other rim, and a moving circle carries that point with it.
+  for (const relation of relations) {
+    if (relation.type !== "radius") continue;
+    const startDrag = !!(preferred && preferred.has(relation.start));
+    const endDrag = !!(preferred && preferred.has(relation.end));
+    const centerDrag = !!(preferred && preferred.has(relation.center));
+    const park = (mover, want) => {
+      const index = indexOf.get(mover);
+      if (!want) return;
+      const next = radiusWarmPoint(relation, mover, want, anchorAt);
+      if (!next) return;
+      if (index === undefined) {
+        const found = anchorById.get(mover);
+        if (found) moveAnchorTo(found, next[0], next[1], coords);
+        return;
+      }
+      coords[index * 2] = next[0];
+      coords[index * 2 + 1] = next[1];
+    };
+    if (relation.driven === "end") {
+      if (!endDrag && !startDrag && !centerDrag) continue;
+      park(relation.end, endDrag ? preferred.get(relation.end) : anchorAt(relation.end));
+      continue;
+    }
+    if (startDrag === endDrag) continue;
+    if (centerDrag) continue;
+    const mover = startDrag ? relation.start : relation.end;
+    park(mover, preferred.get(mover));
+  }
   // A drag's other points are only lightly held, so the numeric steps will
   // not travel a long linkage motion. Settle the mechanism here: pinned
   // points stay, dragged points return to the pointer, and each relation
@@ -6259,6 +7521,39 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
           const corr = (len - relation.value) / len;
           writeAt(relation.a, a[0] + dx * corr * (wa / sum), a[1] + dy * corr * (wa / sum));
           writeAt(relation.b, b[0] - dx * corr * (wb / sum), b[1] - dy * corr * (wb / sum));
+          continue;
+        }
+        if (relation.type === "radius") {
+          const center = readAt(relation.center);
+          const start = readAt(relation.start);
+          const end = readAt(relation.end);
+          if (!center || !start || !end) continue;
+          const ws = weightOf(relation.start, last);
+          const we = weightOf(relation.end, last);
+          const ds = Math.hypot(start[0] - center[0], start[1] - center[1]);
+          const de = Math.hypot(end[0] - center[0], end[1] - center[1]);
+          const project = (ref, at, radius) => {
+            if (!(radius > 1e-8)) return;
+            const dx = at[0] - center[0];
+            const dy = at[1] - center[1];
+            const len = Math.hypot(dx, dy);
+            if (len < 1e-8) return;
+            const scale = radius / len;
+            writeAt(ref, center[0] + dx * scale, center[1] + dy * scale);
+          };
+          // The driven point is the one on the circle. The centre and the
+          // other rim keep the radius; this point slides around it.
+          if (relation.driven === "end") {
+            if (!fixed(relation.end)) project(relation.end, end, ds);
+            continue;
+          }
+          if (ws === 0 && we > 0) project(relation.end, end, ds);
+          else if (we === 0 && ws > 0) project(relation.start, start, de);
+          else if (ws > 0 && we > 0) {
+            const radius = (ds + de) / 2;
+            project(relation.start, start, radius);
+            project(relation.end, end, radius);
+          }
           continue;
         }
         if (relation.type !== "line") continue;
@@ -6406,6 +7701,29 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
       addDeriv(row, relation.toward, 0, -(point[1] - through[1]) * weight);
       addDeriv(row, relation.toward, 1, (point[0] - through[0]) * weight);
       rows.push({ row, residual: cross * weight });
+    }
+    for (const relation of relations) {
+      if (relation.type !== "radius") continue;
+      const center = positionOf(relation.center, values);
+      const start = positionOf(relation.start, values);
+      const end = positionOf(relation.end, values);
+      if (!center || !start || !end) continue;
+      const sx = start[0] - center[0];
+      const sy = start[1] - center[1];
+      const ex = end[0] - center[0];
+      const ey = end[1] - center[1];
+      const ds = Math.hypot(sx, sy);
+      const de = Math.hypot(ex, ey);
+      if (ds < 1e-8 || de < 1e-8) continue;
+      const residual = (ds - de) * hardWeight;
+      const row = new Array(n).fill(0);
+      addDeriv(row, relation.start, 0, (sx / ds) * hardWeight);
+      addDeriv(row, relation.start, 1, (sy / ds) * hardWeight);
+      addDeriv(row, relation.end, 0, (-ex / de) * hardWeight);
+      addDeriv(row, relation.end, 1, (-ey / de) * hardWeight);
+      addDeriv(row, relation.center, 0, (-sx / ds + ex / de) * hardWeight);
+      addDeriv(row, relation.center, 1, (-sy / ds + ey / de) * hardWeight);
+      rows.push({ row, residual });
     }
     // The pointer pulls a dragged point. Every other point only prefers its
     // current place, and a drag asks for that lightly. Hard relations decide
@@ -6653,7 +7971,12 @@ function commitLineRelation(spec) {
 
 // Coincident of two points, or of a point and the origin, is horizontal and
 // vertical together. Coincident of a point and a line is that point on the line.
+// Coincident of a point and a circle or arc is that point on the circle.
 function coincidentSpecKey(spec) {
+  if (spec.type === "radius") {
+    const rims = [spec.rim, spec.point].slice().sort();
+    return `radius:${spec.center}:${rims[0]}:${rims[1]}`;
+  }
   if (spec.axis) {
     const ends = [spec.point, spec.through].slice().sort();
     return `axis:${spec.axis}:${ends[0]}:${ends[1]}`;
@@ -6683,6 +8006,38 @@ function lineCoincidentSpecs(line, pointId) {
   return [{ point: pointId, through: line.a, toward: line.b }];
 }
 
+function coincidentRelation(sketch, spec) {
+  if (!sketch || !spec) return null;
+  if (spec.type === "radius") return findRadiusRelation(sketch, spec.center, spec.rim, spec.point);
+  return findLineRelation(sketch, spec);
+}
+
+// The circle's radius point defines the circle. The selected point is not the
+// centre or an end of this curve, so coincident puts it on that same radius.
+function arcCoincidentSpecs(arc, pointId) {
+  if (!arc || !pointId || !selectedSketch) return null;
+  if (pointId === arc.center || pointId === arc.start) return null;
+  if (!arc.full && pointId === arc.end) return null;
+  if (!sketchPointById(selectedSketch, pointId)) return null;
+  if (!sketchPointById(selectedSketch, arc.center) || !sketchPointById(selectedSketch, arc.start)) return null;
+  return [{ type: "radius", point: pointId, center: arc.center, rim: arc.start }];
+}
+
+function radiusCoincidentEnd(sketch, relation) {
+  if (!relation || relation.type !== "radius" || relation.driven !== "end") return null;
+  const owned = (sketch && sketch.arcs || []).some((arc) => (
+    arc
+    && !arc.full
+    && arc.center === relation.center
+    && (
+      (arc.start === relation.start && arc.end === relation.end)
+      || (arc.start === relation.end && arc.end === relation.start)
+    )
+  ));
+  if (owned) return null;
+  return relation.end;
+}
+
 function coincidentSelection() {
   if (!selectedSketch) return null;
   const points = livePointSelection();
@@ -6692,6 +8047,12 @@ function coincidentSelection() {
     return specs && { specs, moverId: points[0] };
   }
   if (lines.length) return null;
+  const arcs = liveArcSelection();
+  if (arcs.length === 1 && points.length === 1 && !sketchOriginSelected) {
+    const specs = arcCoincidentSpecs(sketchArcById(selectedSketch, arcs[0]), points[0]);
+    return specs && { specs, moverId: points[0] };
+  }
+  if (arcs.length) return null;
   if (points.length === 2 && !sketchOriginSelected) {
     return {
       specs: [
@@ -6727,13 +8088,45 @@ function solveCoincident(moverId) {
   refreshSketchAfterRelation();
 }
 
+function snapOntoRadius(sketch, relation, moverId) {
+  const center = sketchEndpoint(sketch, relation.center);
+  const rimId = moverId === relation.start ? relation.end : relation.start;
+  const rim = sketchEndpoint(sketch, rimId);
+  const at = sketchEndpoint(sketch, moverId);
+  if (!center || !rim || !at) return;
+  let next = pointOnCircle(center, rim, at);
+  if (!next) {
+    const radius = Math.hypot(rim[0] - center[0], rim[1] - center[1]);
+    if (!(radius > 1e-6)) return;
+    next = [center[0] + radius, center[1]];
+  }
+  if (shiftImageAnchor(sketch, moverId, next[0], next[1])) return;
+  const point = sketchPointById(sketch, moverId);
+  if (!point || !point.at) return;
+  point.at[0] = next[0];
+  point.at[1] = next[1];
+}
+
 function addCoincident(specs, moverId) {
   if (!selectedSketch || !specs || !specs.length) return;
-  const missing = specs.filter((spec) => !findLineRelation(selectedSketch, spec));
+  const missing = specs.filter((spec) => !coincidentRelation(selectedSketch, spec));
   if (!missing.length) return;
   historyNote();
   if (!selectedSketch.relations) selectedSketch.relations = [];
   for (const spec of missing) {
+    if (spec.type === "radius") {
+      const relation = {
+        id: newId(),
+        type: "radius",
+        center: spec.center,
+        start: spec.rim,
+        end: spec.point,
+        driven: "end",
+      };
+      selectedSketch.relations.push(relation);
+      snapOntoRadius(selectedSketch, relation, spec.point);
+      continue;
+    }
     const relation = {
       id: newId(),
       type: "line",
@@ -6762,14 +8155,14 @@ function removeCoincident(relations) {
 function applyCoincident() {
   const chosen = coincidentSelection();
   if (!chosen) return;
-  const existing = chosen.specs.map((spec) => findLineRelation(selectedSketch, spec));
+  const existing = chosen.specs.map((spec) => coincidentRelation(selectedSketch, spec));
   if (existing.every(Boolean)) removeCoincident(existing);
   else addCoincident(chosen.specs, chosen.moverId);
 }
 
 function appendCoincidentChoice(specs, moverId) {
   if (!specs || !specs.length || !selectedSketch) return;
-  const existing = specs.map((spec) => findLineRelation(selectedSketch, spec));
+  const existing = specs.map((spec) => coincidentRelation(selectedSketch, spec));
   const chosen = coincidentSelection();
   const shortcut = chosen && sameCoincidentSpecs(chosen.specs, specs) ? "I" : "";
   if (existing.every(Boolean)) {
@@ -6876,7 +8269,10 @@ function syncSketchRelations() {
   group.replaceChildren();
   if (!selectedSketch || mode !== "3d") return;
   for (const relation of selectedSketch.relations || []) {
-    if (!relation || (relation.type !== "distance" && relation.type !== "line")) continue;
+    if (!relation) continue;
+    if (relation.type === "radius") {
+      if (!radiusCoincidentEnd(selectedSketch, relation)) continue;
+    } else if (relation.type !== "distance" && relation.type !== "line") continue;
     const label = svgEl("text");
     label.setAttribute("class", "relation-label");
     label.dataset.relationId = relation.id;
@@ -6921,6 +8317,32 @@ function layoutSketchRelations() {
       el.setAttribute("x", ((pa.x + pb.x) / 2).toFixed(2));
       el.setAttribute("y", ((pa.y + pb.y) / 2 - 12).toFixed(2));
       el.textContent = relation.axis === "y" ? (partner ? "C" : "H") : relation.axis === "x" ? "V" : "C";
+      continue;
+    }
+    if (relation.type === "radius") {
+      const guestId = radiusCoincidentEnd(selectedSketch, relation);
+      const guest = guestId && sketchEndpoint(selectedSketch, guestId);
+      const center = guest && sketchEndpoint(selectedSketch, relation.center);
+      const pg = guest && projectPlanePoint(axis, guest[0], guest[1], width, height);
+      const pc = center && projectPlanePoint(axis, center[0], center[1], width, height);
+      if (!pg || !pc) {
+        el.setAttribute("visibility", "hidden");
+        continue;
+      }
+      let nx = pg.x - pc.x;
+      let ny = pg.y - pc.y;
+      const span = Math.hypot(nx, ny);
+      if (span < 1) {
+        nx = 0;
+        ny = -1;
+      } else {
+        nx /= span;
+        ny /= span;
+      }
+      el.setAttribute("visibility", "visible");
+      el.setAttribute("x", (pg.x + nx * 14).toFixed(2));
+      el.setAttribute("y", (pg.y + ny * 14).toFixed(2));
+      el.textContent = "C";
       continue;
     }
     const a = sketchEndpoint(selectedSketch, relation.a);
@@ -6987,6 +8409,8 @@ function openSketchRelationMenu(event, id) {
     } else {
       menu.append(menuItem(`Remove ${lineRelationLabel(relation).toLowerCase()}`, () => removeSketchRelation(id), "danger"));
     }
+  } else if (relation.type === "radius" && radiusCoincidentEnd(selectedSketch, relation)) {
+    menu.append(menuItem("Remove coincident", () => removeSketchRelation(id), "danger"));
   }
   placeMenu(event.clientX, event.clientY);
 }
@@ -7113,8 +8537,9 @@ function commitPointClick(drag) {
 }
 
 function onPointPointerDown(event) {
+  if (forwardRoundPlacement(event)) return;
   if (forwardLinePlacement(event)) return;
-  if (event.button !== 0 || !selectedSketch || splineTool || splineDraft || edgeTool || rectangleTool) return;
+  if (event.button !== 0 || !selectedSketch || splineTool || splineDraft || edgeTool || rectangleTool || circleTool || arcTool) return;
   const el = event.currentTarget;
   const point = (selectedSketch.points || []).find((item) => item.id === el.dataset.pointId);
   if (!point || !point.at) return;
@@ -7200,6 +8625,8 @@ function deleteSketchPoints(ids) {
   selectedSketch.lines = (selectedSketch.lines || []).filter((line) => (
     line && !drop.has(line.a) && !drop.has(line.b)
   ));
+  detachSketchArcs(selectedSketch, drop);
+  stripSplinePoints(selectedSketch, drop);
   const liveLines = new Set(selectedSketch.lines.map((line) => line.id));
   lineSelection = lineSelection.filter((id) => liveLines.has(id));
   pointSelection = pointSelection.filter((id) => !drop.has(id));
@@ -7215,6 +8642,54 @@ function pointMenuTargets(id) {
   return livePointSelection().slice();
 }
 
+function appendSketchPointRelations(ids, focusId) {
+  if (!selectedSketch || !ids || !ids.length || ids.length > 3) return;
+  const id = focusId || ids[0];
+  if (ids.length === 1) {
+    const existing = findSketchDistance(selectedSketch, ids[0], ORIGIN_KEY);
+    menu.append(menuItem(existing ? "Edit distance from origin" : "Distance from origin", () => {
+      setSketchDistance(ids[0], ORIGIN_KEY, ids[0]);
+    }));
+    if (existing) {
+      menu.append(menuItem("Remove distance from origin", () => removeSketchRelation(existing.id), "danger"));
+    }
+    appendSketchRelationChoice("Horizontal", { point: ids[0], through: ORIGIN_KEY, axis: "y" });
+    appendSketchRelationChoice("Vertical", { point: ids[0], through: ORIGIN_KEY, axis: "x" });
+    const lines = liveLineSelection();
+    const arcs = liveArcSelection();
+    const onLine = lines.length === 1
+      ? lineCoincidentSpecs(sketchLineById(selectedSketch, lines[0]), ids[0])
+      : null;
+    const onArc = arcs.length === 1
+      ? arcCoincidentSpecs(sketchArcById(selectedSketch, arcs[0]), ids[0])
+      : null;
+    if (onLine) appendCoincidentChoice(onLine, ids[0]);
+    else if (onArc) appendCoincidentChoice(onArc, ids[0]);
+    else {
+      appendCoincidentChoice([
+        { point: ids[0], through: ORIGIN_KEY, axis: "y" },
+        { point: ids[0], through: ORIGIN_KEY, axis: "x" },
+      ], ids[0]);
+    }
+  } else if (ids.length === 2) {
+    const existing = findSketchDistance(selectedSketch, ids[0], ids[1]);
+    menu.append(menuItem(existing ? "Edit distance" : "Distance", () => {
+      setSketchDistance(ids[0], ids[1], id);
+    }));
+    if (existing) menu.append(menuItem("Remove distance", () => removeSketchRelation(existing.id), "danger"));
+    const other = ids[0] === id ? ids[1] : ids[0];
+    appendSketchRelationChoice("Horizontal", { point: id, through: other, axis: "y" });
+    appendSketchRelationChoice("Vertical", { point: id, through: other, axis: "x" });
+    appendCoincidentChoice([
+      { point: id, through: other, axis: "y" },
+      { point: id, through: other, axis: "x" },
+    ], id);
+  } else if (ids.length === 3) {
+    const others = ids.filter((pointId) => pointId !== id);
+    appendCoincidentChoice([{ point: id, through: others[0], toward: others[1] }], id);
+  }
+}
+
 function openSketchPointMenu(event, el) {
   if (!selectedSketch || splineDraft || mode !== "3d") return;
   const id = el.dataset.pointId;
@@ -7223,44 +8698,7 @@ function openSketchPointMenu(event, el) {
   event.stopPropagation();
   closeMenu();
   const targets = pointMenuTargets(id);
-  if (targets.length === 1) {
-    const existing = findSketchDistance(selectedSketch, targets[0], ORIGIN_KEY);
-    menu.append(menuItem(existing ? "Edit distance from origin" : "Distance from origin", () => {
-      setSketchDistance(targets[0], ORIGIN_KEY, targets[0]);
-    }));
-    if (existing) {
-      menu.append(menuItem("Remove distance from origin", () => removeSketchRelation(existing.id), "danger"));
-    }
-    appendSketchRelationChoice("Horizontal", { point: targets[0], through: ORIGIN_KEY, axis: "y" });
-    appendSketchRelationChoice("Vertical", { point: targets[0], through: ORIGIN_KEY, axis: "x" });
-    const lines = liveLineSelection();
-    const onLine = lines.length === 1
-      ? lineCoincidentSpecs(sketchLineById(selectedSketch, lines[0]), targets[0])
-      : null;
-    if (onLine) appendCoincidentChoice(onLine, targets[0]);
-    else {
-      appendCoincidentChoice([
-        { point: targets[0], through: ORIGIN_KEY, axis: "y" },
-        { point: targets[0], through: ORIGIN_KEY, axis: "x" },
-      ], targets[0]);
-    }
-  } else if (targets.length === 2) {
-    const existing = findSketchDistance(selectedSketch, targets[0], targets[1]);
-    menu.append(menuItem(existing ? "Edit distance" : "Distance", () => {
-      setSketchDistance(targets[0], targets[1], id);
-    }));
-    if (existing) menu.append(menuItem("Remove distance", () => removeSketchRelation(existing.id), "danger"));
-    const other = targets[0] === id ? targets[1] : targets[0];
-    appendSketchRelationChoice("Horizontal", { point: id, through: other, axis: "y" });
-    appendSketchRelationChoice("Vertical", { point: id, through: other, axis: "x" });
-    appendCoincidentChoice([
-      { point: id, through: other, axis: "y" },
-      { point: id, through: other, axis: "x" },
-    ], id);
-  } else if (targets.length === 3) {
-    const others = targets.filter((pointId) => pointId !== id);
-    appendCoincidentChoice([{ point: id, through: others[0], toward: others[1] }], id);
-  }
+  appendSketchPointRelations(targets, id);
   const freeTargets = targets.filter((pointId) => {
     const point = sketchPointById(selectedSketch, pointId);
     return point && !point.imageId;
@@ -7345,8 +8783,10 @@ function commitLineClick(drag) {
 }
 
 function onLinePointerDown(event) {
+  if (forwardRoundPlacement(event)) return;
   if (forwardLinePlacement(event)) return;
-  if (event.button !== 0 || !selectedSketch || splineTool || splineDraft || edgeTool || rectangleTool || pointTool) return;
+  if (forwardPointPlacement(event)) return;
+  if (event.button !== 0 || !selectedSketch || splineTool || splineDraft || edgeTool || rectangleTool || pointTool || circleTool || arcTool) return;
   const line = sketchLineById(selectedSketch, event.currentTarget.dataset.lineId);
   if (!line || !sketchLineEnds(selectedSketch, line)) return;
   const at = eventToPlanePoint(event, selectedSketch.plane);
@@ -7409,12 +8849,45 @@ function onLinePointerUp(event) {
   }
 }
 
+function stripSplinePoints(sketch, drop) {
+  const curves = (sketch && sketch.curves) || [];
+  for (let i = curves.length - 1; i >= 0; i--) {
+    const curve = curves[i];
+    if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    if (!curve.pointIds.some((id) => drop.has(id))) continue;
+    const pointIds = [];
+    const handles = [];
+    curve.pointIds.forEach((id, index) => {
+      if (drop.has(id)) return;
+      pointIds.push(id);
+      handles.push(copyHandle(curve.handles && curve.handles[index]));
+    });
+    if (pointIds.length < 2 || (curve.closed && pointIds.length < 3)) {
+      curves.splice(i, 1);
+      continue;
+    }
+    curve.pointIds = pointIds;
+    curve.handles = handles;
+    curve.closed = !!curve.closed && pointIds.length >= 3;
+  }
+}
+
 function pointsUnusedByLines(ids) {
   const used = new Set();
   for (const line of selectedSketch.lines || []) {
     if (!line) continue;
     used.add(line.a);
     used.add(line.b);
+  }
+  for (const curve of selectedSketch.curves || []) {
+    if (!curve || curve.type !== "spline") continue;
+    for (const id of curve.pointIds || []) used.add(id);
+  }
+  for (const arc of selectedSketch.arcs || []) {
+    if (!arc) continue;
+    used.add(arc.center);
+    used.add(arc.start);
+    used.add(arc.end);
   }
   const pending = [];
   const seen = new Set();
@@ -7492,6 +8965,219 @@ function openSketchLineMenu(event, el) {
   placeMenu(event.clientX, event.clientY);
 }
 
+function liveArcSelection() {
+  if (!selectedSketch) {
+    arcSelection = [];
+    return [];
+  }
+  const ids = new Set((selectedSketch.arcs || []).map((arc) => arc && arc.id));
+  arcSelection = arcSelection.filter((id) => ids.has(id));
+  return arcSelection;
+}
+
+function arcSelectionHas(id) {
+  return arcSelection.includes(id);
+}
+
+function paintArcSelection() {
+  if (!designSketch) return;
+  const live = new Set(liveArcSelection());
+  const status = selectedSketch ? sketchConstraintStatuses(selectedSketch).arcs : new Map();
+  for (const el of designSketch.querySelectorAll(".sketch-arc")) {
+    const on = live.has(el.dataset.arcId);
+    el.classList.toggle("selected", on);
+    if (el.getAttribute("role") === "button") el.setAttribute("aria-pressed", on ? "true" : "false");
+    const state = status.get(el.dataset.arcId) || "under";
+    el.classList.toggle("defined", state === "full");
+    el.classList.toggle("over", state === "over");
+  }
+}
+
+function arcDragPoints(arcs) {
+  const seen = new Set();
+  const group = [];
+  for (const arc of arcs) {
+    const ids = arc && arc.full ? [arc.center, arc.start] : [arc && arc.center, arc && arc.start, arc && arc.end];
+    for (const pointId of ids) {
+      if (!pointId || seen.has(pointId)) continue;
+      const point = sketchPointById(selectedSketch, pointId);
+      if (!point || !point.at) continue;
+      seen.add(pointId);
+      group.push({ point, origin: [point.at[0], point.at[1]] });
+    }
+  }
+  return group;
+}
+
+function startArcDrag(drag) {
+  const id = drag.arc.id;
+  if (drag.shiftKey) {
+    if (!arcSelectionHas(id)) arcSelection = arcSelection.concat([id]);
+  } else if (!arcSelectionHas(id)) {
+    arcSelection = [id];
+  }
+  const arcs = liveArcSelection().map((arcId) => sketchArcById(selectedSketch, arcId)).filter(Boolean);
+  drag.group = arcDragPoints(arcs);
+  paintArcSelection();
+  if (designSketch) {
+    const keys = new Set(liveArcSelection());
+    for (const el of designSketch.querySelectorAll(".sketch-arc.hit")) {
+      if (keys.has(el.dataset.arcId)) el.setAttribute("data-dragging", "true");
+    }
+  }
+  document.body.style.cursor = "grabbing";
+}
+
+function commitArcClick(drag) {
+  const id = drag.arc.id;
+  if (drag.shiftKey) {
+    arcSelection = arcSelectionHas(id)
+      ? arcSelection.filter((arcId) => arcId !== id)
+      : arcSelection.concat([id]);
+  } else {
+    arcSelection = [id];
+  }
+  paintArcSelection();
+}
+
+function onArcPointerDown(event) {
+  if (forwardRoundPlacement(event)) return;
+  if (forwardLinePlacement(event)) return;
+  if (forwardPointPlacement(event)) return;
+  if (event.button !== 0 || !selectedSketch || splineTool || splineDraft || edgeTool || rectangleTool || pointTool || lineTool) return;
+  const arc = sketchArcById(selectedSketch, event.currentTarget.dataset.arcId);
+  if (!arc || !sketchArcSamples(selectedSketch, arc)) return;
+  const at = eventToPlanePoint(event, selectedSketch.plane);
+  if (!at) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  arcDrag = {
+    pointerId: event.pointerId,
+    arc,
+    shiftKey: !!event.shiftKey,
+    grab: at,
+    downX: event.clientX,
+    downY: event.clientY,
+    el: event.currentTarget,
+    group: null,
+  };
+  historyOpen();
+  try {
+    event.currentTarget.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // A pointer that already ended has no capture target.
+  }
+}
+
+function onArcPointerMove(event) {
+  const drag = arcDrag;
+  if (!drag || event.pointerId !== drag.pointerId || !selectedSketch) return;
+  const at = eventToPlanePoint(event, selectedSketch.plane);
+  if (!at) return;
+  if (Math.hypot(event.clientX - drag.downX, event.clientY - drag.downY) <= 4) return;
+  if (!drag.group) startArcDrag(drag);
+  moveSketchDrag(drag.group, at[0] - drag.grab[0], at[1] - drag.grab[1]);
+  rebuildSketchLines();
+  layoutDesignSketch();
+}
+
+function onArcPointerUp(event) {
+  const drag = arcDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const travel = Math.hypot(event.clientX - drag.downX, event.clientY - drag.downY);
+  const arcClick = travel <= 4;
+  arcDrag = null;
+  clearSplineDragStyle();
+  if (drag.el.hasPointerCapture(event.pointerId)) drag.el.releasePointerCapture(event.pointerId);
+  document.body.style.cursor = "";
+  try {
+    if (arcClick && event.type === "pointerup") {
+      commitArcClick(drag);
+      return;
+    }
+    if (arcClick) return;
+    fitDatumPlanes();
+    rebuildSketchLines();
+    layoutDesignSketch();
+  } finally {
+    historyClose();
+  }
+}
+
+function deleteSketchArcs(ids, withPoints) {
+  if (!selectedSketch || !ids || !ids.length) return;
+  historyNote();
+  const drop = new Set(ids);
+  const before = selectedSketch.arcs || [];
+  const removed = before.filter((arc) => arc && drop.has(arc.id));
+  if (!removed.length) {
+    paintArcSelection();
+    return;
+  }
+  selectedSketch.arcs = before.filter((arc) => arc && !drop.has(arc.id));
+  selectedSketch.relations = (selectedSketch.relations || []).filter((relation) => {
+    if (!relation || relation.type !== "radius") return true;
+    const used = removed.some((arc) => (
+      relation.center === arc.center
+      && ((relation.start === arc.start && relation.end === arc.end) || (relation.start === arc.end && relation.end === arc.start))
+    ));
+    if (!used) return true;
+    return (selectedSketch.arcs || []).some((arc) => (
+      relation.center === arc.center
+      && ((relation.start === arc.start && relation.end === arc.end) || (relation.start === arc.end && relation.end === arc.start))
+    ));
+  });
+  arcSelection = arcSelection.filter((id) => !drop.has(id));
+  if (withPoints) {
+    const endpoints = [];
+    for (const arc of removed) endpoints.push(arc.center, arc.start, arc.full ? null : arc.end);
+    const pointIds = pointsUnusedByLines(endpoints);
+    if (pointIds.length) deleteSketchPoints(pointIds);
+  }
+  fitDatumPlanes();
+  rebuildSketchLines();
+  syncDesignSketchModel();
+  layoutDesignSketch();
+}
+
+function arcMenuTargets(id) {
+  if (!arcSelectionHas(id)) arcSelection = [id];
+  paintArcSelection();
+  return liveArcSelection().slice();
+}
+
+function openSketchArcMenu(event, el) {
+  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  const arc = sketchArcById(selectedSketch, el.dataset.arcId);
+  if (!arc) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  const targets = arcMenuTargets(arc.id);
+  if (targets.length === 1) {
+    const current = sketchArcById(selectedSketch, targets[0]);
+    if (current && sketchPointById(selectedSketch, current.center) && sketchPointById(selectedSketch, current.start)) {
+      const existing = findSketchDistance(selectedSketch, current.center, current.start);
+      menu.append(menuItem(existing ? "Edit radius" : "Radius", () => {
+        setSketchDistance(current.center, current.start, current.start);
+      }));
+      if (existing) menu.append(menuItem("Remove radius", () => removeSketchRelation(existing.id), "danger"));
+      const points = livePointSelection();
+      if (points.length === 1) {
+        const specs = arcCoincidentSpecs(current, points[0]);
+        if (specs) appendCoincidentChoice(specs, points[0]);
+      }
+      menu.append(document.createElement("hr"));
+    }
+  }
+  const many = targets.length > 1;
+  const noun = many ? "curves" : (arc.full ? "circle" : "arc");
+  menu.append(menuItem(`Delete ${noun}`, () => deleteSketchArcs(targets, false), "danger"));
+  menu.append(menuItem(`Delete ${noun} and points`, () => deleteSketchArcs(targets, true), "danger"));
+  placeMenu(event.clientX, event.clientY);
+}
+
 function readHandle(value) {
   if (Array.isArray(value)) return readOffset(value);
   if (!value || typeof value !== "object" || value.locked !== false) return null;
@@ -7510,36 +9196,23 @@ function readOffset(value) {
   return [x, y];
 }
 
-function readSpline(record) {
-  if (!record || record.type !== "spline" || !Array.isArray(record.points)) return null;
+function readSpline(record, points) {
+  if (!record || record.type !== "spline" || !Array.isArray(record.pointIds)) return null;
+  const known = new Set((points || []).map((point) => point && point.id));
   const closed = !!record.closed;
   const rawHandles = Array.isArray(record.handles) ? record.handles : null;
-  const rawIds = Array.isArray(record.pointIds) ? record.pointIds : null;
-  const points = [];
-  const handles = [];
   const pointIds = [];
-  record.points.forEach((point, index) => {
-    if (!Array.isArray(point) || point.length < 2) return;
-    const x = Number(point[0]);
-    const y = Number(point[1]);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const last = points[points.length - 1];
-    if (last && Math.hypot(x - last[0], y - last[1]) <= 1e-5) return;
-    points.push([x, y]);
+  const handles = [];
+  record.pointIds.forEach((id, index) => {
+    if (typeof id !== "string" || !known.has(id) || pointIds[pointIds.length - 1] === id) return;
+    pointIds.push(id);
     handles.push(rawHandles ? readHandle(rawHandles[index]) : null);
-    const id = rawIds && rawIds[index];
-    pointIds.push(typeof id === "string" && id ? id : null);
   });
-  if (closed && points.length > 1) {
-    const first = points[0];
-    const last = points[points.length - 1];
-    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-5) {
-      points.pop();
-      handles.pop();
-      pointIds.pop();
-    }
+  if (closed && pointIds.length > 1 && pointIds[0] === pointIds[pointIds.length - 1]) {
+    pointIds.pop();
+    handles.pop();
   }
-  if (points.length < 2 || (closed && points.length < 3)) return null;
+  if (pointIds.length < 2 || (closed && pointIds.length < 3)) return null;
   if (!rawHandles && !closed) {
     handles[0] = readOffset(record.startOffset);
     handles[handles.length - 1] = readOffset(record.endOffset);
@@ -7547,10 +9220,9 @@ function readSpline(record) {
   return {
     id: typeof record.id === "string" && record.id ? record.id : newId(),
     type: "spline",
-    points,
-    closed: closed && points.length >= 3,
-    handles,
     pointIds,
+    closed: closed && pointIds.length >= 3,
+    handles,
   };
 }
 
@@ -7599,6 +9271,14 @@ function readSketchRelations(list, points) {
       relation = { type: "line", point, through };
       if (axis) relation.axis = axis;
       if (toward) relation.toward = toward;
+    } else if (record.type === "radius") {
+      const center = typeof record.center === "string" ? record.center : "";
+      const start = typeof record.start === "string" ? record.start : "";
+      const end = typeof record.end === "string" ? record.end : "";
+      if (!center || !start || !end || !ids.has(center) || !ids.has(start) || !ids.has(end)) continue;
+      if (center === start || center === end || start === end) continue;
+      relation = { type: "radius", center, start, end };
+      if (record.driven === "end") relation.driven = "end";
     } else {
       continue;
     }
@@ -7626,6 +9306,20 @@ function packSketchRelations(relations) {
         b: relation.b,
         value: Math.round(value * 10000) / 10000,
       });
+      continue;
+    }
+    if (relation.type === "radius") {
+      if (typeof relation.center !== "string" || typeof relation.start !== "string" || typeof relation.end !== "string") continue;
+      if (relation.center === relation.start || relation.center === relation.end || relation.start === relation.end) continue;
+      const packedRadius = {
+        id: relation.id,
+        type: "radius",
+        center: relation.center,
+        start: relation.start,
+        end: relation.end,
+      };
+      if (relation.driven === "end") packedRadius.driven = "end";
+      packed.push(packedRadius);
       continue;
     }
     if (relation.type !== "line") continue;
@@ -7677,6 +9371,60 @@ function readSketchLines(list, points) {
   return lines;
 }
 
+function packSketchArcs(arcs, points) {
+  const ids = new Set((points || []).map((point) => point && point.id));
+  const packed = [];
+  const seen = new Set();
+  for (const arc of arcs || []) {
+    if (!arc || !ids.has(arc.center) || !ids.has(arc.start)) continue;
+    const full = !!arc.full;
+    const end = full ? arc.start : arc.end;
+    if (!ids.has(end) || arc.center === arc.start || arc.center === end) continue;
+    if (!full && arc.start === end) continue;
+    let id = typeof arc.id === "string" && arc.id ? arc.id : newId();
+    if (seen.has(id)) id = newId();
+    seen.add(id);
+    packed.push({
+      id,
+      center: arc.center,
+      start: arc.start,
+      end,
+      full,
+      clockwise: full ? true : !!arc.clockwise,
+    });
+  }
+  return packed;
+}
+
+function readSketchArcs(list, points) {
+  if (!Array.isArray(list)) return [];
+  const ids = new Set((points || []).map((point) => point.id));
+  const seen = new Set();
+  const arcs = [];
+  for (const record of list) {
+    if (!record) continue;
+    const center = typeof record.center === "string" ? record.center : "";
+    const start = typeof record.start === "string" ? record.start : "";
+    const full = record.full === true || record.end === start;
+    const end = full ? start : (typeof record.end === "string" ? record.end : "");
+    if (!center || !start || !end || !ids.has(center) || !ids.has(start) || !ids.has(end)) continue;
+    if (center === start || center === end) continue;
+    if (!full && start === end) continue;
+    let id = typeof record.id === "string" && record.id ? record.id : newId();
+    if (seen.has(id)) id = newId();
+    seen.add(id);
+    arcs.push({
+      id,
+      center,
+      start,
+      end,
+      full,
+      clockwise: full ? true : record.clockwise === true,
+    });
+  }
+  return arcs;
+}
+
 function packSketchPoints(points) {
   const packed = [];
   for (const point of points || []) {
@@ -7698,12 +9446,14 @@ function packSketch(sketch) {
     id: sketch.id,
     name: sketch.name,
     plane: sketch.plane,
-    curves: (sketch.curves || []).map(packCurve),
+    curves: (sketch.curves || []).map(packCurve).filter(Boolean),
   };
   const points = packSketchPoints(sketch.points);
   if (points.length) packed.points = points;
   const lines = packSketchLines(sketch.lines, sketch.points);
   if (lines.length) packed.lines = lines;
+  const arcs = packSketchArcs(sketch.arcs, sketch.points);
+  if (arcs.length) packed.arcs = arcs;
   const relations = packSketchRelations(sketch.relations);
   if (relations.length) packed.relations = relations;
   const images = (sketch.images || []).map(packSketchImage).filter(Boolean);
@@ -7793,12 +9543,12 @@ function readSketchImages(list, seen) {
   return images;
 }
 
-function readSketchCurves(list) {
+function readSketchCurves(list, points) {
   if (!Array.isArray(list)) return [];
   const curves = [];
   const seen = new Set();
   for (const record of list) {
-    const curve = readSpline(record) || readRectangle(record);
+    const curve = readSpline(record, points);
     if (!curve) continue;
     if (seen.has(curve.id)) curve.id = newId();
     seen.add(curve.id);
@@ -7822,59 +9572,34 @@ function packHandle(record) {
   };
 }
 
-function readRectangle(record) {
-  if (!record || record.type !== "rectangle" || !Array.isArray(record.points) || record.points.length < 2) return null;
-  const first = readOffset(record.points[0]);
-  const second = readOffset(record.points[1]);
-  if (!first || !second) return null;
-  const definition = record.mode === "center" ? "center" : "corner";
-  if (!rectangleCorners(first, second, definition)) return null;
-  return {
-    id: typeof record.id === "string" && record.id ? record.id : newId(),
-    type: "rectangle",
-    mode: definition,
-    points: [first, second],
-  };
-}
-
-function packRectangle(curve) {
-  return {
-    type: "rectangle",
-    id: curve.id,
-    mode: curve.mode === "center" ? "center" : "corner",
-    points: curve.points.slice(0, 2).map((point) => [
-      Math.round(point[0] * 10000) / 10000,
-      Math.round(point[1] * 10000) / 10000,
-    ]),
-  };
+function adoptLegacyRectangles(records, points, lines, relations) {
+  if (!Array.isArray(records)) return;
+  const sketch = { points, lines, relations };
+  for (const record of records) {
+    if (!record || record.type !== "rectangle") continue;
+    const first = readOffset(record.points && record.points[0]);
+    const second = readOffset(record.points && record.points[1]);
+    const corners = rectangleCorners(first, second, record.mode === "center" ? "center" : "corner");
+    if (!corners) continue;
+    commitRectangleCorners(sketch, corners, [], false);
+  }
 }
 
 function packCurve(curve) {
-  if (curve && curve.type === "rectangle") return packRectangle(curve);
+  if (!curve || curve.type !== "spline") return null;
   return packSpline(curve);
 }
 
 function packSpline(curve) {
+  if (!curve || !Array.isArray(curve.pointIds) || curve.pointIds.length < 2) return null;
   const packed = {
     type: "spline",
     id: curve.id,
     closed: !!curve.closed,
-    points: curve.points.map((point) => [
-      Math.round(point[0] * 10000) / 10000,
-      Math.round(point[1] * 10000) / 10000,
-    ]),
+    pointIds: curve.pointIds.slice(),
   };
   const handles = (curve.handles || []).map((record) => packHandle(record));
   if (handles.some((record) => record)) packed.handles = handles;
-  if (!curve.closed && Array.isArray(curve.handles && curve.handles[0])) packed.startOffset = handles[0];
-  const lastHandle = curve.handles && curve.handles[curve.handles.length - 1];
-  if (!curve.closed && Array.isArray(lastHandle)) packed.endOffset = handles[handles.length - 1];
-  if (Array.isArray(curve.pointIds) && curve.pointIds.some((id) => typeof id === "string" && id)) {
-    packed.pointIds = curve.points.map((_, index) => {
-      const id = curve.pointIds[index];
-      return typeof id === "string" && id ? id : null;
-    });
-  }
   return packed;
 }
 
@@ -7931,7 +9656,7 @@ const PROJECT_VERSION = 1;
 const PROJECT_KEYS = new Set(["format", "version", "parts", "images", "sketches", "objects", "parameters", "view"]);
 const IMAGE_KEYS = new Set(["id", "name", "mime", "data", "hidden", "seeThrough", "center", "width", "height", "aspect", "flipX", "flipY", "angle", "anchors"]);
 const LEGACY_IMAGE_KEYS = new Set(["id", "name", "mime", "data", "placedMode", "hidden", "seeThrough", "frame"]);
-const SKETCH_KEYS = new Set(["id", "name", "plane", "curves", "points", "lines", "relations", "images"]);
+const SKETCH_KEYS = new Set(["id", "name", "plane", "curves", "points", "lines", "arcs", "relations", "images"]);
 const FRAME_KEYS = new Set(["center", "xAxis", "yAxis", "normal", "width", "height", "aspect"]);
 const IMAGE_LIFT = 0.45;
 const IMAGE_LIFT_STEP = 0.06;
@@ -8266,10 +9991,6 @@ function sketchImagePlacement(sketch, aspect) {
     }
   }
   for (const point of sketch.points || []) if (point && point.at) include(point.at[0], point.at[1]);
-  for (const curve of sketch.curves || []) {
-    const outline = curve.type === "rectangle" ? rectangleOutline(curve) : null;
-    for (const point of outline || curve.points || []) include(point[0], point[1]);
-  }
   if (!Number.isFinite(minU) || maxU - minU < 1e-3 || maxV - minV < 1e-3) {
     const height = 160;
     return { center: [0, 0], width: height * aspect, height };
@@ -8356,6 +10077,7 @@ function deleteImage(mesh) {
         relationPointRefs(relation).every((ref) => ref === ORIGIN_KEY || !drop.has(ref))
       ));
       sketch.lines = (sketch.lines || []).filter((line) => line && !drop.has(line.a) && !drop.has(line.b));
+      detachSketchArcs(sketch, drop);
       pointSelection = pointSelection.filter((id) => !drop.has(id));
     }
   }
@@ -8817,6 +10539,8 @@ function sketchAcceptsOrigin() {
     && !lineTool
     && !edgeTool
     && !rectangleTool
+    && !circleTool
+    && !arcTool
   );
 }
 
@@ -8969,10 +10693,11 @@ let boxSelect = null;
 
 function marqueeAllowed() {
   if (mode === "svg" || placeState !== "idle" || sketchArm) return false;
-  if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || sketchDrag) return false;
+  if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || arcDrag || sketchDrag) return false;
   if (edgeTool && selectedSketch && mode === "3d") return false;
   if (rectangleTool && selectedSketch && mode === "3d") return false;
   if (lineTool && selectedSketch && mode === "3d") return false;
+  if ((circleTool || arcTool) && selectedSketch && mode === "3d") return false;
   return true;
 }
 
@@ -9031,10 +10756,8 @@ function sketchHitsMarquee(sketch, rect, host) {
   const height = viewport.clientHeight;
   for (const curve of sketch.curves || []) {
     const samples = curve.type === "spline"
-      ? sampleSplineCurve(curve.points, curve.closed, curve.handles)
-      : curve.type === "rectangle"
-        ? rectangleOutline(curve)
-        : null;
+      ? sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles)
+      : null;
     if (!samples) continue;
     for (const sample of samples) {
       const at = projectPlanePoint(sketch.plane, sample[0], sample[1], width, height);
@@ -9051,6 +10774,16 @@ function sketchHitsMarquee(sketch, rect, host) {
   for (const line of sketch.lines || []) {
     const segment = sketchLineClientSegment(sketch, line, width, height, host);
     if (segment && clientSegmentHitsRect(segment[0], segment[1], segment[2], segment[3], rect)) return true;
+  }
+  for (const arc of sketch.arcs || []) {
+    const samples = sketchArcSamples(sketch, arc);
+    if (!samples) continue;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = projectPlanePoint(sketch.plane, samples[i][0], samples[i][1], width, height);
+      const b = projectPlanePoint(sketch.plane, samples[i + 1][0], samples[i + 1][1], width, height);
+      if (!a || !b) continue;
+      if (clientSegmentHitsRect(host.left + a.x, host.top + a.y, host.left + b.x, host.top + b.y, rect)) return true;
+    }
   }
   return false;
 }
@@ -9109,7 +10842,9 @@ function splineNodesInRect(rect, host) {
   const hits = [];
   for (const curve of selectedSketch.curves || []) {
     if (curve.type !== "spline") continue;
-    curve.points.forEach((point, index) => {
+    (curve.pointIds || []).forEach((id, index) => {
+      const point = splineKnotAt(selectedSketch, curve, index);
+      if (!point) return;
       const at = projectPlanePoint(selectedSketch.plane, point[0], point[1], width, height);
       if (!at) return;
       if (pointInRect(host.left + at.x, host.top + at.y, rect)) hits.push({ curveId: curve.id, index });
@@ -9121,9 +10856,10 @@ function splineNodesInRect(rect, host) {
 function sketchPointsInRect(rect, host) {
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
+  const knots = splineKnotIdSet(selectedSketch);
   const hits = [];
   for (const point of selectedSketch.points || []) {
-    if (!point || !point.at) continue;
+    if (!point || !point.at || knots.has(point.id)) continue;
     const at = projectPlanePoint(selectedSketch.plane, point.at[0], point.at[1], width, height);
     if (!at) continue;
     if (pointInRect(host.left + at.x, host.top + at.y, rect)) hits.push(point.id);
@@ -9142,6 +10878,47 @@ function sketchLinesInRect(rect, host) {
     if (clientSegmentHitsRect(segment[0], segment[1], segment[2], segment[3], rect)) hits.push(line.id);
   }
   return hits;
+}
+
+function sketchArcsInRect(rect, host) {
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const hits = [];
+  for (const arc of selectedSketch.arcs || []) {
+    if (!arc || !arc.id) continue;
+    const samples = sketchArcSamples(selectedSketch, arc);
+    if (!samples) continue;
+    let hit = false;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = projectPlanePoint(selectedSketch.plane, samples[i][0], samples[i][1], width, height);
+      const b = projectPlanePoint(selectedSketch.plane, samples[i + 1][0], samples[i + 1][1], width, height);
+      if (!a || !b) continue;
+      if (clientSegmentHitsRect(host.left + a.x, host.top + a.y, host.left + b.x, host.top + b.y, rect)) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) hits.push(arc.id);
+  }
+  return hits;
+}
+
+function applyArcMarquee(hits, gesture) {
+  const current = liveArcSelection().slice();
+  if (gesture === "replace") arcSelection = hits.slice();
+  else if (gesture === "add") {
+    const seen = new Set(current);
+    arcSelection = current;
+    for (const id of hits) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      arcSelection.push(id);
+    }
+  } else {
+    const drop = new Set(hits);
+    arcSelection = current.filter((id) => !drop.has(id));
+  }
+  paintArcSelection();
 }
 
 function applyLineMarquee(hits, gesture) {
@@ -9406,6 +11183,7 @@ function finishBoxSelect(event) {
     applySplineMarquee(splineNodesInRect(rect, host), gesture);
     applyPointMarquee(sketchPointsInRect(rect, host), gesture);
     applyLineMarquee(sketchLinesInRect(rect, host), gesture);
+    applyArcMarquee(sketchArcsInRect(rect, host), gesture);
     applyOriginMarquee(originHitsMarquee(rect), gesture);
   } else if (editingKey) applyProfileMarquee(profileNodesInRect(rect, host), gesture);
   else applyViewMarquee(viewObjectsInRect(rect, host), gesture);
@@ -9464,6 +11242,7 @@ function onViewPointerMove(event) {
   if (splineTool && selectedSketch && !splineDrag) updateSplineCursor(event);
   if (pointTool && selectedSketch && !pointDrag) updatePointCursor(event);
   if (lineTool && selectedSketch && !lineDrag) updateLineCursor(event);
+  if ((circleTool || arcTool) && selectedSketch && !arcDrag) updateRoundCursor(event);
   if (edgeTool && selectedSketch && mode === "3d") updateEdgeCursor(event);
   if (rectangleTool && selectedSketch && mode === "3d") updateRectangleCursor(event);
   updateBoxSelect(event);
@@ -9518,7 +11297,9 @@ function onViewWheel(event) {
   else if (edgeTool && edgeHover) updateEdgeCursor(edgeHover);
   else if (rectangleTool && rectangleHover) updateRectangleCursor(rectangleHover);
   else if (lineTool && lineHover) updateLineCursor(lineHover);
+  else if ((circleTool || arcTool) && roundHover) updateRoundCursor(roundHover);
   else if (pointTool && pointHover) updatePointCursor(pointHover);
+  else if (splineTool && splineHover) updateSplineCursor(splineHover);
 }
 
 function onViewClick(event) {
@@ -9544,6 +11325,10 @@ function onViewClick(event) {
     placeLinePoint(event);
     return;
   }
+  if ((circleTool || arcTool) && selectedSketch && mode === "3d") {
+    placeRoundPoint(event, circleTool ? "circle" : "arc");
+    return;
+  }
   if (rectangleTool && selectedSketch && mode === "3d") {
     placeRectanglePoint(event);
     return;
@@ -9567,6 +11352,10 @@ function onViewClick(event) {
       if (lineSelection.length) {
         lineSelection = [];
         paintLineSelection();
+      }
+      if (arcSelection.length) {
+        arcSelection = [];
+        paintArcSelection();
       }
       if (sketchOriginSelected) {
         sketchOriginSelected = false;
@@ -9615,7 +11404,7 @@ view.addEventListener("pointercancel", (event) => {
 view.addEventListener("wheel", onViewWheel, { passive: false });
 view.addEventListener("dblclick", (event) => {
   if (event.button !== 0 || mode === "svg" || placeState !== "idle") return;
-  if (splineTool || rectangleTool || edgeTool || pointTool || lineTool) return;
+  if (splineTool || rectangleTool || edgeTool || pointTool || lineTool || circleTool || arcTool) return;
   const hit = pickHit(event);
   if (hit && hit.kind === "part") beginSketchEdit(hit.mesh);
 });
@@ -9676,6 +11465,13 @@ function onSplineShift(event) {
     updateLineCursor({
       clientX: lineHover.clientX,
       clientY: lineHover.clientY,
+      shiftKey: event.type === "keydown",
+    });
+  }
+  if (roundHover && (circleTool || arcTool)) {
+    updateRoundCursor({
+      clientX: roundHover.clientX,
+      clientY: roundHover.clientY,
       shiftKey: event.type === "keydown",
     });
   }
@@ -9751,6 +11547,24 @@ window.addEventListener("keydown", (event) => {
       setLineTool(false);
       return;
     }
+    if (roundAnchor) {
+      if (roundAnchor.start) {
+        roundAnchor = { tool: roundAnchor.tool, center: roundAnchor.center, start: null };
+        layoutDesignSketch();
+        return;
+      }
+      roundAnchor = null;
+      layoutDesignSketch();
+      return;
+    }
+    if (circleTool) {
+      setCircleTool(false);
+      return;
+    }
+    if (arcTool) {
+      setArcTool(false);
+      return;
+    }
     if (splineSelection.length) {
       splineSelection = [];
       paintSplineSelection();
@@ -9764,6 +11578,11 @@ window.addEventListener("keydown", (event) => {
     if (lineSelection.length) {
       lineSelection = [];
       paintLineSelection();
+      return;
+    }
+    if (arcSelection.length) {
+      arcSelection = [];
+      paintArcSelection();
       return;
     }
     if (sketchOriginSelected) {
@@ -9801,6 +11620,13 @@ window.addEventListener("keydown", (event) => {
     if (lineAnchor) {
       event.preventDefault();
       releaseLineAnchor(false);
+      return;
+    }
+    if (roundAnchor) {
+      event.preventDefault();
+      if (roundAnchor.start) roundAnchor = { tool: roundAnchor.tool, center: roundAnchor.center, start: null };
+      else roundAnchor = null;
+      layoutDesignSketch();
       return;
     }
     if (rectangleAnchor) {
@@ -9856,6 +11682,18 @@ window.addEventListener("keydown", (event) => {
       event.preventDefault();
       closeMenu();
       setLineTool(!lineTool);
+      return;
+    }
+    if (key === "c" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+      event.preventDefault();
+      closeMenu();
+      setCircleTool(!circleTool);
+      return;
+    }
+    if (key === "a" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+      event.preventDefault();
+      closeMenu();
+      setArcTool(!arcTool);
       return;
     }
     if (key === "i" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
@@ -9916,6 +11754,11 @@ window.addEventListener("keydown", (event) => {
     if (liveLineSelection().length) {
       const pointsLeft = livePointSelection().length;
       deleteSketchLines(lineSelection.slice(), false);
+      if (!pointsLeft && !liveArcSelection().length) return;
+    }
+    if (liveArcSelection().length) {
+      const pointsLeft = livePointSelection().length;
+      deleteSketchArcs(arcSelection.slice(), false);
       if (!pointsLeft) return;
     }
     if (livePointSelection().length) {
@@ -11127,12 +12970,14 @@ function applySketchesHistory(list) {
     if (!reused) id = newId();
     seen.add(id);
     const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : "";
-    const curves = readSketchCurves(record.curves);
     const points = readSketchPoints(record.points);
+    const curves = readSketchCurves(record.curves, points);
     const images = readSketchImages(record.images, imageIds);
     bindSketchImages({ points, images });
     const lines = readSketchLines(record.lines, points);
+    const arcs = readSketchArcs(record.arcs, points);
     const relations = readSketchRelations(record.relations, points);
+    adoptLegacyRectangles(record.curves, points, lines, relations);
     const extras = splitRecord(record, SKETCH_KEYS);
     const prior = reused ? existing.get(id) : null;
     if (prior) {
@@ -11141,12 +12986,13 @@ function applySketchesHistory(list) {
       prior.curves = curves;
       prior.points = points;
       prior.lines = lines;
+      prior.arcs = arcs;
       prior.relations = relations;
       prior.images = images;
       prior.extras = extras;
       next.push(prior);
     } else {
-      next.push({ id, name, plane, curves, points, lines, relations, images, extras });
+      next.push({ id, name, plane, curves, points, lines, arcs, relations, images, extras });
     }
   }
   sketches.length = 0;
@@ -11446,14 +13292,19 @@ function installSketches(list) {
     const points = readSketchPoints(record.points);
     const images = readSketchImages(record.images, imageIds);
     bindSketchImages({ points, images });
+    const lines = readSketchLines(record.lines, points);
+    const arcs = readSketchArcs(record.arcs, points);
+    const relations = readSketchRelations(record.relations, points);
+    adoptLegacyRectangles(record.curves, points, lines, relations);
     sketches.push({
       id,
       name: name || nextSketchName(),
       plane,
-      curves: readSketchCurves(record.curves),
+      curves: readSketchCurves(record.curves, points),
       points,
-      lines: readSketchLines(record.lines, points),
-      relations: readSketchRelations(record.relations, points),
+      lines,
+      arcs,
+      relations,
       images,
       extras: splitRecord(record, SKETCH_KEYS),
     });
@@ -11565,6 +13416,7 @@ function sketchForPlane(axis) {
     plane: axis,
     points: [],
     lines: [],
+    arcs: [],
     curves: [],
     relations: [],
     images: [],
@@ -12117,14 +13969,15 @@ function sketchTileSegments(sketch) {
     const ends = sketchLineEnds(sketch, line);
     if (ends) add(ends[0], ends[1]);
   }
+  for (const arc of sketch.arcs || []) {
+    const samples = sketchArcSamples(sketch, arc);
+    if (!samples) continue;
+    for (let i = 0; i < samples.length - 1; i++) add(samples[i], samples[i + 1]);
+  }
   for (const curve of sketch.curves || []) {
     if (!curve) continue;
-    if (curve.type === "rectangle") {
-      const outline = rectangleOutline(curve);
-      if (!outline) continue;
-      for (let i = 0; i < outline.length - 1; i++) add(outline[i], outline[i + 1]);
-    } else if (curve.type === "spline") {
-      const samples = sampleSplineCurve(curve.points, curve.closed, curve.handles);
+    if (curve.type === "spline") {
+      const samples = sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles);
       for (let i = 0; i < samples.length - 1; i++) add(samples[i], samples[i + 1]);
     }
   }

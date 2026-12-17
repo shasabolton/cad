@@ -1,5 +1,5 @@
 // Closed loops of a sketch become PDF pages. A loop is a bounded face of the
-// line, rectangle, and spline arrangement, so a shared edge belongs to two
+// line and spline arrangement, so a shared edge belongs to two
 // pages. Page content is drawn in sketch millimetres. The image painter is the
 // first source; a later one can draw parts on the same pages.
 
