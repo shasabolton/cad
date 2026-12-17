@@ -140,6 +140,74 @@ function viewAxes() {
   viewUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
 }
 
+// Front is the view from -Y ( +X to the right, +Z up ). Right is +X, top is +Z.
+// This canvas has its own renderer so the cube cannot change the main view's
+// viewport, scissor, or pointer target.
+const orientationCanvas = document.getElementById("orientation");
+const orientationRenderer = new THREE.WebGLRenderer({
+  canvas: orientationCanvas,
+  alpha: true,
+  antialias: true,
+});
+orientationRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+orientationRenderer.setSize(108, 108, false);
+orientationRenderer.setClearColor(0x000000, 0);
+const orientationScene = new THREE.Scene();
+const orientationCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
+const orientationOffset = new THREE.Vector3();
+orientationScene.add(new THREE.Mesh(
+  new THREE.BoxGeometry(0.98, 0.98, 0.98),
+  new THREE.MeshBasicMaterial({ color: "#141618" })
+));
+
+function orientationFaceTexture(label, background, ink) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.4)";
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 246, 246);
+  ctx.fillStyle = ink;
+  ctx.font = "600 52px Segoe UI, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, 128, 132);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function addOrientationFace(label, background, ink, normal, up) {
+  const n = normal.clone().normalize();
+  const u = up.clone().addScaledVector(n, -up.dot(n)).normalize();
+  const right = new THREE.Vector3().crossVectors(u, n).normalize();
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.9, 0.9),
+    new THREE.MeshBasicMaterial({ map: orientationFaceTexture(label, background, ink) })
+  );
+  mesh.position.copy(n).multiplyScalar(0.5);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, u, n));
+  orientationScene.add(mesh);
+}
+
+addOrientationFace("Right", "#e07a6a", "#2a1210", new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
+addOrientationFace("Left", "#7a3e36", "#f8ebe8", new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1));
+addOrientationFace("Front", "#6aaf78", "#102016", new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1));
+addOrientationFace("Back", "#2f5a3c", "#e7f3ea", new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));
+addOrientationFace("Top", "#6aa0e0", "#101820", new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0));
+addOrientationFace("Bottom", "#2c4d78", "#e8f1fb", new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0));
+
+function renderOrientationCube() {
+  orientationOffset.set(0, 0, 1).applyQuaternion(camera.quaternion).setLength(3.55);
+  orientationCamera.position.copy(orientationOffset);
+  orientationCamera.quaternion.copy(camera.quaternion);
+  orientationCamera.updateMatrixWorld();
+  orientationRenderer.render(orientationScene, orientationCamera);
+}
+
 function placeCamera(nextOffset) {
   const distance = THREE.MathUtils.clamp(nextOffset.length(), minDistance, maxDistance);
   nextOffset.setLength(distance);
@@ -292,6 +360,7 @@ const sketchLineMaterial = new THREE.LineBasicMaterial({ color: "#4da3ff" });
 const sketchLineDefinedMaterial = new THREE.LineBasicMaterial({ color: "#f6f3ee" });
 const sketchLineOverMaterial = new THREE.LineBasicMaterial({ color: "#ff3b30" });
 const sketchLineSelectedMaterial = new THREE.LineBasicMaterial({ color: "#ff4d2e" });
+const sketchLineIdleMaterial = new THREE.LineBasicMaterial({ color: "#8d929a" });
 const sketchPointTexture = (() => {
   const canvas = document.createElement("canvas");
   canvas.width = 32;
@@ -326,6 +395,7 @@ const sketchStatusColors = {
   full: new THREE.Color("#f6f3ee"),
   over: new THREE.Color("#ff3b30"),
 };
+const sketchIdleColor = new THREE.Color("#8d929a");
 
 function sketchStatusColor(status) {
   return sketchStatusColors[status] || sketchStatusColors.under;
@@ -343,12 +413,13 @@ sketchLines.name = "sketches";
 scene.add(sketchLines);
 let handleDrag = null;
 
-// X is the YZ plane, Y is the ZX plane, and Z is the XY plane. Each one stays
-// at the origin and grows to cover the parts.
+// X is the YZ plane (right), Y is the ZX plane (front), and Z is the XY plane
+// (top). The front view looks from -Y with +Z up, so +X is to the right.
+// Each plane stays at the origin and grows to cover the parts.
 const DATUM_SPECS = [
-  { axis: "x", name: "X plane", color: "#d46a5c", rotation: [0, Math.PI / 2, 0] },
-  { axis: "y", name: "Y plane", color: "#5ea36e", rotation: [-Math.PI / 2, 0, 0] },
-  { axis: "z", name: "Z plane", color: "#5b8fd6", rotation: [0, 0, 0] },
+  { axis: "x", name: "X plane · Right", color: "#d46a5c", rotation: [0, Math.PI / 2, 0] },
+  { axis: "y", name: "Y plane · Front", color: "#5ea36e", rotation: [-Math.PI / 2, 0, 0] },
+  { axis: "z", name: "Z plane · Top", color: "#5b8fd6", rotation: [0, 0, 0] },
 ];
 const datumGeometry = new THREE.PlaneGeometry(1, 1);
 const datumEdgeGeometry = new THREE.BufferGeometry().setFromPoints([
@@ -2640,6 +2711,17 @@ function splineWorldAt(axis, u, v, target) {
   return target.copy(frame.xAxis).multiplyScalar(u).addScaledVector(frame.yAxis, v).addScaledVector(frame.normal, 0.9);
 }
 
+const projectedPoint = new THREE.Vector3();
+
+function projectOntoSketchPlane(fromAxis, at, toAxis) {
+  if (!at) return null;
+  if (!fromAxis || !toAxis || fromAxis === toAxis) return [at[0], at[1]];
+  const from = planeFrame(fromAxis);
+  const to = planeFrame(toAxis);
+  projectedPoint.copy(from.xAxis).multiplyScalar(at[0]).addScaledVector(from.yAxis, at[1]);
+  return [projectedPoint.dot(to.xAxis), projectedPoint.dot(to.yAxis)];
+}
+
 function eventToPlanePoint(event, axis) {
   const frame = planeFrame(axis);
   const hit = pointerOnPlane(event, frame.plane, splinePoint);
@@ -2761,8 +2843,13 @@ function clearSplineCursor() {
   viewport.classList.remove("spline-merge");
 }
 
-function sketchLineMaterialFor(status, picked) {
+function sketchShownIdle(sketch) {
+  return !!(selectedSketch && sketch && selectedSketch.id !== sketch.id);
+}
+
+function sketchLineMaterialFor(status, picked, idle) {
   if (picked) return sketchLineSelectedMaterial;
+  if (idle) return sketchLineIdleMaterial;
   if (status === "full") return sketchLineDefinedMaterial;
   if (status === "over") return sketchLineOverMaterial;
   return sketchLineMaterial;
@@ -2781,7 +2868,7 @@ function addSketchPolyline(sketch, samples, status) {
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   const picked = objectSelection.length > 1
     && objectSelection.some((item) => item.kind === "sketch" && item.key === sketch.id);
-  const line = new THREE.Line(geometry, sketchLineMaterialFor(status, picked));
+  const line = new THREE.Line(geometry, sketchLineMaterialFor(status, picked, sketchShownIdle(sketch)));
   line.userData.sketchId = sketch.id;
   line.visible = !(selectedSketch && selectedSketch.id === sketch.id);
   line.frustumCulled = false;
@@ -2800,7 +2887,9 @@ function addSketchPointCloud(sketch, pointStatus) {
     positions[i * 3] = splinePoint.x;
     positions[i * 3 + 1] = splinePoint.y;
     positions[i * 3 + 2] = splinePoint.z;
-    const color = sketchStatusColor(pointStatus && pointStatus.get(list[i].id));
+    const color = sketchShownIdle(sketch)
+      ? sketchIdleColor
+      : sketchStatusColor(pointStatus && pointStatus.get(list[i].id));
     colors[i * 3] = color.r;
     colors[i * 3 + 1] = color.g;
     colors[i * 3 + 2] = color.b;
@@ -2830,7 +2919,7 @@ function rebuildSketchLines() {
     for (const curve of sketch.curves || []) {
       if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
     }
-    const status = sketchConstraintStatuses(sketch);
+    const status = sketchShownIdle(sketch) ? { lines: new Map(), points: new Map(), arcs: new Map() } : sketchConstraintStatuses(sketch);
     for (const line of sketch.lines || []) {
       const ends = sketchLineEnds(sketch, line);
       if (ends) addSketchPolyline(sketch, ends, status.lines.get(line.id));
@@ -2882,8 +2971,8 @@ function paintSplineTool() {
   if (rectHint) {
     rectHint.hidden = !(rectangleTool && show);
     rectHint.textContent = rectangleMode === "center"
-      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
-      : "Click one corner, then the opposite corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, and so do lines and horizontal and vertical alignments, once the pointer is close enough. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. R switches to centre and corner.";
+      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
+      : "Click one corner, then the opposite corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. R switches to centre and corner.";
   }
   if (imageHint) imageHint.hidden = !(placeState === "loading" && show);
   if (edgeHint) edgeHint.hidden = !(edgeTool && show);
@@ -3015,6 +3104,33 @@ function sketchArcById(sketch, id) {
   return (sketch.arcs || []).find((arc) => arc && arc.id === id) || null;
 }
 
+function sketchLineRecord(id) {
+  if (!id) return null;
+  for (const sketch of sketches) {
+    const line = sketchLineById(sketch, id);
+    if (line) return { sketch, line };
+  }
+  return null;
+}
+
+function sketchArcRecord(id) {
+  if (!id) return null;
+  for (const sketch of sketches) {
+    const arc = sketchArcById(sketch, id);
+    if (arc) return { sketch, arc };
+  }
+  return null;
+}
+
+function sketchCurveRecord(id) {
+  if (!id) return null;
+  for (const sketch of sketches) {
+    const curve = (sketch.curves || []).find((item) => item && item.id === id);
+    if (curve) return { sketch, curve };
+  }
+  return null;
+}
+
 function arcClockwiseOf(center, start, end) {
   const a0 = Math.atan2(start[1] - center[1], start[0] - center[0]);
   const a1 = Math.atan2(end[1] - center[1], end[0] - center[0]);
@@ -3117,13 +3233,13 @@ function applySnapRelations(sketch, pointId, specs) {
     if (!spec || !spec.through || spec.through === pointId || spec.through === PENDING_ANCHOR) continue;
     if (spec.toward) {
       if (spec.toward === pointId || spec.toward === spec.through || spec.toward === PENDING_ANCHOR) continue;
-      if (!sketchPointById(sketch, spec.through) || !sketchPointById(sketch, spec.toward)) continue;
+      if (!sketchEndpoint(sketch, spec.through) || !sketchEndpoint(sketch, spec.toward)) continue;
       if (findLineRelation(sketch, { point: pointId, through: spec.through, toward: spec.toward })) continue;
       accepted.push({ through: spec.through, toward: spec.toward });
       continue;
     }
     if (spec.axis !== "x" && spec.axis !== "y") continue;
-    if (spec.through !== ORIGIN_KEY && !sketchPointById(sketch, spec.through)) continue;
+    if (!sketchEndpoint(sketch, spec.through)) continue;
     if (findLineRelation(sketch, { point: pointId, through: spec.through, axis: spec.axis })) continue;
     accepted.push({ through: spec.through, axis: spec.axis });
   }
@@ -3607,7 +3723,7 @@ function pushAxisRelation(sketch, pointId, throughId, axis) {
   if (!sketch || !pointId || !throughId || pointId === throughId) return false;
   if (axis !== "x" && axis !== "y") return false;
   if (!sketchPointById(sketch, pointId)) return false;
-  if (throughId !== ORIGIN_KEY && !sketchPointById(sketch, throughId)) return false;
+  if (!sketchEndpoint(sketch, throughId)) return false;
   if (findLineRelation(sketch, { point: pointId, through: throughId, axis })) return false;
   if (!sketch.relations) sketch.relations = [];
   const relation = {
@@ -3626,7 +3742,7 @@ function pushOnLineRelation(sketch, pointId, throughId, towardId) {
   if (!sketch || !pointId || !throughId || !towardId) return false;
   if (pointId === throughId || pointId === towardId || throughId === towardId) return false;
   if (!sketchPointById(sketch, pointId)) return false;
-  if (!sketchPointById(sketch, throughId) || !sketchPointById(sketch, towardId)) return false;
+  if (!sketchEndpoint(sketch, throughId) || !sketchEndpoint(sketch, towardId)) return false;
   if (findLineRelation(sketch, { point: pointId, through: throughId, toward: towardId })) return false;
   if (!sketch.relations) sketch.relations = [];
   const relation = {
@@ -3708,9 +3824,15 @@ function blankSnap(raw) {
 
 function snapRank(ref) {
   if (!ref || !ref.id) return 0;
-  if (ref.id === PENDING_ANCHOR) return 3;
+  if (ref.id === PENDING_ANCHOR) return 4;
+  if (ref.local) return 3;
   if (ref.id === ORIGIN_KEY) return 1;
   return 2;
+}
+
+function ownedSnapId(ref) {
+  if (!ref || !ref.local || !ref.id || ref.id === PENDING_ANCHOR || ref.id === ORIGIN_KEY) return null;
+  return ref.id;
 }
 
 function takeSnap(best, candidate) {
@@ -3724,11 +3846,18 @@ function takeSnap(best, candidate) {
 
 function sketchSnapRefs(sketch, extra) {
   const refs = [{ id: ORIGIN_KEY, at: [0, 0] }];
-  for (const point of sketch.points || []) {
-    if (!point || !point.id) continue;
-    const at = sketchEndpoint(sketch, point.id);
-    if (!at) continue;
-    refs.push({ id: point.id, at: [at[0], at[1]] });
+  const pushPoints = (source, local) => {
+    for (const point of source.points || []) {
+      if (!point || !point.id) continue;
+      const at = sketchEndpoint(sketch, point.id);
+      if (!at) continue;
+      refs.push({ id: point.id, at: [at[0], at[1]], local: !!local });
+    }
+  };
+  pushPoints(sketch, true);
+  for (const other of sketches) {
+    if (!other || other === sketch) continue;
+    pushPoints(other, false);
   }
   for (const curve of sketch.curves || []) {
     for (const point of curveSnapPoints(curve)) {
@@ -3755,16 +3884,22 @@ function segmentClosest(a, b, p) {
 function closestSketchLine(plane, raw) {
   if (!selectedSketch) return null;
   let best = null;
-  for (const line of selectedSketch.lines || []) {
-    const ends = sketchLineEnds(selectedSketch, line);
-    if (!ends) continue;
+  const consider = (line) => {
+    if (!line || line.a === line.b) return;
+    const ends = [sketchEndpoint(selectedSketch, line.a), sketchEndpoint(selectedSketch, line.b)];
+    if (!ends[0] || !ends[1]) return;
     const foot = segmentClosest(ends[0], ends[1], raw);
-    if (!foot) continue;
+    if (!foot) return;
     const dist = screenSpan(plane, raw, foot.at);
-    if (dist > SKETCH_SNAP_PX) continue;
+    if (dist > SKETCH_SNAP_PX) return;
     const along = Math.min(screenSpan(plane, foot.at, ends[0]), screenSpan(plane, foot.at, ends[1]));
-    if (best && (dist > best.dist + 0.5 || (dist >= best.dist - 0.5 && along >= best.along))) continue;
+    if (best && (dist > best.dist + 0.5 || (dist >= best.dist - 0.5 && along >= best.along))) return;
     best = { line, ends, at: foot.at, dist, along };
+  };
+  for (const line of selectedSketch.lines || []) consider(line);
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    for (const line of other.lines || []) consider(line);
   }
   return best;
 }
@@ -3820,7 +3955,10 @@ function onOpenSegment(plane, ends, at) {
 // only inside SKETCH_SNAP_PX. A point wins. A line wins a tie with an alignment.
 // Shift leaves the raw pointer. Relations are the coincident, on-line,
 // horizontal, or vertical constraint that matches the snap; a curve point can
-// move the pointer without a relation.
+// move the pointer without a relation. Points and lines of other sketches are
+// included by their projection onto this plane, including a perpendicular
+// plane. Landing on one does not reuse that point: the new point keeps the
+// relation, and the other sketch is not moved.
 function resolveSketchSnap(event, raw, options) {
   if (!selectedSketch || !raw) return blankSnap(raw);
   if (!event || event.shiftKey) return blankSnap(raw);
@@ -3876,8 +4014,7 @@ function resolveSketchSnap(event, raw, options) {
         : Math.abs(landed[1] - candidate.ref.at[1]);
       if (mismatch <= 1e-4) relations.push({ through: candidate.ref.id, axis: candidate.axis });
     }
-    const reuseId = ref.id && ref.id !== PENDING_ANCHOR && ref.id !== ORIGIN_KEY ? ref.id : null;
-    return finish(landed, relations, [], reuseId);
+    return finish(landed, relations, [], ownedSnapId(ref));
   }
   const guidesFor = (candidates) => candidates.filter(Boolean).map((candidate) => ({
     at: [candidate.ref.at[0], candidate.ref.at[1]],
@@ -3894,9 +4031,7 @@ function resolveSketchSnap(event, raw, options) {
       const same = bestX.ref === bestY.ref || (
         bestX.ref.id && bestX.ref.id === bestY.ref.id
       );
-      const reuseId = same && bestX.ref.id && bestX.ref.id !== PENDING_ANCHOR && bestX.ref.id !== ORIGIN_KEY
-        ? bestX.ref.id
-        : null;
+      const reuseId = same ? ownedSnapId(bestX.ref) : null;
       legacy = finish(same ? bestX.ref.at : at, relationsFor([bestX, bestY]), guidesFor([bestX, bestY]), reuseId);
     }
   }
@@ -5706,12 +5841,30 @@ function designSketchKey() {
   const relationKey = (selectedSketch.relations || []).map((relation) => relation.id).join(",");
   const lineKey = (selectedSketch.lines || []).map((line) => line && line.id).join(",");
   const arcKey = (selectedSketch.arcs || []).map((arc) => arc && `${arc.id}:${arc.full ? "f" : "a"}`).join(",");
-  if (splineDraft) return `draft:${splineDraft.points.length}:${splineDraft.sourceId || ""}#${pointKey}#${relationKey}#${lineKey}#${arcKey}`;
+  const referenceKey = referenceSketchKey();
+  if (splineDraft) return `draft:${splineDraft.points.length}:${splineDraft.sourceId || ""}#${pointKey}#${relationKey}#${lineKey}#${arcKey}#${referenceKey}`;
   const curveKey = (selectedSketch.curves || [])
     .filter((curve) => curve.type === "spline")
     .map((curve) => `${curve.id}:${(curve.pointIds || []).length}:${curve.closed ? "c" : "o"}`)
     .join("|");
-  return `${curveKey}#${pointKey}#${relationKey}#${lineKey}#${arcKey}`;
+  return `${curveKey}#${pointKey}#${relationKey}#${lineKey}#${arcKey}#${referenceKey}`;
+}
+
+function referenceSketchKey() {
+  if (!selectedSketch) return "";
+  const parts = [];
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    const points = (other.points || []).map((point) => point && point.id).join(",");
+    const lines = (other.lines || []).map((line) => line && line.id).join(",");
+    const arcs = (other.arcs || []).map((arc) => arc && arc.id).join(",");
+    const curves = (other.curves || [])
+      .filter((curve) => curve && curve.type === "spline")
+      .map((curve) => `${curve.id}:${(curve.pointIds || []).length}`)
+      .join(",");
+    parts.push(`${other.id}|${points}|${lines}|${arcs}|${curves}`);
+  }
+  return parts.join(";");
 }
 
 function overlayPair(className, label) {
@@ -5803,11 +5956,80 @@ function syncSketchArcElements() {
   }
 }
 
+function tagReference(el, kind, id) {
+  el.dataset.refKind = kind;
+  el.dataset.refId = id;
+}
+
+function appendReferencePoint(group, id) {
+  const hit = svgEl("circle");
+  hit.setAttribute("class", "sketch-reference hit");
+  hit.setAttribute("r", "12");
+  hit.setAttribute("role", "button");
+  hit.setAttribute("aria-label", "Point");
+  tagReference(hit, "point", id);
+  hit.addEventListener("pointerdown", onReferencePointerDown);
+  const dot = svgEl("circle");
+  dot.setAttribute("class", "sketch-reference dot");
+  dot.setAttribute("r", "5");
+  tagReference(dot, "point", id);
+  group.append(hit, dot);
+}
+
+function appendReferenceLine(group, id) {
+  const hit = svgEl("line");
+  hit.setAttribute("class", "sketch-reference hit");
+  hit.setAttribute("role", "button");
+  hit.setAttribute("aria-label", "Line");
+  tagReference(hit, "line", id);
+  hit.addEventListener("pointerdown", onReferencePointerDown);
+  const visible = svgEl("line");
+  visible.setAttribute("class", "sketch-reference visible");
+  tagReference(visible, "line", id);
+  group.append(hit, visible);
+}
+
+function appendReferencePath(group, kind, id, label) {
+  const hit = svgEl("path");
+  hit.setAttribute("class", "sketch-reference hit");
+  hit.setAttribute("role", "button");
+  hit.setAttribute("aria-label", label);
+  tagReference(hit, kind, id);
+  hit.addEventListener("pointerdown", onReferencePointerDown);
+  const visible = svgEl("path");
+  visible.setAttribute("class", "sketch-reference visible");
+  tagReference(visible, kind, id);
+  group.append(hit, visible);
+}
+
+function syncReferenceSketchElements() {
+  const group = designSketch && designSketch.querySelector(".sketch-references");
+  if (!group) return;
+  group.replaceChildren();
+  if (!selectedSketch || mode !== "3d") return;
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    for (const line of other.lines || []) {
+      if (line && line.id) appendReferenceLine(group, line.id);
+    }
+    for (const arc of other.arcs || []) {
+      if (arc && arc.id) appendReferencePath(group, "arc", arc.id, arc.full ? "Circle" : "Arc");
+    }
+    for (const curve of other.curves || []) {
+      if (curve && curve.type === "spline" && curve.id) appendReferencePath(group, "spline", curve.id, "Spline");
+    }
+    for (const point of other.points || []) {
+      if (point && point.id && point.at) appendReferencePoint(group, point.id);
+    }
+  }
+}
+
 function syncDesignSketchModel() {
   if (!designSketch) return;
   const key = designSketchKey();
   if (key === designSketchSignature) return;
   designSketchSignature = key;
+  syncReferenceSketchElements();
   syncSketchLineElements();
   syncSketchArcElements();
   const leaders = designSketch.querySelector(".leaders");
@@ -5890,6 +6112,155 @@ function placeOverlayDot(el, at) {
   el.setAttribute("cy", at.y.toFixed(2));
 }
 
+function referenceCurveSamples(kind, id) {
+  if (!selectedSketch) return null;
+  if (kind === "arc") {
+    const found = sketchArcRecord(id);
+    if (!found) return null;
+    const samples = sketchArcSamples(found.sketch, found.arc);
+    if (!samples) return null;
+    return samples
+      .map((at) => projectOntoSketchPlane(found.sketch.plane, at, selectedSketch.plane))
+      .filter(Boolean);
+  }
+  if (kind === "spline") {
+    const found = sketchCurveRecord(id);
+    if (!found || found.curve.type !== "spline") return null;
+    const raw = sampleSplineCurve(
+      splineCoords(found.sketch, found.curve),
+      found.curve.closed,
+      found.curve.handles
+    );
+    return raw
+      .map((at) => projectOntoSketchPlane(found.sketch.plane, at, selectedSketch.plane))
+      .filter(Boolean);
+  }
+  return null;
+}
+
+function layoutReferenceSketches(axis, width, height) {
+  if (!designSketch || !selectedSketch) return;
+  for (const el of designSketch.querySelectorAll(".sketch-reference")) {
+    const kind = el.dataset.refKind;
+    const id = el.dataset.refId;
+    if (kind === "point") {
+      const at = sketchEndpoint(selectedSketch, id);
+      placeOverlayDot(el, at ? projectPlanePoint(axis, at[0], at[1], width, height) : null);
+      continue;
+    }
+    if (kind === "line") {
+      const found = sketchLineRecord(id);
+      const a = found && sketchEndpoint(selectedSketch, found.line.a);
+      const b = found && sketchEndpoint(selectedSketch, found.line.b);
+      const pa = a && projectPlanePoint(axis, a[0], a[1], width, height);
+      const pb = b && projectPlanePoint(axis, b[0], b[1], width, height);
+      const snap = !!(activeSketchSnap && activeSketchSnap.lineId === id && el.classList.contains("visible"));
+      el.classList.toggle("snap", snap);
+      if (!pa || !pb || Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.75) {
+        el.setAttribute("visibility", "hidden");
+        continue;
+      }
+      el.setAttribute("visibility", "visible");
+      el.setAttribute("x1", pa.x.toFixed(2));
+      el.setAttribute("y1", pa.y.toFixed(2));
+      el.setAttribute("x2", pb.x.toFixed(2));
+      el.setAttribute("y2", pb.y.toFixed(2));
+      continue;
+    }
+    const samples = referenceCurveSamples(kind, id);
+    const d = samples && samples.length > 1 ? pathFromSamples(axis, samples, width, height) : "";
+    if (!d) {
+      el.setAttribute("visibility", "hidden");
+      el.removeAttribute("d");
+      continue;
+    }
+    el.setAttribute("visibility", "visible");
+    el.setAttribute("d", d);
+  }
+}
+
+function nearestReferencePointId(curveId, event) {
+  const found = sketchCurveRecord(curveId);
+  if (!found || !selectedSketch) return null;
+  const at = eventToPlanePoint(event, selectedSketch.plane);
+  if (!at) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const id of found.curve.pointIds || []) {
+    const projected = sketchEndpoint(selectedSketch, id);
+    if (!projected) continue;
+    const dist = (projected[0] - at[0]) ** 2 + (projected[1] - at[1]) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = id;
+    }
+  }
+  return best;
+}
+
+function selectReferencePoint(id, shift) {
+  if (!sketchEndpoint(selectedSketch, id)) return;
+  if (shift) {
+    pointSelection = pointSelectionHas(id)
+      ? pointSelection.filter((pointId) => pointId !== id)
+      : pointSelection.concat([id]);
+  } else {
+    pointSelection = [id];
+  }
+  paintPointSelection();
+}
+
+function selectReferenceLine(id, shift) {
+  if (!sketchLineRecord(id)) return;
+  if (shift) {
+    lineSelection = lineSelectionHas(id)
+      ? lineSelection.filter((lineId) => lineId !== id)
+      : lineSelection.concat([id]);
+  } else {
+    lineSelection = [id];
+  }
+  paintLineSelection();
+}
+
+function selectReferenceArc(id, shift) {
+  if (!sketchArcRecord(id)) return;
+  if (shift) {
+    arcSelection = arcSelectionHas(id)
+      ? arcSelection.filter((arcId) => arcId !== id)
+      : arcSelection.concat([id]);
+  } else {
+    arcSelection = [id];
+  }
+  paintArcSelection();
+}
+
+function onReferencePointerDown(event) {
+  if (forwardRoundPlacement(event)) return;
+  if (forwardLinePlacement(event)) return;
+  if (forwardPointPlacement(event)) return;
+  if (splineTool && event.button === 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    placeSplinePoint(event);
+    return;
+  }
+  if (rectangleTool || edgeTool) return;
+  if (event.button !== 0 || !selectedSketch || splineDraft) return;
+  const kind = event.currentTarget.dataset.refKind;
+  const id = event.currentTarget.dataset.refId;
+  if (!kind || !id) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  if (kind === "point") selectReferencePoint(id, event.shiftKey);
+  else if (kind === "line") selectReferenceLine(id, event.shiftKey);
+  else if (kind === "arc") selectReferenceArc(id, event.shiftKey);
+  else if (kind === "spline") {
+    const pointId = nearestReferencePointId(id, event);
+    if (pointId) selectReferencePoint(pointId, event.shiftKey);
+  }
+}
+
 function layoutDesignSketch() {
   if (!designSketch || designSketch.hidden || !selectedSketch) return;
   const width = viewport.clientWidth;
@@ -5897,6 +6268,7 @@ function layoutDesignSketch() {
   if (width < 2 || height < 2) return;
   designSketch.setAttribute("viewBox", `0 0 ${width} ${height}`);
   const axis = selectedSketch.plane;
+  layoutReferenceSketches(axis, width, height);
   const curvePath = designSketch.querySelector(".curves");
   const draftPath = designSketch.querySelector(".draft");
   let committed = "";
@@ -6506,6 +6878,11 @@ if (designSketch) {
       openSketchRelationMenu(event, relationHit.dataset.relationId);
       return;
     }
+    const refHit = event.target.closest && event.target.closest(".sketch-reference.hit");
+    if (refHit) {
+      openReferenceMenu(event, refHit);
+      return;
+    }
     const lineHit = event.target.closest && event.target.closest(".sketch-line.hit");
     if (lineHit) {
       openSketchLineMenu(event, lineHit);
@@ -6658,18 +7035,44 @@ function openSplineNodeMenu(event, el) {
   placeMenu(event.clientX, event.clientY);
 }
 
+function referenceIds(kind) {
+  const ids = new Set();
+  if (!selectedSketch) return ids;
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    const list = kind === "point" ? other.points : kind === "line" ? other.lines : other.arcs;
+    for (const item of list || []) if (item && item.id) ids.add(item.id);
+  }
+  return ids;
+}
+
 function livePointSelection() {
   if (!selectedSketch) {
     pointSelection = [];
     return [];
   }
   const ids = new Set((selectedSketch.points || []).map((point) => point && point.id));
+  for (const id of referenceIds("point")) ids.add(id);
   pointSelection = pointSelection.filter((id) => ids.has(id));
   return pointSelection;
 }
 
 function pointSelectionHas(id) {
   return pointSelection.includes(id);
+}
+
+function paintReferenceSelection() {
+  if (!designSketch) return;
+  const points = new Set(pointSelection);
+  const lines = new Set(lineSelection);
+  const arcs = new Set(arcSelection);
+  for (const el of designSketch.querySelectorAll(".sketch-reference")) {
+    const kind = el.dataset.refKind;
+    const id = el.dataset.refId;
+    const on = kind === "point" ? points.has(id) : kind === "line" ? lines.has(id) : kind === "arc" ? arcs.has(id) : false;
+    el.classList.toggle("selected", on);
+    if (el.getAttribute("role") === "button") el.setAttribute("aria-pressed", on ? "true" : "false");
+  }
 }
 
 function paintPointSelection() {
@@ -6684,6 +7087,7 @@ function paintPointSelection() {
     el.classList.toggle("defined", state === "full");
     el.classList.toggle("over", state === "over");
   }
+  paintReferenceSelection();
   paintImageHandleSelection();
 }
 
@@ -6701,9 +7105,15 @@ function paintImageHandleSelection() {
 
 // Distance is the squared length dx² + dy² − L². A line relation is the
 // signed gap (P − A) · n. Horizontal and vertical use a fixed normal.
-// On a line uses the normal perpendicular to two other points. The same
-// Levenberg-Marquardt loop drives every residual to zero. The origin is
-// the sketch point (0, 0).
+// On a line uses the normal perpendicular to two other points. An angle
+// is the absolute turn |φ| − θ between two directed segments. Perpendicular
+// is that angle with θ = π/2: the turn still has a gradient when the lines
+// are parallel, where a dot product does not. Zero is a separate parallel
+// constraint. |φ| = 0 only accepts one heading, and its derivative flips
+// across zero, so the opposite heading is a full turn away. Parallel drives
+// the acute angle to zero, so either heading is solved and a right angle
+// still has a gradient. The same Levenberg-Marquardt loop drives every
+// residual to zero. The origin is the sketch point (0, 0).
 function sketchPointById(sketch, id) {
   if (!sketch || !id) return null;
   return (sketch.points || []).find((point) => point && point.id === id) || null;
@@ -6833,6 +7243,8 @@ function collectSketchVars(sketch, relations) {
       }
       return;
     }
+    // A point on another sketch is a fixed reference. It is not a variable,
+    // so an under-defined sketch stays where it is.
     if (!sketchPointById(sketch, ref)) return;
     indexOf.set(ref, ids.length);
     ids.push(ref);
@@ -6843,17 +7255,31 @@ function collectSketchVars(sketch, relations) {
   return { ids, indexOf, images, imageSlot, anchorById };
 }
 
+function externalSketchPoint(sketch, id) {
+  if (!sketch || !id || id === ORIGIN_KEY) return null;
+  for (const other of sketches) {
+    if (!other || other === sketch) continue;
+    const point = sketchPointById(other, id);
+    if (point && point.at) return { sketch: other, point };
+  }
+  return null;
+}
+
 function sketchEndpoint(sketch, ref) {
   if (ref === ORIGIN_KEY) return [0, 0];
   const anchor = imageAnchorOf(sketch, ref);
   if (anchor) return imageAnchorAt(anchor.image, anchor.role);
   const point = sketchPointById(sketch, ref);
-  return point && point.at ? point.at : null;
+  if (point && point.at) return point.at;
+  const external = externalSketchPoint(sketch, ref);
+  if (!external) return null;
+  return projectOntoSketchPlane(external.sketch.plane, external.point.at, sketch.plane);
 }
 
 function relationPointRefs(relation) {
   if (!relation) return [];
   if (relation.type === "distance") return [relation.a, relation.b];
+  if (relation.type === "angle") return [relation.a, relation.b, relation.c, relation.d];
   if (relation.type === "radius") return [relation.center, relation.start, relation.end];
   if (relation.type === "line") {
     const refs = [relation.point, relation.through];
@@ -6890,6 +7316,228 @@ function measureSketchDistance(sketch, a, b) {
   return Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
 }
 
+// Perpendicular and parallel store a flag. The menu reads the flag.
+// Perpendicular is the same π/2 angle. Parallel is the acute-angle
+// constraint, so its target is 0 and the angle residual is not used.
+function angleTarget(relation) {
+  if (relation && relation.parallel) return 0;
+  return relation && relation.perpendicular ? Math.PI / 2 : Number(relation && relation.value);
+}
+
+function angleIsParallel(relation, theta) {
+  if (!relation || relation.perpendicular) return false;
+  if (relation.parallel) return true;
+  return theta === 0;
+}
+
+function angleSegmentKey(p, q) {
+  return [p, q].slice().sort().join(":");
+}
+
+function findSketchAngle(sketch, a, b, c, d) {
+  const left = angleSegmentKey(a, b);
+  const right = angleSegmentKey(c, d);
+  return (sketch.relations || []).find((relation) => {
+    if (!relation || relation.type !== "angle") return false;
+    const first = angleSegmentKey(relation.a, relation.b);
+    const second = angleSegmentKey(relation.c, relation.d);
+    return (first === left && second === right) || (first === right && second === left);
+  }) || null;
+}
+
+function sharedAnglePoint(relation) {
+  if (!relation) return null;
+  if (relation.a === relation.c || relation.a === relation.d) return relation.a;
+  if (relation.b === relation.c || relation.b === relation.d) return relation.b;
+  return null;
+}
+
+function formatSketchAngle(radians) {
+  const deg = Math.abs(Number(radians)) * 180 / Math.PI;
+  if (!Number.isFinite(deg)) return "0°";
+  return `${Math.round(deg * 100) / 100}°`;
+}
+
+function angleFrame(u, v) {
+  const lu = Math.hypot(u[0], u[1]);
+  const lv = Math.hypot(v[0], v[1]);
+  if (lu < 1e-8 || lv < 1e-8) return null;
+  const cross = u[0] * v[1] - u[1] * v[0];
+  const dot = u[0] * v[0] + u[1] * v[1];
+  const inv = 1 / (lu * lu * lv * lv);
+  return {
+    phi: Math.atan2(cross, dot),
+    lu,
+    lv,
+    ux: (dot * v[1] - cross * v[0]) * inv,
+    uy: (-dot * v[0] - cross * v[1]) * inv,
+    vx: (-dot * u[1] - cross * u[0]) * inv,
+    vy: (dot * u[0] - cross * u[1]) * inv,
+  };
+}
+
+// Residual is (|φ| − θ) times a length, so it shares units with a distance.
+// The length is frozen in the derivatives: it drops out at the solution.
+function contributeAngle(relation, u, v, theta, add, scaleLength) {
+  if (angleIsParallel(relation, theta)) return contributeParallel(relation, u, v, add, scaleLength);
+  const frame = angleFrame(u, v);
+  if (!frame || !(theta > 0) || theta > Math.PI) return null;
+  const side = frame.phi < 0 ? -1 : 1;
+  const length = scaleLength ? Math.min(frame.lu, frame.lv) : 1;
+  const scale = side * length;
+  add(relation.a, 0, -frame.ux * scale);
+  add(relation.a, 1, -frame.uy * scale);
+  add(relation.b, 0, frame.ux * scale);
+  add(relation.b, 1, frame.uy * scale);
+  add(relation.c, 0, -frame.vx * scale);
+  add(relation.c, 1, -frame.vy * scale);
+  add(relation.d, 0, frame.vx * scale);
+  add(relation.d, 1, frame.vy * scale);
+  return (Math.abs(frame.phi) - theta) * length;
+}
+
+// The acute turn between the lines. Flip the second segment when it points
+// the other way, so φ stays in (−π/2, π/2) and either heading is a solution.
+// The flip is a swap of that segment's ends in the derivatives.
+function contributeParallel(relation, u, v, add, scaleLength) {
+  const lu = Math.hypot(u[0], u[1]);
+  const lv = Math.hypot(v[0], v[1]);
+  if (lu < 1e-8 || lv < 1e-8) return null;
+  const dot = u[0] * v[0] + u[1] * v[1];
+  const flip = dot < 0;
+  const frame = angleFrame(u, flip ? [-v[0], -v[1]] : v);
+  if (!frame) return null;
+  const side = frame.phi < 0 ? -1 : 1;
+  const length = scaleLength ? Math.min(lu, lv) : 1;
+  const scale = side * length;
+  add(relation.a, 0, -frame.ux * scale);
+  add(relation.a, 1, -frame.uy * scale);
+  add(relation.b, 0, frame.ux * scale);
+  add(relation.b, 1, frame.uy * scale);
+  if (flip) {
+    add(relation.c, 0, frame.vx * scale);
+    add(relation.c, 1, frame.vy * scale);
+    add(relation.d, 0, -frame.vx * scale);
+    add(relation.d, 1, -frame.vy * scale);
+  } else {
+    add(relation.c, 0, -frame.vx * scale);
+    add(relation.c, 1, -frame.vy * scale);
+    add(relation.d, 0, frame.vx * scale);
+    add(relation.d, 1, frame.vy * scale);
+  }
+  return Math.abs(frame.phi) * length;
+}
+
+function angleDelta(u, v, theta) {
+  const phi = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+  const side = Math.abs(phi) < 1e-8 ? 1 : Math.sign(phi);
+  const target = side * theta;
+  return Math.atan2(Math.sin(target - phi), Math.cos(target - phi));
+}
+
+// Shortest turn of the second segment onto either heading. Past a right
+// angle the nearer solution is the opposite direction, which is still parallel.
+function parallelDelta(u, v) {
+  const phi = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+  const target = Math.abs(phi) <= Math.PI / 2 ? 0 : (phi < 0 ? -Math.PI : Math.PI);
+  return Math.atan2(Math.sin(target - phi), Math.cos(target - phi));
+}
+
+function rotateAround(at, pivot, delta) {
+  const dx = at[0] - pivot[0];
+  const dy = at[1] - pivot[1];
+  const c = Math.cos(delta);
+  const s = Math.sin(delta);
+  return [pivot[0] + c * dx - s * dy, pivot[1] + s * dx + c * dy];
+}
+
+// Park a segment on the requested turn before the damped steps. A shared
+// end stays put and the other end swings about it. Two free ends swing
+// about their midpoint, so the segment keeps its length.
+function angleCorrection(relation, at, theta, free) {
+  const A = at(relation.a);
+  const B = at(relation.b);
+  const C = at(relation.c);
+  const D = at(relation.d);
+  const parallel = angleIsParallel(relation, theta);
+  if (!A || !B || !C || !D || (!parallel && (!(theta > 0) || theta > Math.PI))) return [];
+  const u = [B[0] - A[0], B[1] - A[1]];
+  const v = [D[0] - C[0], D[1] - C[1]];
+  if (u[0] * u[0] + u[1] * u[1] < 1e-16 || v[0] * v[0] + v[1] * v[1] < 1e-16) return [];
+  const delta = parallel ? parallelDelta(u, v) : angleDelta(u, v, theta);
+  if (Math.abs(delta) < 1e-10) return [];
+  const shared = sharedAnglePoint(relation);
+  const turn = (p, q, rot) => {
+    const P = at(p);
+    const Q = at(q);
+    if (!P || !Q) return null;
+    if (shared && (shared === p || shared === q)) {
+      const other = shared === p ? q : p;
+      if (!free(other)) return null;
+      const origin = shared === p ? P : Q;
+      const end = shared === p ? Q : P;
+      return [{ id: other, at: rotateAround(end, origin, rot) }];
+    }
+    if (free(p) && free(q)) {
+      const mid = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      return [
+        { id: p, at: rotateAround(P, mid, rot) },
+        { id: q, at: rotateAround(Q, mid, rot) },
+      ];
+    }
+    if (free(q) && !free(p)) return [{ id: q, at: rotateAround(Q, P, rot) }];
+    if (free(p) && !free(q)) return [{ id: p, at: rotateAround(P, Q, rot) }];
+    return null;
+  };
+  return turn(relation.c, relation.d, delta) || turn(relation.a, relation.b, -delta) || [];
+}
+
+function orientAngleEnds(a, b, c, d, at) {
+  const shared = (a === c || a === d) ? a : ((b === c || b === d) ? b : null);
+  if (shared) {
+    return [
+      shared,
+      a === shared ? b : a,
+      shared,
+      c === shared ? d : c,
+    ];
+  }
+  const turn = (p, q, r, s) => {
+    const A = at(p);
+    const B = at(q);
+    const C = at(r);
+    const D = at(s);
+    if (!A || !B || !C || !D) return Infinity;
+    const u0 = B[0] - A[0];
+    const u1 = B[1] - A[1];
+    const v0 = D[0] - C[0];
+    const v1 = D[1] - C[1];
+    if (u0 * u0 + u1 * u1 < 1e-16 || v0 * v0 + v1 * v1 < 1e-16) return Infinity;
+    return Math.abs(Math.atan2(u0 * v1 - u1 * v0, u0 * v0 + u1 * v1));
+  };
+  if (turn(a, b, d, c) < turn(a, b, c, d)) return [a, b, d, c];
+  return [a, b, c, d];
+}
+
+function measureSketchAngle(sketch, a, b, c, d) {
+  const A = sketchEndpoint(sketch, a);
+  const B = sketchEndpoint(sketch, b);
+  const C = sketchEndpoint(sketch, c);
+  const D = sketchEndpoint(sketch, d);
+  if (!A || !B || !C || !D) return Math.PI / 2;
+  const u0 = B[0] - A[0];
+  const u1 = B[1] - A[1];
+  const v0 = D[0] - C[0];
+  const v1 = D[1] - C[1];
+  if (u0 * u0 + u1 * u1 < 1e-16 || v0 * v0 + v1 * v1 < 1e-16) return Math.PI / 2;
+  return Math.abs(Math.atan2(u0 * v1 - u1 * v0, u0 * v0 + u1 * v1));
+}
+
+function angleRefsDistinct(a, b, c, d) {
+  if (!a || !b || !c || !d || a === b || c === d) return false;
+  return new Set([a, b, c, d]).size >= 3;
+}
+
 function activeSketchRelations(sketch) {
   const list = [];
   for (const relation of sketch.relations || []) {
@@ -6906,6 +7554,12 @@ function activeSketchRelations(sketch) {
     } else if (relation.type === "radius") {
       if (!relation.center || !relation.start || !relation.end) continue;
       if (relation.start === relation.end || relation.center === relation.start || relation.center === relation.end) continue;
+    } else if (relation.type === "angle") {
+      if (!angleRefsDistinct(relation.a, relation.b, relation.c, relation.d)) continue;
+      if (relation.parallel && relation.perpendicular) continue;
+      const value = angleTarget(relation);
+      if (!Number.isFinite(value) || value < 0 || value > Math.PI) continue;
+      if (!(value > 0) && !relation.parallel) continue;
     } else {
       continue;
     }
@@ -7011,6 +7665,24 @@ function sketchConstraintStatuses(sketch) {
         add(row, relation.center, 0, -sx / ds + ex / de);
         add(row, relation.center, 1, -sy / ds + ey / de);
         consider(row, ds - de, refs);
+        continue;
+      }
+      if (relation.type === "angle") {
+        const a = atOf(relation.a);
+        const b = atOf(relation.b);
+        const c = atOf(relation.c);
+        const d = atOf(relation.d);
+        if (!a || !b || !c || !d) continue;
+        const residual = contributeAngle(
+          relation,
+          [b[0] - a[0], b[1] - a[1]],
+          [d[0] - c[0], d[1] - c[1]],
+          angleTarget(relation),
+          (ref, axis, value) => add(row, ref, axis, value),
+          false
+        );
+        if (residual == null) continue;
+        consider(row, residual, refs);
         continue;
       }
       if (relation.type !== "line") continue;
@@ -7437,6 +8109,14 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
   if (Number.isFinite(softWeight) && softWeight < 1) {
     const fixX = new Set([ORIGIN_KEY]);
     const fixY = new Set([ORIGIN_KEY]);
+    for (const relation of relations) {
+      for (const ref of relationPointRefs(relation)) {
+        if (!ref || ref === ORIGIN_KEY || indexOf.has(ref) || anchorById.has(ref)) continue;
+        if (!sketchEndpoint(sketch, ref)) continue;
+        fixX.add(ref);
+        fixY.add(ref);
+      }
+    }
     for (let pass = 0; pass < 4; pass++) {
       for (const relation of relations) {
         if (relation.type !== "line" || (relation.axis !== "x" && relation.axis !== "y")) continue;
@@ -7451,7 +8131,8 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
       const index = indexOf.get(ref);
       if (index !== undefined) return [coords[index * 2], coords[index * 2 + 1]];
       const found = anchorById.get(ref);
-      return found ? anchorPose(found, coords) : null;
+      if (found) return anchorPose(found, coords);
+      return sketchEndpoint(sketch, ref);
     };
     const writeAt = (ref, x, y) => {
       if (fixed(ref) || !Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -7479,6 +8160,26 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
         }
       }
       for (const relation of relations) {
+        if (relation.type === "angle") {
+          const axisLocked = (p, q) => relations.some((item) => (
+            item
+            && item.type === "line"
+            && (item.axis === "x" || item.axis === "y")
+            && ((item.point === p && item.through === q) || (item.point === q && item.through === p))
+          ));
+          const lockA = axisLocked(relation.a, relation.b);
+          const lockB = axisLocked(relation.c, relation.d);
+          const free = (id) => {
+            if (!(weightOf(id, last) > 0) || fixed(id)) return false;
+            if ((id === relation.a || id === relation.b) && lockA) return false;
+            if ((id === relation.c || id === relation.d) && lockB) return false;
+            return true;
+          };
+          for (const step of angleCorrection(relation, readAt, angleTarget(relation), free)) {
+            writeAt(step.id, step.at[0], step.at[1]);
+          }
+          continue;
+        }
         if (relation.type === "distance") {
           const a = readAt(relation.a);
           const b = readAt(relation.b);
@@ -7630,7 +8331,7 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
     const index = indexOf.get(ref);
     if (index !== undefined) return [values[index * 2], values[index * 2 + 1]];
     const anchor = anchorById.get(ref);
-    if (!anchor) return null;
+    if (!anchor) return sketchEndpoint(sketch, ref);
     const base = imageBase(anchor.image);
     const locals = imageAnchorLocals(anchor.image, anchor.role, values[base + 3]);
     const c = Math.cos(values[base + 2]);
@@ -7656,6 +8357,7 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
       for (let k = 0; k < 4; k++) row[base + k] += value * partial[k];
     };
     for (const relation of relations) {
+      if (relation.type !== "distance") continue;
       const a = positionOf(relation.a, values);
       const b = positionOf(relation.b, values);
       if (!a || !b) continue;
@@ -7724,6 +8426,25 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
       addDeriv(row, relation.center, 0, (-sx / ds + ex / de) * hardWeight);
       addDeriv(row, relation.center, 1, (-sy / ds + ey / de) * hardWeight);
       rows.push({ row, residual });
+    }
+    for (const relation of relations) {
+      if (relation.type !== "angle") continue;
+      const a = positionOf(relation.a, values);
+      const b = positionOf(relation.b, values);
+      const c = positionOf(relation.c, values);
+      const d = positionOf(relation.d, values);
+      if (!a || !b || !c || !d) continue;
+      const row = new Array(n).fill(0);
+      const residual = contributeAngle(
+        relation,
+        [b[0] - a[0], b[1] - a[1]],
+        [d[0] - c[0], d[1] - c[1]],
+        angleTarget(relation),
+        (ref, axis, value) => addDeriv(row, ref, axis, value * hardWeight),
+        true
+      );
+      if (residual == null) continue;
+      rows.push({ row, residual: residual * hardWeight });
     }
     // The pointer pulls a dragged point. Every other point only prefers its
     // current place, and a drag asks for that lightly. Hard relations decide
@@ -7876,7 +8597,9 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
 function movePointToDistance(sketch, relation, moverId) {
   let moverRef = moverId;
   if (moverRef === ORIGIN_KEY || !sketchPointById(sketch, moverRef)) {
-    moverRef = relation.a === ORIGIN_KEY ? relation.b : relation.a;
+    if (sketchPointById(sketch, relation.a)) moverRef = relation.a;
+    else if (sketchPointById(sketch, relation.b)) moverRef = relation.b;
+    else return;
   }
   const mover = sketchPointById(sketch, moverRef);
   if (!mover || !mover.at) return;
@@ -8001,8 +8724,12 @@ function axisPartner(sketch, relation) {
 }
 
 function lineCoincidentSpecs(line, pointId) {
-  if (!line || !pointId || line.a === pointId || line.b === pointId) return null;
-  if (!sketchPointById(selectedSketch, line.a) || !sketchPointById(selectedSketch, line.b)) return null;
+  if (!line || !pointId || !selectedSketch || line.a === pointId || line.b === pointId) return null;
+  if (!sketchEndpoint(selectedSketch, pointId)) return null;
+  if (!sketchEndpoint(selectedSketch, line.a) || !sketchEndpoint(selectedSketch, line.b)) return null;
+  const pointLocal = !!sketchPointById(selectedSketch, pointId);
+  const lineLocal = !!sketchPointById(selectedSketch, line.a) || !!sketchPointById(selectedSketch, line.b);
+  if (!pointLocal && !lineLocal) return null;
   return [{ point: pointId, through: line.a, toward: line.b }];
 }
 
@@ -8018,8 +8745,13 @@ function arcCoincidentSpecs(arc, pointId) {
   if (!arc || !pointId || !selectedSketch) return null;
   if (pointId === arc.center || pointId === arc.start) return null;
   if (!arc.full && pointId === arc.end) return null;
-  if (!sketchPointById(selectedSketch, pointId)) return null;
-  if (!sketchPointById(selectedSketch, arc.center) || !sketchPointById(selectedSketch, arc.start)) return null;
+  if (!sketchEndpoint(selectedSketch, pointId)) return null;
+  if (!sketchEndpoint(selectedSketch, arc.center) || !sketchEndpoint(selectedSketch, arc.start)) return null;
+  const pointLocal = !!sketchPointById(selectedSketch, pointId);
+  const arcLocal = !!sketchPointById(selectedSketch, arc.center)
+    || !!sketchPointById(selectedSketch, arc.start)
+    || (!arc.full && !!sketchPointById(selectedSketch, arc.end));
+  if (!pointLocal && !arcLocal) return null;
   return [{ type: "radius", point: pointId, center: arc.center, rim: arc.start }];
 }
 
@@ -8038,31 +8770,54 @@ function radiusCoincidentEnd(sketch, relation) {
   return relation.end;
 }
 
+function coincidentMover(pointId, line, arc) {
+  if (sketchPointById(selectedSketch, pointId)) return pointId;
+  if (line) {
+    if (sketchPointById(selectedSketch, line.a)) return line.a;
+    if (sketchPointById(selectedSketch, line.b)) return line.b;
+  }
+  if (arc) {
+    if (sketchPointById(selectedSketch, arc.start)) return arc.start;
+    if (sketchPointById(selectedSketch, arc.center)) return arc.center;
+    if (sketchPointById(selectedSketch, arc.end)) return arc.end;
+  }
+  return pointId;
+}
+
 function coincidentSelection() {
   if (!selectedSketch) return null;
   const points = livePointSelection();
   const lines = liveLineSelection();
   if (lines.length === 1 && points.length === 1 && !sketchOriginSelected) {
-    const specs = lineCoincidentSpecs(sketchLineById(selectedSketch, lines[0]), points[0]);
-    return specs && { specs, moverId: points[0] };
+    const found = sketchLineRecord(lines[0]);
+    const specs = found && lineCoincidentSpecs(found.line, points[0]);
+    return specs && { specs, moverId: coincidentMover(points[0], found.line, null) };
   }
   if (lines.length) return null;
   const arcs = liveArcSelection();
   if (arcs.length === 1 && points.length === 1 && !sketchOriginSelected) {
-    const specs = arcCoincidentSpecs(sketchArcById(selectedSketch, arcs[0]), points[0]);
-    return specs && { specs, moverId: points[0] };
+    const found = sketchArcRecord(arcs[0]);
+    const specs = found && arcCoincidentSpecs(found.arc, points[0]);
+    return specs && { specs, moverId: coincidentMover(points[0], null, found.arc) };
   }
   if (arcs.length) return null;
   if (points.length === 2 && !sketchOriginSelected) {
+    const mover = sketchPointById(selectedSketch, points[0])
+      ? points[0]
+      : (sketchPointById(selectedSketch, points[1]) ? points[1] : null);
+    if (!mover) return null;
+    const other = mover === points[0] ? points[1] : points[0];
+    if (!sketchEndpoint(selectedSketch, other)) return null;
     return {
       specs: [
-        { point: points[0], through: points[1], axis: "y" },
-        { point: points[0], through: points[1], axis: "x" },
+        { point: mover, through: other, axis: "y" },
+        { point: mover, through: other, axis: "x" },
       ],
-      moverId: points[0],
+      moverId: mover,
     };
   }
   if (points.length === 1 && sketchOriginSelected) {
+    if (!sketchPointById(selectedSketch, points[0])) return null;
     return {
       specs: [
         { point: points[0], through: ORIGIN_KEY, axis: "y" },
@@ -8249,6 +9004,214 @@ function removeSketchRelation(id) {
   refreshSketchAfterRelation();
 }
 
+function segmentIsAxisLocked(sketch, p, q) {
+  return (sketch.relations || []).some((relation) => (
+    relation
+    && relation.type === "line"
+    && (relation.axis === "x" || relation.axis === "y")
+    && ((relation.point === p && relation.through === q) || (relation.point === q && relation.through === p))
+  ));
+}
+
+function moveSketchAngle(sketch, relation) {
+  const at = (id) => sketchEndpoint(sketch, id);
+  const local = (id) => id !== ORIGIN_KEY && !!(sketchPointById(sketch, id) || imageAnchorOf(sketch, id));
+  const shared = sharedAnglePoint(relation);
+  const lockA = segmentIsAxisLocked(sketch, relation.a, relation.b);
+  const lockB = segmentIsAxisLocked(sketch, relation.c, relation.d);
+  const free = (id) => {
+    if (!local(id) || id === shared) return false;
+    if ((id === relation.a || id === relation.b) && lockA) return false;
+    if ((id === relation.c || id === relation.d) && lockB) return false;
+    return true;
+  };
+  let moves = angleCorrection(relation, at, angleTarget(relation), free);
+  if (!moves.length) moves = angleCorrection(relation, at, angleTarget(relation), local);
+  const moved = new Set();
+  for (const step of moves) {
+    moved.add(step.id);
+    if (shiftImageAnchor(sketch, step.id, step.at[0], step.at[1])) continue;
+    const point = sketchPointById(sketch, step.id);
+    if (!point || !point.at) continue;
+    point.at[0] = step.at[0];
+    point.at[1] = step.at[1];
+  }
+  const preferred = new Map();
+  const held = new Map();
+  for (const point of sketch.points || []) {
+    if (!point || !point.at || !point.id || !pointHasRelation(sketch, point.id)) continue;
+    if (moved.has(point.id)) preferred.set(point.id, [point.at[0], point.at[1]]);
+    else held.set(point.id, [point.at[0], point.at[1]]);
+  }
+  for (const id of moved) {
+    if (preferred.has(id)) continue;
+    const placed = sketchEndpoint(sketch, id);
+    if (placed) preferred.set(id, [placed[0], placed[1]]);
+  }
+  solveSketchDistances(sketch, preferred, held);
+}
+
+function askSketchAngle(current) {
+  const shown = formatSketchAngle(current).replace(/°$/, "");
+  const entered = window.prompt("Angle", shown);
+  if (entered == null) return null;
+  const text = String(entered).trim().replace(/°$/, "");
+  if (!text) return null;
+  const degrees = Number(text);
+  if (!Number.isFinite(degrees) || degrees < 0 || degrees > 180) return null;
+  return degrees * Math.PI / 180;
+}
+
+// Zero is the parallel constraint. Any other angle drops that flag.
+function storeAngleValue(relation, value) {
+  relation.value = value;
+  delete relation.perpendicular;
+  if (value === 0) relation.parallel = true;
+  else delete relation.parallel;
+}
+
+function setSketchAngle(a, b, c, d) {
+  if (!selectedSketch || !angleRefsDistinct(a, b, c, d)) return;
+  const at = (id) => sketchEndpoint(selectedSketch, id);
+  const ends = orientAngleEnds(a, b, c, d, at);
+  const existing = findSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]);
+  if (existing) {
+    editSketchAngle(existing.id);
+    return;
+  }
+  const value = askSketchAngle(measureSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]));
+  if (value == null) return;
+  historyNote();
+  if (!selectedSketch.relations) selectedSketch.relations = [];
+  const relation = {
+    id: newId(),
+    type: "angle",
+    a: ends[0],
+    b: ends[1],
+    c: ends[2],
+    d: ends[3],
+    value,
+  };
+  storeAngleValue(relation, value);
+  selectedSketch.relations.push(relation);
+  moveSketchAngle(selectedSketch, relation);
+  refreshSketchAfterRelation();
+}
+
+function editSketchAngle(id) {
+  if (!selectedSketch) return;
+  const relation = sketchRelationById(selectedSketch, id);
+  if (!relation || relation.type !== "angle") return;
+  const value = askSketchAngle(angleTarget(relation));
+  if (value == null) return;
+  historyNote();
+  storeAngleValue(relation, value);
+  moveSketchAngle(selectedSketch, relation);
+  refreshSketchAfterRelation();
+}
+
+function setSketchParallel(a, b, c, d) {
+  if (!selectedSketch || !angleRefsDistinct(a, b, c, d)) return;
+  const at = (id) => sketchEndpoint(selectedSketch, id);
+  const ends = orientAngleEnds(a, b, c, d, at);
+  const existing = findSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]);
+  if (existing && existing.parallel) {
+    removeSketchRelation(existing.id);
+    return;
+  }
+  historyNote();
+  if (!selectedSketch.relations) selectedSketch.relations = [];
+  let relation = existing;
+  if (!relation) {
+    relation = {
+      id: newId(),
+      type: "angle",
+      a: ends[0],
+      b: ends[1],
+      c: ends[2],
+      d: ends[3],
+      value: 0,
+      parallel: true,
+    };
+    selectedSketch.relations.push(relation);
+  } else {
+    relation.value = 0;
+    relation.parallel = true;
+    delete relation.perpendicular;
+  }
+  moveSketchAngle(selectedSketch, relation);
+  refreshSketchAfterRelation();
+}
+
+function setSketchPerpendicular(a, b, c, d) {
+  if (!selectedSketch || !angleRefsDistinct(a, b, c, d)) return;
+  const at = (id) => sketchEndpoint(selectedSketch, id);
+  const ends = orientAngleEnds(a, b, c, d, at);
+  const existing = findSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]);
+  if (existing && existing.perpendicular) {
+    removeSketchRelation(existing.id);
+    return;
+  }
+  historyNote();
+  if (!selectedSketch.relations) selectedSketch.relations = [];
+  let relation = existing;
+  if (!relation) {
+    relation = {
+      id: newId(),
+      type: "angle",
+      a: ends[0],
+      b: ends[1],
+      c: ends[2],
+      d: ends[3],
+      value: Math.PI / 2,
+      perpendicular: true,
+    };
+    selectedSketch.relations.push(relation);
+  } else {
+    relation.value = Math.PI / 2;
+    relation.perpendicular = true;
+    delete relation.parallel;
+  }
+  moveSketchAngle(selectedSketch, relation);
+  refreshSketchAfterRelation();
+}
+
+function angleHasDriver(a, b, c, d) {
+  return [a, b, c, d].some((id) => (
+    id !== ORIGIN_KEY && (sketchPointById(selectedSketch, id) || imageAnchorOf(selectedSketch, id))
+  ));
+}
+
+function appendAngleChoice(a, b, c, d) {
+  if (!selectedSketch || !angleRefsDistinct(a, b, c, d)) return;
+  if (![a, b, c, d].every((id) => sketchEndpoint(selectedSketch, id))) return;
+  if (!angleHasDriver(a, b, c, d)) return;
+  const at = (id) => sketchEndpoint(selectedSketch, id);
+  const ends = orientAngleEnds(a, b, c, d, at);
+  const existing = findSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]);
+  if (existing && existing.perpendicular) {
+    menu.append(menuItem("Remove perpendicular", () => removeSketchRelation(existing.id), "danger"));
+    menu.append(menuItem("Parallel", () => setSketchParallel(existing.a, existing.b, existing.c, existing.d)));
+    return;
+  }
+  if (existing && existing.parallel) {
+    menu.append(menuItem("Edit angle", () => editSketchAngle(existing.id)));
+    menu.append(menuItem("Remove parallel", () => removeSketchRelation(existing.id), "danger"));
+    menu.append(menuItem("Perpendicular", () => setSketchPerpendicular(existing.a, existing.b, existing.c, existing.d)));
+    return;
+  }
+  if (existing) {
+    menu.append(menuItem("Edit angle", () => editSketchAngle(existing.id)));
+    menu.append(menuItem("Remove angle", () => removeSketchRelation(existing.id), "danger"));
+    menu.append(menuItem("Perpendicular", () => setSketchPerpendicular(existing.a, existing.b, existing.c, existing.d)));
+    menu.append(menuItem("Parallel", () => setSketchParallel(existing.a, existing.b, existing.c, existing.d)));
+    return;
+  }
+  menu.append(menuItem("Angle", () => setSketchAngle(ends[0], ends[1], ends[2], ends[3])));
+  menu.append(menuItem("Perpendicular", () => setSketchPerpendicular(ends[0], ends[1], ends[2], ends[3])));
+  menu.append(menuItem("Parallel", () => setSketchParallel(ends[0], ends[1], ends[2], ends[3])));
+}
+
 function onRelationPointerDown(event) {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -8259,8 +9222,9 @@ function onRelationClick(event) {
   event.preventDefault();
   event.stopPropagation();
   const relation = selectedSketch && sketchRelationById(selectedSketch, event.currentTarget.dataset.relationId);
-  if (!relation || relation.type !== "distance") return;
-  editSketchDistance(relation.id);
+  if (!relation) return;
+  if (relation.type === "distance") editSketchDistance(relation.id);
+  else if (relation.type === "angle" && !relation.perpendicular) editSketchAngle(relation.id);
 }
 
 function syncSketchRelations() {
@@ -8272,7 +9236,7 @@ function syncSketchRelations() {
     if (!relation) continue;
     if (relation.type === "radius") {
       if (!radiusCoincidentEnd(selectedSketch, relation)) continue;
-    } else if (relation.type !== "distance" && relation.type !== "line") continue;
+    } else if (relation.type !== "distance" && relation.type !== "line" && relation.type !== "angle") continue;
     const label = svgEl("text");
     label.setAttribute("class", "relation-label");
     label.dataset.relationId = relation.id;
@@ -8280,6 +9244,7 @@ function syncSketchRelations() {
     label.setAttribute("dominant-baseline", "central");
     label.addEventListener("pointerdown", onRelationPointerDown);
     if (relation.type === "distance") label.addEventListener("click", onRelationClick);
+    if (relation.type === "angle" && !relation.perpendicular) label.addEventListener("click", onRelationClick);
     group.append(label);
   }
 }
@@ -8345,6 +9310,18 @@ function layoutSketchRelations() {
       el.textContent = "C";
       continue;
     }
+    if (relation.type === "angle") {
+      const place = angleLabelScreen(selectedSketch, relation, axis, width, height);
+      if (!place) {
+        el.setAttribute("visibility", "hidden");
+        continue;
+      }
+      el.setAttribute("visibility", "visible");
+      el.setAttribute("x", place.x.toFixed(2));
+      el.setAttribute("y", place.y.toFixed(2));
+      el.textContent = relation.perpendicular ? "⊥" : relation.parallel ? "0°" : formatSketchAngle(relation.value);
+      continue;
+    }
     const a = sketchEndpoint(selectedSketch, relation.a);
     const b = sketchEndpoint(selectedSketch, relation.b);
     const pa = a && projectPlanePoint(axis, a[0], a[1], width, height);
@@ -8370,6 +9347,63 @@ function layoutSketchRelations() {
     el.setAttribute("y", (my + ny * 14).toFixed(2));
     el.textContent = formatSketchDistance(relation.value);
   }
+}
+
+function angleLabelScreen(sketch, relation, axis, width, height) {
+  const a = sketchEndpoint(sketch, relation.a);
+  const b = sketchEndpoint(sketch, relation.b);
+  const c = sketchEndpoint(sketch, relation.c);
+  const d = sketchEndpoint(sketch, relation.d);
+  if (!a || !b || !c || !d) return null;
+  const u = [b[0] - a[0], b[1] - a[1]];
+  const v = [d[0] - c[0], d[1] - c[1]];
+  const lu = Math.hypot(u[0], u[1]);
+  const lv = Math.hypot(v[0], v[1]);
+  if (lu < 1e-8 || lv < 1e-8) return null;
+  const bisect = (left, right) => {
+    const ll = Math.hypot(left[0], left[1]);
+    const lr = Math.hypot(right[0], right[1]);
+    if (ll < 1e-8 || lr < 1e-8) return [0, 1];
+    const sx = left[0] / ll + right[0] / lr;
+    const sy = left[1] / ll + right[1] / lr;
+    const len = Math.hypot(sx, sy);
+    if (len < 1e-6) return [-left[1] / ll, left[0] / ll];
+    return [sx / len, sy / len];
+  };
+  const shared = sharedAnglePoint(relation);
+  let origin = null;
+  let dir = null;
+  if (shared) {
+    origin = sketchEndpoint(sketch, shared);
+    const away = (p, q, atP, atQ) => (
+      p === shared
+        ? [atQ[0] - atP[0], atQ[1] - atP[1]]
+        : [atP[0] - atQ[0], atP[1] - atQ[1]]
+    );
+    dir = bisect(away(relation.a, relation.b, a, b), away(relation.c, relation.d, c, d));
+  } else {
+    // Lines that do not meet. Their intersection runs off the sketch when
+    // the angle is small, so the label sits at the average of the midpoints.
+    origin = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4];
+    const dot = u[0] * v[0] + u[1] * v[1];
+    const right = dot < 0 ? [-v[0], -v[1]] : v;
+    dir = bisect(u, right);
+  }
+  if (!origin || !dir) return null;
+  const po = projectPlanePoint(axis, origin[0], origin[1], width, height);
+  const tip = projectPlanePoint(axis, origin[0] + dir[0], origin[1] + dir[1], width, height);
+  if (!po || !tip) return null;
+  let nx = tip.x - po.x;
+  let ny = tip.y - po.y;
+  const span = Math.hypot(nx, ny);
+  if (span < 1) {
+    nx = 0;
+    ny = -1;
+  } else {
+    nx /= span;
+    ny /= span;
+  }
+  return { x: po.x + nx * 18, y: po.y + ny * 18 };
 }
 
 function lineRelationEnds(sketch, relation) {
@@ -8402,6 +9436,21 @@ function openSketchRelationMenu(event, id) {
   if (relation.type === "distance") {
     menu.append(menuItem("Edit distance", () => editSketchDistance(id)));
     menu.append(menuItem("Remove distance", () => removeSketchRelation(id), "danger"));
+  } else if (relation.type === "angle") {
+    if (relation.perpendicular) {
+      menu.append(menuItem("Angle", () => editSketchAngle(id)));
+      menu.append(menuItem("Parallel", () => setSketchParallel(relation.a, relation.b, relation.c, relation.d)));
+      menu.append(menuItem("Remove perpendicular", () => removeSketchRelation(id), "danger"));
+    } else if (relation.parallel) {
+      menu.append(menuItem("Edit angle", () => editSketchAngle(id)));
+      menu.append(menuItem("Perpendicular", () => setSketchPerpendicular(relation.a, relation.b, relation.c, relation.d)));
+      menu.append(menuItem("Remove parallel", () => removeSketchRelation(id), "danger"));
+    } else {
+      menu.append(menuItem("Edit angle", () => editSketchAngle(id)));
+      menu.append(menuItem("Remove angle", () => removeSketchRelation(id), "danger"));
+      menu.append(menuItem("Perpendicular", () => setSketchPerpendicular(relation.a, relation.b, relation.c, relation.d)));
+      menu.append(menuItem("Parallel", () => setSketchParallel(relation.a, relation.b, relation.c, relation.d)));
+    }
   } else if (relation.type === "line") {
     const partner = axisPartner(selectedSketch, relation);
     if (partner) {
@@ -8642,10 +9691,31 @@ function pointMenuTargets(id) {
   return livePointSelection().slice();
 }
 
+function relationPair(focusId, otherId) {
+  if (sketchPointById(selectedSketch, focusId) && sketchEndpoint(selectedSketch, otherId)) {
+    return { mover: focusId, other: otherId };
+  }
+  if (sketchPointById(selectedSketch, otherId) && sketchEndpoint(selectedSketch, focusId)) {
+    return { mover: otherId, other: focusId };
+  }
+  return null;
+}
+
 function appendSketchPointRelations(ids, focusId) {
   if (!selectedSketch || !ids || !ids.length || ids.length > 3) return;
   const id = focusId || ids[0];
   if (ids.length === 1) {
+    const lines = liveLineSelection();
+    const arcs = liveArcSelection();
+    const lineRec = lines.length === 1 ? sketchLineRecord(lines[0]) : null;
+    const arcRec = arcs.length === 1 ? sketchArcRecord(arcs[0]) : null;
+    const onLine = lineRec ? lineCoincidentSpecs(lineRec.line, ids[0]) : null;
+    const onArc = arcRec ? arcCoincidentSpecs(arcRec.arc, ids[0]) : null;
+    if (!sketchPointById(selectedSketch, ids[0])) {
+      if (onLine) appendCoincidentChoice(onLine, coincidentMover(ids[0], lineRec.line, null));
+      else if (onArc) appendCoincidentChoice(onArc, coincidentMover(ids[0], null, arcRec.arc));
+      return;
+    }
     const existing = findSketchDistance(selectedSketch, ids[0], ORIGIN_KEY);
     menu.append(menuItem(existing ? "Edit distance from origin" : "Distance from origin", () => {
       setSketchDistance(ids[0], ORIGIN_KEY, ids[0]);
@@ -8655,14 +9725,6 @@ function appendSketchPointRelations(ids, focusId) {
     }
     appendSketchRelationChoice("Horizontal", { point: ids[0], through: ORIGIN_KEY, axis: "y" });
     appendSketchRelationChoice("Vertical", { point: ids[0], through: ORIGIN_KEY, axis: "x" });
-    const lines = liveLineSelection();
-    const arcs = liveArcSelection();
-    const onLine = lines.length === 1
-      ? lineCoincidentSpecs(sketchLineById(selectedSketch, lines[0]), ids[0])
-      : null;
-    const onArc = arcs.length === 1
-      ? arcCoincidentSpecs(sketchArcById(selectedSketch, arcs[0]), ids[0])
-      : null;
     if (onLine) appendCoincidentChoice(onLine, ids[0]);
     else if (onArc) appendCoincidentChoice(onArc, ids[0]);
     else {
@@ -8672,21 +9734,71 @@ function appendSketchPointRelations(ids, focusId) {
       ], ids[0]);
     }
   } else if (ids.length === 2) {
-    const existing = findSketchDistance(selectedSketch, ids[0], ids[1]);
+    const otherId = ids[0] === id ? ids[1] : ids[0];
+    const pair = relationPair(id, otherId);
+    if (!pair) return;
+    const existing = findSketchDistance(selectedSketch, pair.mover, pair.other);
     menu.append(menuItem(existing ? "Edit distance" : "Distance", () => {
-      setSketchDistance(ids[0], ids[1], id);
+      setSketchDistance(pair.mover, pair.other, pair.mover);
     }));
     if (existing) menu.append(menuItem("Remove distance", () => removeSketchRelation(existing.id), "danger"));
-    const other = ids[0] === id ? ids[1] : ids[0];
-    appendSketchRelationChoice("Horizontal", { point: id, through: other, axis: "y" });
-    appendSketchRelationChoice("Vertical", { point: id, through: other, axis: "x" });
+    appendSketchRelationChoice("Horizontal", { point: pair.mover, through: pair.other, axis: "y" });
+    appendSketchRelationChoice("Vertical", { point: pair.mover, through: pair.other, axis: "x" });
     appendCoincidentChoice([
-      { point: id, through: other, axis: "y" },
-      { point: id, through: other, axis: "x" },
-    ], id);
+      { point: pair.mover, through: pair.other, axis: "y" },
+      { point: pair.mover, through: pair.other, axis: "x" },
+    ], pair.mover);
   } else if (ids.length === 3) {
+    if (!sketchPointById(selectedSketch, id)) return;
     const others = ids.filter((pointId) => pointId !== id);
+    if (!sketchEndpoint(selectedSketch, others[0]) || !sketchEndpoint(selectedSketch, others[1])) return;
     appendCoincidentChoice([{ point: id, through: others[0], toward: others[1] }], id);
+    appendAngleChoice(id, others[0], id, others[1]);
+  }
+}
+
+function openReferenceMenu(event, el) {
+  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  let kind = el.dataset.refKind;
+  let id = el.dataset.refId;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  if (kind === "spline") {
+    id = nearestReferencePointId(id, event);
+    kind = "point";
+  }
+  if (kind === "point") {
+    if (!id || !sketchEndpoint(selectedSketch, id)) return;
+    const targets = pointMenuTargets(id);
+    appendSketchPointRelations(targets, id);
+    if (menu.childElementCount) placeMenu(event.clientX, event.clientY);
+    return;
+  }
+  if (kind === "line") {
+    const found = sketchLineRecord(id);
+    if (!found) return;
+    if (!lineSelectionHas(id)) lineSelection = [id];
+    paintLineSelection();
+    const localPoints = livePointSelection().filter((pointId) => sketchPointById(selectedSketch, pointId));
+    if (localPoints.length === 1) {
+      const specs = lineCoincidentSpecs(found.line, localPoints[0]);
+      if (specs) appendCoincidentChoice(specs, localPoints[0]);
+    }
+    if (menu.childElementCount) placeMenu(event.clientX, event.clientY);
+    return;
+  }
+  if (kind === "arc") {
+    const found = sketchArcRecord(id);
+    if (!found) return;
+    if (!arcSelectionHas(id)) arcSelection = [id];
+    paintArcSelection();
+    const localPoints = livePointSelection().filter((pointId) => sketchPointById(selectedSketch, pointId));
+    if (localPoints.length === 1) {
+      const specs = arcCoincidentSpecs(found.arc, localPoints[0]);
+      if (specs) appendCoincidentChoice(specs, localPoints[0]);
+    }
+    if (menu.childElementCount) placeMenu(event.clientX, event.clientY);
   }
 }
 
@@ -8713,6 +9825,7 @@ function liveLineSelection() {
     return [];
   }
   const ids = new Set((selectedSketch.lines || []).map((line) => line && line.id));
+  for (const id of referenceIds("line")) ids.add(id);
   lineSelection = lineSelection.filter((id) => ids.has(id));
   return lineSelection;
 }
@@ -8733,6 +9846,7 @@ function paintLineSelection() {
     el.classList.toggle("defined", state === "full");
     el.classList.toggle("over", state === "over");
   }
+  paintReferenceSelection();
 }
 
 function lineDragPoints(lines) {
@@ -8955,6 +10069,13 @@ function openSketchLineMenu(event, el) {
       menu.append(document.createElement("hr"));
     }
   }
+  if (targets.length === 2) {
+    const first = sketchLineRecord(targets[0]);
+    const second = sketchLineRecord(targets[1]);
+    const before = menu.childElementCount;
+    if (first && second) appendAngleChoice(first.line.a, first.line.b, second.line.a, second.line.b);
+    if (menu.childElementCount > before) menu.append(document.createElement("hr"));
+  }
   const many = targets.length > 1;
   menu.append(menuItem(many ? "Delete lines" : "Delete line", () => deleteSketchLines(targets, false), "danger"));
   menu.append(menuItem(
@@ -8971,6 +10092,7 @@ function liveArcSelection() {
     return [];
   }
   const ids = new Set((selectedSketch.arcs || []).map((arc) => arc && arc.id));
+  for (const id of referenceIds("arc")) ids.add(id);
   arcSelection = arcSelection.filter((id) => ids.has(id));
   return arcSelection;
 }
@@ -8991,6 +10113,7 @@ function paintArcSelection() {
     el.classList.toggle("defined", state === "full");
     el.classList.toggle("over", state === "over");
   }
+  paintReferenceSelection();
 }
 
 function arcDragPoints(arcs) {
@@ -9247,7 +10370,8 @@ function readSketchRelations(list, points) {
   const ids = new Set((points || []).map((point) => point.id));
   const seen = new Set();
   const relations = [];
-  const known = (ref) => ref === ORIGIN_KEY || ids.has(ref);
+  const local = (ref) => ids.has(ref);
+  const anyRef = (ref) => ref === ORIGIN_KEY || (typeof ref === "string" && ref.length > 0);
   for (const record of list) {
     if (!record) continue;
     let relation = null;
@@ -9256,18 +10380,35 @@ function readSketchRelations(list, points) {
       const b = typeof record.b === "string" ? record.b : "";
       const value = Number(record.value);
       if (!a || !b || a === b || !Number.isFinite(value) || value <= 0) continue;
-      if (!known(a) || !known(b)) continue;
+      if (!anyRef(a) || !anyRef(b) || (!local(a) && !local(b))) continue;
       relation = { type: "distance", a, b, value };
+    } else if (record.type === "angle") {
+      const a = typeof record.a === "string" ? record.a : "";
+      const b = typeof record.b === "string" ? record.b : "";
+      const c = typeof record.c === "string" ? record.c : "";
+      const d = typeof record.d === "string" ? record.d : "";
+      if (!angleRefsDistinct(a, b, c, d)) continue;
+      if (![a, b, c, d].every(anyRef)) continue;
+      if (![a, b, c, d].some(local)) continue;
+      const perpendicular = record.perpendicular === true;
+      const parallel = !perpendicular && (record.parallel === true || Number(record.value) === 0);
+      let value = perpendicular ? Math.PI / 2 : parallel ? 0 : Number(record.value);
+      if (!Number.isFinite(value) || value < 0 || value > Math.PI) continue;
+      if (!perpendicular && !parallel && !(value > 0)) continue;
+      relation = { type: "angle", a, b, c, d, value };
+      if (perpendicular) relation.perpendicular = true;
+      if (parallel) relation.parallel = true;
     } else if (record.type === "line") {
       const point = typeof record.point === "string" ? record.point : "";
       const through = typeof record.through === "string" ? record.through : "";
       const axis = record.axis === "x" || record.axis === "y" ? record.axis : "";
       const toward = typeof record.toward === "string" ? record.toward : "";
       if (!point || !through || point === through || point === ORIGIN_KEY) continue;
-      if (!known(point) || !known(through)) continue;
+      if (!anyRef(through)) continue;
       if (axis && toward) continue;
       if (!axis && !toward) continue;
-      if (toward && (toward === point || toward === through || !ids.has(toward))) continue;
+      if (toward && (toward === point || toward === through || !anyRef(toward))) continue;
+      if (!local(point) && !local(through) && !(toward && local(toward))) continue;
       relation = { type: "line", point, through };
       if (axis) relation.axis = axis;
       if (toward) relation.toward = toward;
@@ -9275,8 +10416,9 @@ function readSketchRelations(list, points) {
       const center = typeof record.center === "string" ? record.center : "";
       const start = typeof record.start === "string" ? record.start : "";
       const end = typeof record.end === "string" ? record.end : "";
-      if (!center || !start || !end || !ids.has(center) || !ids.has(start) || !ids.has(end)) continue;
+      if (!center || !start || !end || center === ORIGIN_KEY || start === ORIGIN_KEY || end === ORIGIN_KEY) continue;
       if (center === start || center === end || start === end) continue;
+      if (!local(center) && !local(start) && !local(end)) continue;
       relation = { type: "radius", center, start, end };
       if (record.driven === "end") relation.driven = "end";
     } else {
@@ -9289,6 +10431,15 @@ function readSketchRelations(list, points) {
     relations.push(relation);
   }
   return relations;
+}
+
+function pruneUnresolvedSketchRelations() {
+  for (const sketch of sketches) {
+    if (!sketch || !sketch.relations) continue;
+    sketch.relations = sketch.relations.filter((relation) => (
+      relation && relationPointRefs(relation).every((ref) => !!sketchEndpoint(sketch, ref))
+    ));
+  }
 }
 
 function packSketchRelations(relations) {
@@ -9306,6 +10457,26 @@ function packSketchRelations(relations) {
         b: relation.b,
         value: Math.round(value * 10000) / 10000,
       });
+      continue;
+    }
+    if (relation.type === "angle") {
+      if (!angleRefsDistinct(relation.a, relation.b, relation.c, relation.d)) continue;
+      if (relation.parallel && relation.perpendicular) continue;
+      const value = angleTarget(relation);
+      if (!Number.isFinite(value) || value < 0 || value > Math.PI) continue;
+      if (!(value > 0) && !relation.parallel) continue;
+      const packedAngle = {
+        id: relation.id,
+        type: "angle",
+        a: relation.a,
+        b: relation.b,
+        c: relation.c,
+        d: relation.d,
+        value: relation.parallel ? 0 : Math.round(value * 1e8) / 1e8,
+      };
+      if (relation.perpendicular) packedAngle.perpendicular = true;
+      if (relation.parallel) packedAngle.parallel = true;
+      packed.push(packedAngle);
       continue;
     }
     if (relation.type === "radius") {
@@ -10099,8 +11270,7 @@ function deleteImage(mesh) {
 }
 
 // Look straight at the nearer side, framed on that object. A plane rolls so
-// its X lies horizontal and its Y lies vertical, using the 180° turn closer
-// to the current view.
+// one of its axes lies vertical, using the 90° turn closer to the current view.
 function lookNormalTo(mesh, localNormal, point) {
   mesh.updateWorldMatrix(true, false);
   const normal = new THREE.Vector3();
@@ -10112,14 +11282,22 @@ function lookNormalTo(mesh, localNormal, point) {
   let aligned = false;
   if (onPlane) {
     const xAxis = new THREE.Vector3(1, 0, 0).transformDirection(mesh.matrixWorld);
-    up.set(0, 1, 0).transformDirection(mesh.matrixWorld);
-    up.addScaledVector(xAxis, -up.dot(xAxis));
-    if (xAxis.lengthSq() > 1e-8 && up.lengthSq() > 1e-8) {
+    const yAxis = new THREE.Vector3(0, 1, 0).transformDirection(mesh.matrixWorld);
+    if (xAxis.lengthSq() > 1e-8 && yAxis.lengthSq() > 1e-8) {
       xAxis.normalize();
-      up.normalize();
-      normal.crossVectors(xAxis, up).normalize();
+      yAxis.normalize();
+      normal.crossVectors(xAxis, yAxis).normalize();
       viewAxes();
-      if (up.dot(viewUp) < 0) up.negate();
+      const turns = [yAxis, yAxis.clone().negate(), xAxis, xAxis.clone().negate()];
+      up.copy(turns[0]);
+      let best = up.dot(viewUp);
+      for (let i = 1; i < turns.length; i++) {
+        const dot = turns[i].dot(viewUp);
+        if (dot > best) {
+          best = dot;
+          up.copy(turns[i]);
+        }
+      }
       aligned = true;
     }
   }
@@ -10853,6 +12031,13 @@ function splineNodesInRect(rect, host) {
   return hits;
 }
 
+function hostClientAt(at, width, height, host) {
+  if (!selectedSketch || !at) return null;
+  const projected = projectPlanePoint(selectedSketch.plane, at[0], at[1], width, height);
+  if (!projected) return null;
+  return [host.left + projected.x, host.top + projected.y];
+}
+
 function sketchPointsInRect(rect, host) {
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
@@ -10864,6 +12049,14 @@ function sketchPointsInRect(rect, host) {
     if (!at) continue;
     if (pointInRect(host.left + at.x, host.top + at.y, rect)) hits.push(point.id);
   }
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    for (const point of other.points || []) {
+      if (!point || !point.id) continue;
+      const at = hostClientAt(sketchEndpoint(selectedSketch, point.id), width, height, host);
+      if (at && pointInRect(at[0], at[1], rect)) hits.push(point.id);
+    }
+  }
   return hits;
 }
 
@@ -10871,13 +12064,34 @@ function sketchLinesInRect(rect, host) {
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
   const hits = [];
-  for (const line of selectedSketch.lines || []) {
-    if (!line || !line.id) continue;
-    const segment = sketchLineClientSegment(selectedSketch, line, width, height, host);
-    if (!segment) continue;
+  const consider = (line, segment) => {
+    if (!line || !line.id || !segment) return;
     if (clientSegmentHitsRect(segment[0], segment[1], segment[2], segment[3], rect)) hits.push(line.id);
+  };
+  for (const line of selectedSketch.lines || []) {
+    consider(line, sketchLineClientSegment(selectedSketch, line, width, height, host));
+  }
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    for (const line of other.lines || []) {
+      if (!line || !line.id) continue;
+      const a = hostClientAt(sketchEndpoint(selectedSketch, line.a), width, height, host);
+      const b = hostClientAt(sketchEndpoint(selectedSketch, line.b), width, height, host);
+      consider(line, a && b ? [a[0], a[1], b[0], b[1]] : null);
+    }
   }
   return hits;
+}
+
+function samplesHitRect(samples, rect, width, height, host) {
+  if (!samples) return false;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const a = projectPlanePoint(selectedSketch.plane, samples[i][0], samples[i][1], width, height);
+    const b = projectPlanePoint(selectedSketch.plane, samples[i + 1][0], samples[i + 1][1], width, height);
+    if (!a || !b) continue;
+    if (clientSegmentHitsRect(host.left + a.x, host.top + a.y, host.left + b.x, host.top + b.y, rect)) return true;
+  }
+  return false;
 }
 
 function sketchArcsInRect(rect, host) {
@@ -10886,19 +12100,14 @@ function sketchArcsInRect(rect, host) {
   const hits = [];
   for (const arc of selectedSketch.arcs || []) {
     if (!arc || !arc.id) continue;
-    const samples = sketchArcSamples(selectedSketch, arc);
-    if (!samples) continue;
-    let hit = false;
-    for (let i = 0; i < samples.length - 1; i++) {
-      const a = projectPlanePoint(selectedSketch.plane, samples[i][0], samples[i][1], width, height);
-      const b = projectPlanePoint(selectedSketch.plane, samples[i + 1][0], samples[i + 1][1], width, height);
-      if (!a || !b) continue;
-      if (clientSegmentHitsRect(host.left + a.x, host.top + a.y, host.left + b.x, host.top + b.y, rect)) {
-        hit = true;
-        break;
-      }
+    if (samplesHitRect(sketchArcSamples(selectedSketch, arc), rect, width, height, host)) hits.push(arc.id);
+  }
+  for (const other of sketches) {
+    if (!other || other === selectedSketch) continue;
+    for (const arc of other.arcs || []) {
+      if (!arc || !arc.id) continue;
+      if (samplesHitRect(referenceCurveSamples("arc", arc.id), rect, width, height, host)) hits.push(arc.id);
     }
-    if (hit) hits.push(arc.id);
   }
   return hits;
 }
@@ -12573,6 +13782,7 @@ function animate() {
   if (editingKey) layoutSketchOverlay();
   if (selectedSketch && mode === "3d") layoutDesignSketch();
   renderer.render(scene, viewCamera());
+  renderOrientationCube();
 }
 
 // A project file is one JSON document. parts and sketches are the scene.
@@ -13000,6 +14210,7 @@ function applySketchesHistory(list) {
     if (!sketch.name) sketch.name = nextSketchName();
     sketches.push(sketch);
   }
+  pruneUnresolvedSketchRelations();
 }
 
 function assignSketchImage(mesh, sketch, image) {
@@ -13309,6 +14520,7 @@ function installSketches(list) {
       extras: splitRecord(record, SKETCH_KEYS),
     });
   }
+  pruneUnresolvedSketchRelations();
   syncSketchChrome();
 }
 
