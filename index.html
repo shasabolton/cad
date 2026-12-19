@@ -585,6 +585,111 @@
     #pdf-note {
       color: #f0c2b0;
     }
+    #extrude-prompt {
+      position: absolute;
+      z-index: 6;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(22rem, calc(100% - 32px));
+      margin: 0;
+      padding: 12px;
+      background: #141618;
+      border: 1px solid #2e3136;
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      color: #f6f3ee;
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #extrude-prompt[hidden],
+    #extrude-prompt [hidden] {
+      display: none;
+    }
+    #extrude-prompt p {
+      margin: 0;
+    }
+    #extrude-prompt label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: #b7b2aa;
+      font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #extrude-prompt label.check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: #f6f3ee;
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #extrude-prompt select,
+    #extrude-prompt input[type="number"] {
+      height: 28px;
+      border: 1px solid #3a3e44;
+      border-radius: 6px;
+      background: #1a1d21;
+      color: #f6f3ee;
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #extrude-prompt input[type="number"] {
+      padding: 0 8px;
+    }
+    #extrude-prompt select:focus-visible,
+    #extrude-prompt input:focus-visible {
+      outline: 2px solid #f6f3ee;
+      outline-offset: 1px;
+    }
+    #extrude-prompt .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #extrude-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: #2e3238;
+      color: #f6f3ee;
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #extrude-prompt button:hover,
+    #extrude-prompt button:focus-visible {
+      background: #3a3f46;
+      outline: none;
+    }
+    #extrude-prompt button.primary {
+      background: #ff4d2e;
+      color: #141618;
+    }
+    #extrude-prompt button.primary:hover,
+    #extrude-prompt button.primary:focus-visible {
+      background: #ff6a50;
+    }
+    #extrude-prompt button:disabled,
+    #extrude-prompt button:disabled:hover {
+      opacity: 0.4;
+      cursor: default;
+      background: #2e3238;
+      color: #f6f3ee;
+    }
+    #extrude-prompt button.primary:disabled,
+    #extrude-prompt button.primary:disabled:hover {
+      background: #ff4d2e;
+      color: #141618;
+    }
+    #extrude-note {
+      color: #f0c2b0;
+    }
+    #extrude-target {
+      color: #b7b2aa;
+      font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
     #handles {
       position: absolute;
       inset: 0;
@@ -794,6 +899,19 @@
     #tree .glyph.axis-y { color: #6aaf78; }
     #tree .glyph.axis-z { color: #6aa0e0; }
     #tree .glyph.origin { color: #f4f1ea; }
+    #tree .glyph.variable { color: #e0c36a; }
+    #tree .glyph.feature { color: #d7b48a; }
+    #tree .node.feature[aria-selected="true"] > .row,
+    #tree .node.feature[aria-selected="true"] > .row:hover {
+      background: #3a241c;
+      color: #ff4d2e;
+    }
+    #tree .label .value {
+      flex: none;
+      margin-left: 2px;
+      color: #8d929a;
+      font-variant-numeric: tabular-nums;
+    }
     #tree .node[aria-selected="true"] > .row .glyph.axis-x,
     #tree .node[aria-selected="true"] > .row .glyph.axis-y,
     #tree .node[aria-selected="true"] > .row .glyph.axis-z,
@@ -1265,6 +1383,18 @@
         <path d="M2.2 11.6c2.4-5 4.2-7.4 6.4-7.4 2.5 0 3.1 2.8 5.2 2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
       </svg>
     </button>
+    <button type="button" id="extrude-tool" aria-label="Extrude" title="Extrude a sketch" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3.2 11.4 8 13.4l4.8-2V6.6L8 4.6 3.2 6.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M3.2 6.6 8 8.6l4.8-2M8 8.6v4.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M8 2.2v2.2M6.4 3.4 8 2.2l1.6 1.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+    <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type #name in a dimension to use it">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6.2 2.4 4.6 13.6M11.4 2.4 9.8 13.6M2.6 6.1h11M2.2 10.1h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+    </button>
     <button type="button" id="export-pdf" aria-label="Export PDF" title="Export PDF tiles. Each closed loop in the sketch is a page of the image">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M3 2.2h7.1L13 5.1V13.8H3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
@@ -1343,11 +1473,11 @@
       <input id="edge-fit-mm" type="number" min="0.05" max="50" step="0.1" value="1" aria-label="Fit tolerance in millimetres">
       mm
     </label>
-    <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, or coincident through the origin. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, or set the angle at the clicked point. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points. Select two lines and right-click for an angle, parallel, or perpendicular. Select a point and the line, then press I to put the point on the line. Delete removes the line, or the line and any points no other line or spline uses.</span>
-    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot for the point's distance, horizontal, vertical, or coincident, and for tangent lock.</span>
+    <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
+    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Delete removes the line, or the line and any points no other line or spline uses.</span>
+    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock.</span>
     <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
@@ -1379,6 +1509,28 @@
       <p id="place-prompt-text">Select a plane. Click a face.</p>
       <button type="button" id="place-cancel">Cancel</button>
     </div>
+    <form id="extrude-prompt" hidden role="dialog" aria-labelledby="extrude-prompt-text">
+      <p id="extrude-prompt-text">Extrude the sketch.</p>
+      <label>End
+        <select id="extrude-end">
+          <option value="blind">Blind</option>
+          <option value="midPlane">Mid plane</option>
+          <option value="upTo">Up to selected</option>
+          <option value="upToNext">Up to next</option>
+          <option value="throughAll">Through all</option>
+        </select>
+      </label>
+      <label id="extrude-depth-label">Depth
+        <input id="extrude-depth" type="number" min="0.01" step="any" value="10" aria-label="Depth in millimetres">
+      </label>
+      <p id="extrude-target" hidden>Select a face, vertex, plane, or point.</p>
+      <label class="check" id="extrude-reverse-label"><input id="extrude-reverse" type="checkbox"> Reverse direction</label>
+      <p id="extrude-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="extrude-cancel">Cancel</button>
+        <button type="submit" id="extrude-go" class="primary">OK</button>
+      </div>
+    </form>
     <form id="pdf-prompt" hidden role="dialog" aria-labelledby="pdf-prompt-text">
       <p id="pdf-prompt-text">Choose an image and a sketch. Each closed loop becomes a page.</p>
       <label>Image
