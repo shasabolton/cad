@@ -2,6 +2,18 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { ADDITION, SUBTRACTION, INTERSECTION, Brush, Evaluator } from "three-bvh-csg";
 import { buildJpegPdf, canvasToJpeg, closedLoopsFromSegments, paintImageTile } from "./tile-pdf.js";
+import {
+  clearToken as clearGithubToken,
+  cleanProjectPath as cleanGithubPath,
+  fileSha as githubFileSha,
+  getRepo as getGithubRepo,
+  getToken as getGithubToken,
+  pickGithubLocation,
+  readFile as readGithubFile,
+  setToken as setGithubToken,
+  whoami as githubWhoami,
+  writeFile as writeGithubFile,
+} from "./github.js";
 
 const status = document.getElementById("status");
 const nameplate = document.getElementById("nameplate");
@@ -15762,6 +15774,8 @@ let projectVersion = PROJECT_VERSION;
 let viewExtras = {};
 let projectName = "talking-head.json";
 let projectPath = "";
+// Set when the project came from GitHub: { owner, repo, branch, path, sha }.
+let githubSource = null;
 let projectBusy = false;
 let projectToken = 0;
 
@@ -19988,17 +20002,22 @@ function markProject(state, error) {
   root.dataset.projectState = state;
   if (projectPath) root.dataset.project = projectPath;
   else delete root.dataset.project;
+  const github = githubSource ? `github:${githubSource.owner}/${githubSource.repo}/${githubSource.path}` : "";
+  if (github) root.dataset.github = github;
+  else delete root.dataset.github;
   if (error) root.dataset.projectError = error;
   else delete root.dataset.projectError;
-  document.title = projectPath ? `Talking head — ${projectName}` : "Talking head";
+  const where = projectPath || github;
+  document.title = where ? `Talking head — ${projectName}` : "Talking head";
   if (projectPathLabel) {
-    projectPathLabel.hidden = !projectPath;
-    projectPathLabel.textContent = projectPath;
-    projectPathLabel.title = projectPath;
+    projectPathLabel.hidden = !where;
+    projectPathLabel.textContent = where;
+    projectPathLabel.title = githubSource ? `${where} (${githubSource.branch})` : where;
   }
 }
 
 function useWorkspacePath(path) {
+  githubSource = null;
   projectPath = path;
   const name = path.split("/").pop() || projectName;
   projectName = name.toLowerCase().endsWith(".json") ? name : `${name}.json`;
@@ -20009,6 +20028,7 @@ function useWorkspacePath(path) {
 
 function clearWorkspacePath() {
   projectPath = "";
+  githubSource = null;
   const url = new URL(location.href);
   if (url.searchParams.has("project")) {
     url.searchParams.delete("project");
@@ -20220,8 +20240,173 @@ async function saveProjectDownload() {
 }
 
 function saveProject() {
+  if (githubSource) return saveGithubProject();
   if (projectPath) return saveWorkspaceProject(projectPath);
   return saveProjectDownload();
+}
+
+// GitHub. A pasted personal access token lives in localStorage and the page
+// calls api.github.com directly, so this works from GitHub Pages or any static server.
+function githubProjectName(path) {
+  const name = path.split("/").pop() || projectName;
+  return name.toLowerCase().endsWith(".json") ? name : `${name}.json`;
+}
+
+function githubStart() {
+  if (!githubSource) return null;
+  const slash = githubSource.path.lastIndexOf("/");
+  return {
+    owner: githubSource.owner,
+    repo: githubSource.repo,
+    branch: githubSource.branch,
+    dir: slash < 0 ? "" : githubSource.path.slice(0, slash),
+  };
+}
+
+function githubFailure(error) {
+  if (error && error.status === 401) clearGithubToken();
+  const text = error && error.message ? error.message : SAVE_ERROR;
+  return error && error.status === 401 ? `${text} Sign in again from the File menu.` : text;
+}
+
+async function openGithubProject() {
+  if (projectBusy) return { ok: false, error: "Busy" };
+  const picked = await pickGithubLocation({ mode: "open", start: githubStart() });
+  if (!picked) return { ok: false, cancelled: true };
+  return openGithubFile(picked);
+}
+
+async function openGithubFile(target) {
+  if (projectBusy) return { ok: false, error: "Busy" };
+  projectBusy = true;
+  document.documentElement.dataset.projectState = "loading";
+  delete document.documentElement.dataset.projectError;
+  const fail = (detail) => {
+    status.textContent = detail;
+    markProject("error", detail);
+    return { ok: false, error: detail };
+  };
+  try {
+    const file = await readGithubFile(target.owner, target.repo, target.path, target.branch);
+    let project;
+    try {
+      project = asProject(JSON.parse(file.text));
+    } catch (error) {
+      return fail(error instanceof SyntaxError ? OPEN_ERROR : error.message || OPEN_ERROR);
+    }
+    const token = projectToken + 1;
+    const failed = await installProject(project);
+    if (projectToken !== token) return { ok: false, error: "Superseded" };
+    clearWorkspacePath();
+    githubSource = { owner: target.owner, repo: target.repo, branch: target.branch, path: target.path, sha: file.sha };
+    projectName = githubProjectName(target.path);
+    status.textContent = failed ? IMAGE_KEEP : "";
+    markProject("ready");
+    return { ok: true, path: `${target.owner}/${target.repo}/${target.path}`, name: projectName, warning: failed ? IMAGE_KEEP : "" };
+  } catch (error) {
+    console.error(error);
+    return fail(githubFailure(error));
+  } finally {
+    projectBusy = false;
+  }
+}
+
+async function saveGithubProject() {
+  if (!githubSource) return { ok: false, error: "No GitHub file" };
+  if (projectBusy) return { ok: false, error: "Busy" };
+  projectBusy = true;
+  document.documentElement.dataset.projectState = "saving";
+  delete document.documentElement.dataset.projectError;
+  try {
+    const text = JSON.stringify(projectDocument(), null, 2);
+    const source = githubSource;
+    const write = (sha) => writeGithubFile({
+      owner: source.owner,
+      repo: source.repo,
+      path: source.path,
+      branch: source.branch,
+      text,
+      sha,
+      message: `Update ${githubProjectName(source.path)}`,
+    });
+    let result;
+    try {
+      result = await write(source.sha);
+    } catch (error) {
+      if (!error.conflict) throw error;
+      const replace = window.confirm(
+        `${source.path} changed on GitHub since you opened it. Replace that version with yours?`
+      );
+      if (!replace) {
+        const detail = "The file changed on GitHub. Use Save as to GitHub to keep both.";
+        status.textContent = detail;
+        markProject("error", detail);
+        return { ok: false, error: detail };
+      }
+      result = await write(await githubFileSha(source.owner, source.repo, source.path, source.branch));
+    }
+    githubSource = { ...source, sha: result.sha };
+    if (status.textContent === SAVE_ERROR) status.textContent = "";
+    markProject("saved");
+    return { ok: true, path: `${source.owner}/${source.repo}/${source.path}`, name: projectName };
+  } catch (error) {
+    console.error(error);
+    const detail = githubFailure(error);
+    status.textContent = detail;
+    markProject("error", detail);
+    return { ok: false, error: detail };
+  } finally {
+    projectBusy = false;
+  }
+}
+
+async function saveGithubProjectAs(target) {
+  if (projectBusy) return { ok: false, error: "Busy" };
+  const picked = target || await pickGithubLocation({ mode: "save", name: projectName, start: githubStart() });
+  if (!picked) return { ok: false, cancelled: true };
+  projectBusy = true;
+  document.documentElement.dataset.projectState = "saving";
+  delete document.documentElement.dataset.projectError;
+  try {
+    const path = cleanGithubPath(picked.path);
+    if (!path) throw new Error("That is not a usable file name.");
+    const branch = picked.branch || (await getGithubRepo(picked.owner, picked.repo)).branch;
+    const existing = await githubFileSha(picked.owner, picked.repo, path, branch);
+    if (existing && !window.confirm(`${path} already exists in ${picked.owner}/${picked.repo}. Replace it?`)) {
+      markProject("ready");
+      return { ok: false, cancelled: true };
+    }
+    const name = githubProjectName(path);
+    const result = await writeGithubFile({
+      owner: picked.owner,
+      repo: picked.repo,
+      path,
+      branch,
+      text: JSON.stringify(projectDocument(), null, 2),
+      sha: existing,
+      message: `${existing ? "Update" : "Add"} ${name}`,
+    });
+    clearWorkspacePath();
+    githubSource = { owner: picked.owner, repo: picked.repo, branch, path, sha: result.sha };
+    projectName = name;
+    if (status.textContent === SAVE_ERROR) status.textContent = "";
+    markProject("saved");
+    return { ok: true, path: `${picked.owner}/${picked.repo}/${path}`, name: projectName };
+  } catch (error) {
+    console.error(error);
+    const detail = githubFailure(error);
+    status.textContent = detail;
+    markProject("error", detail);
+    return { ok: false, error: detail };
+  } finally {
+    projectBusy = false;
+  }
+}
+
+// Save to GitHub updates the file the project came from. A project that did
+// not come from GitHub has no such file yet, so it asks where to put it.
+function saveToGithub() {
+  return githubSource ? saveGithubProject() : saveGithubProjectAs();
 }
 
 async function openProjectFile(file) {
@@ -20368,6 +20553,11 @@ function openFileMenu() {
     menuItem("Save as", () => { saveProjectDownload(); }),
     menuItem("Open", () => { openProject(); }, null, "Ctrl+O"),
     menuItem("Open path", () => { openProjectPathPrompt(); }),
+    document.createElement("hr"),
+    menuItem("Open from GitHub", () => { openGithubProject(); }),
+    menuItem("Save to GitHub", () => { saveToGithub(); }),
+    menuItem("Save as to GitHub", () => { saveGithubProjectAs(); }),
+    ...(getGithubToken() ? [menuItem("Sign out of GitHub", () => { clearGithubToken(); })] : []),
     document.createElement("hr"),
     menuItem(themeName() === "dark" ? "Light mode" : "Dark mode", () => { toggleTheme(); })
   );
@@ -24773,6 +24963,34 @@ window.talkingHead = {
   },
   get path() {
     return projectPath;
+  },
+  github: {
+    get source() {
+      return githubSource ? { ...githubSource } : null;
+    },
+    async signIn(token) {
+      try {
+        const login = await githubWhoami(String(token || "").trim());
+        setGithubToken(token);
+        return { ok: true, login };
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    },
+    async open({ owner, repo, path, branch }) {
+      try {
+        const ref = branch || (await getGithubRepo(owner, repo)).branch;
+        return await openGithubFile({ owner, repo, path, branch: ref });
+      } catch (error) {
+        return { ok: false, error: githubFailure(error) };
+      }
+    },
+    save() {
+      return saveGithubProject();
+    },
+    saveAs({ owner, repo, path, branch }) {
+      return saveGithubProjectAs({ owner, repo, path, branch });
+    },
   },
   undo() {
     undoHistory();

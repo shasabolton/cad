@@ -1840,6 +1840,175 @@
     html[data-theme="dark"] #view.arc-tool.arc-snap #design-sketch .sketch-arc.hit {
       cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
+    #github-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: grid;
+      place-items: center;
+      background: rgba(0, 0, 0, 0.35);
+    }
+    #github-dialog {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: min(30rem, calc(100% - 32px));
+      max-height: min(36rem, calc(100% - 32px));
+      padding: 14px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #github-dialog p {
+      margin: 0;
+    }
+    #github-dialog a {
+      color: inherit;
+    }
+    #github-dialog .github-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #github-dialog h2 {
+      margin: 0;
+      font: 600 15px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #github-dialog .github-muted {
+      color: var(--ink-muted);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    #github-dialog .github-note {
+      color: var(--status);
+      font-size: 13px;
+    }
+    #github-dialog .github-row,
+    #github-dialog .github-crumbs,
+    #github-dialog .github-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #github-dialog .github-crumbs {
+      flex-wrap: wrap;
+      color: var(--ink-muted);
+      font-size: 13px;
+    }
+    #github-dialog .github-crumbs button {
+      padding: 4px 6px;
+      background: transparent;
+    }
+    #github-dialog .github-actions {
+      justify-content: flex-end;
+    }
+    #github-dialog .github-grow {
+      flex: 1;
+    }
+    #github-dialog .github-form {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #github-dialog .github-label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-muted);
+      font-size: 12px;
+    }
+    #github-dialog .github-check {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+    }
+    #github-dialog input[type="text"],
+    #github-dialog input[type="password"],
+    #github-dialog input[type="search"] {
+      box-sizing: border-box;
+      width: 100%;
+      height: 30px;
+      padding: 0 8px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #github-dialog input:focus-visible,
+    #github-dialog button:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #github-dialog button {
+      appearance: none;
+      border: 0;
+      border-radius: 7px;
+      background: var(--bg-hover);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #github-dialog button:hover {
+      background: var(--bg-hover-strong);
+    }
+    #github-dialog button.primary {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #github-dialog button.primary:hover {
+      background: #ff6a50;
+    }
+    #github-dialog .github-close {
+      padding: 2px 8px;
+      background: transparent;
+      font-size: 18px;
+    }
+    #github-dialog .github-list {
+      flex: 1 1 auto;
+      min-height: 6rem;
+      margin: 0;
+      padding: 0;
+      overflow: auto;
+      list-style: none;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      scrollbar-color: var(--bg-hover-strong) transparent;
+    }
+    #github-dialog .github-list li {
+      padding: 0;
+    }
+    #github-dialog .github-list li.github-muted {
+      padding: 8px 10px;
+    }
+    #github-dialog .github-list button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 0;
+      background: transparent;
+      font-weight: 400;
+      text-align: left;
+    }
+    #github-dialog .github-list button:hover {
+      background: var(--bg-hover);
+    }
+    #github-dialog .github-list button.folder {
+      font-weight: 600;
+    }
+    #github-dialog .github-list em {
+      color: var(--ink-muted);
+      font: 11px/1 "Segoe UI", system-ui, sans-serif;
+    }
 </style>
   <script type="importmap">
   {
