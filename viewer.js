@@ -92,6 +92,11 @@ const planeAngleReverseInput = document.getElementById("plane-angle-reverse");
 const planeAngleReverseLabel = document.getElementById("plane-angle-reverse-label");
 const planeNote = document.getElementById("plane-note");
 const planeGoButton = document.getElementById("plane-go");
+const variablePrompt = document.getElementById("variable-prompt");
+const variablePromptText = document.getElementById("variable-prompt-text");
+const variableNameInput = document.getElementById("variable-name");
+const variableValueInput = document.getElementById("variable-value");
+const variableNote = document.getElementById("variable-note");
 
 const THEME_STORAGE_KEY = "talkingHeadTheme";
 const THEME_COLORS = {
@@ -1826,21 +1831,6 @@ function sketchGlyph() {
   return svg;
 }
 
-function variableGlyph() {
-  const svg = svgEl("svg");
-  svg.setAttribute("class", "glyph variable");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  const path = svgEl("path");
-  path.setAttribute("d", "M6.2 2.4 4.6 13.6M11.4 2.4 9.8 13.6M2.6 6.1h11M2.2 10.1h11");
-  path.setAttribute("fill", "none");
-  path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "1.4");
-  path.setAttribute("stroke-linecap", "round");
-  svg.append(path);
-  return svg;
-}
-
 function sketchPreview(part) {
   const commands = (part.loops || []).map(pathFromLoop).filter(Boolean);
   const viewBox = sketchViewBox(part, false);
@@ -1914,7 +1904,8 @@ function appendDesignLeaf({ key, kind, axis, name, title, glyph, selectedKeys, b
   label.title = title || name;
   const nameText = document.createElement("span");
   nameText.textContent = name;
-  label.append(glyph, nameText);
+  if (glyph) label.append(glyph);
+  label.append(nameText);
   if (value !== "") {
     const valueText = document.createElement("span");
     valueText.className = "value";
@@ -1964,14 +1955,15 @@ function rebuildTree() {
     });
   }
   for (const variable of variableList()) {
-    const shown = formatSketchDistance(variable.value);
+    const source = variableSource(variable);
+    const shown = formatVariableValue(variable.value);
+    const live = source && source !== shown;
+    const assignment = `$.${variable.name}=${source}`;
     appendDesignLeaf({
       key: `variable:${variable.id}`,
       kind: "variable",
-      name: variable.name,
-      value: shown,
-      title: `${variable.name} = ${shown}. A dimension uses it as #${variable.name}`,
-      glyph: variableGlyph(),
+      name: assignment,
+      title: live ? `${assignment} (${shown})` : assignment,
       selectedKeys,
       bare: true,
       variableId: variable.id,
@@ -2084,7 +2076,7 @@ treeBody.addEventListener("click", (event) => {
   if (node.dataset.kind === "variable") {
     if (!event.target.closest(".label")) return;
     const variable = variableById(node.dataset.variableId);
-    if (variable) editVariableValue(variable);
+    if (variable) editVariable(variable);
     return;
   }
   if (node.dataset.kind === "plane" || node.dataset.kind === "sketch" || node.dataset.kind === "origin" || node.dataset.kind === "feature" || node.dataset.kind === "part") {
@@ -2152,9 +2144,8 @@ treeBody.addEventListener("contextmenu", (event) => {
     const variable = variableById(node.dataset.variableId);
     if (!variable) return;
     menu.replaceChildren(
-      menuItem("Edit", () => editVariableValue(variable)),
+      menuItem("Edit", () => editVariable(variable)),
       treeRollItem("variable", key),
-      menuItem("Rename", () => renameVariable(variable)),
       menuItem("Delete", () => deleteVariable(variable), "danger"),
     );
     placeMenu(event.clientX, event.clientY);
@@ -4570,15 +4561,18 @@ function edgeFitTolerance() {
   return Math.min(EDGE_FIT_MAX_MM, Math.max(EDGE_FIT_MIN_MM, edgeFitMm));
 }
 
-function applyEdgeFit(raw, writeBack) {
+async function applyEdgeFit(raw, writeBack) {
   const spec = { kind: "number", min: EDGE_FIT_MIN_MM, max: EDGE_FIT_MAX_MM, seed: edgeFitMm, fitError: "Enter a fit from 0.05 to 50." };
-  const parsed = writeBack ? settleMeasureInput(edgeFitInput, spec) : readMeasureText(raw, spec);
+  const parsed = writeBack ? await settleMeasureInput(edgeFitInput, spec) : readMeasureText(raw, spec);
   if (!parsed.ok) {
-    if (writeBack && edgeFitInput && !String(raw).trim().startsWith("#")) edgeFitInput.value = formatFitMm(edgeFitMm);
+    if (parsed.error) variableStatus(parsed.error);
+    if (writeBack && edgeFitInput && !loneGlobalName(raw)) edgeFitInput.value = formatFitMm(edgeFitMm);
     return;
   }
   const next = parsed.value;
-  if (writeBack && edgeFitInput) edgeFitInput.value = parsed.variable ? `#${parsed.name}` : formatFitMm(next);
+  if (writeBack && edgeFitInput) {
+    edgeFitInput.value = parsed.expression ? parsed.expression : parsed.variable ? shownGlobal(parsed.name) : formatFitMm(next);
+  }
   if (Math.abs(next - edgeFitMm) < 1e-6) return;
   edgeFitMm = next;
   if (edgeStroke) {
@@ -11248,10 +11242,92 @@ function ensureVariables() {
   return projectParameters.variables;
 }
 
-function roundVariable(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return NaN;
-  return Math.round(number * 10000) / 10000;
+function isVariableObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function cloneVariableValue(value) {
+  if (Array.isArray(value)) return value.map(cloneVariableValue);
+  if (!isVariableObject(value)) return value;
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneVariableValue(value[key]);
+  return copy;
+}
+
+function freezeVariableValue(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) freezeVariableValue(item);
+    return Object.freeze(value);
+  }
+  if (!isVariableObject(value)) return value;
+  for (const key of Object.keys(value)) freezeVariableValue(value[key]);
+  return Object.freeze(value);
+}
+
+function formatVariableValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? formatSketchDistance(value) : String(value);
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean" || value == null) return String(value);
+  if (typeof value === "undefined") return "undefined";
+  if (typeof value === "function") return "function";
+  if (Array.isArray(value)) return `[${value.map(formatVariableValue).join(", ")}]`;
+  if (!isVariableObject(value)) return String(value);
+  const parts = Object.keys(value).map((key) => `${key}: ${formatVariableValue(value[key])}`);
+  return `{${parts.join(", ")}}`;
+}
+
+function variableValuesEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => variableValuesEqual(item, b[index]));
+  }
+  if (!isVariableObject(a) || !isVariableObject(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && variableValuesEqual(a[key], b[key]));
+}
+
+function variableNumber(variable) {
+  return variable && typeof variable.value === "number" ? variable.value : NaN;
+}
+
+function variableSource(variable) {
+  if (!variable) return "";
+  if (typeof variable.source === "string" && variable.source.trim()) return variable.source.trim();
+  if (typeof variable.value === "number" && Number.isFinite(variable.value)) return String(variable.value);
+  return formatVariableValue(variable.value);
+}
+
+function measureRefNames(text) {
+  const names = [];
+  const seen = new Set();
+  const pattern = /\$\.\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+  let match = pattern.exec(String(text || ""));
+  while (match) {
+    const key = match[1].toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(match[1]);
+    }
+    match = pattern.exec(String(text || ""));
+  }
+  return names;
+}
+
+function escapeMeasureName(name) {
+  return String(name || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function rewriteMeasureName(text, from, to) {
+  if (!text || !from || !to || from === to) return text;
+  return String(text).replace(new RegExp(`\\$\\.\\s*${escapeMeasureName(from)}\\b`, "gi"), `$.${to}`);
+}
+
+function keptMeasureExpression(text) {
+  const source = String(text == null ? "" : text).trim().replace(/°$/, "");
+  if (!source || loneGlobalName(source)) return "";
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(source)) return "";
+  return source;
 }
 
 function normalizeVariables() {
@@ -11272,65 +11348,218 @@ function normalizeVariables() {
     let id = typeof record.id === "string" && record.id ? record.id : newId();
     if (seenIds.has(id)) id = newId();
     seenIds.add(id);
-    const value = roundVariable(record.value);
-    if (!Number.isFinite(value)) continue;
-    variables.push({ id, name, value });
+    const hasSource = typeof record.source === "string" && record.source.trim();
+    if (!hasSource && record.value === undefined) continue;
+    const value = record.value === undefined ? null : cloneVariableValue(record.value);
+    const source = hasSource
+      ? record.source.trim()
+      : (typeof value === "number" ? String(value) : formatVariableValue(value));
+    variables.push({ id, name, value, source });
   }
   projectParameters.variables = variables;
+  rebuildVariableValues();
 }
 
-function insertVariable(name, value) {
-  const variable = { id: newId(), name, value: roundVariable(value) };
+function insertVariable(name, value, source) {
+  const stored = cloneVariableValue(value);
+  const text = typeof source === "string" && source.trim()
+    ? source.trim()
+    : (typeof stored === "number" ? String(stored) : formatVariableValue(stored));
+  const variable = { id: newId(), name, value: stored, source: text };
   ensureVariables().push(variable);
   return variable;
 }
 
-function variableStatus(message) {
-  status.textContent = message || "";
+function snapshotVariables() {
+  return {
+    variables: variableList().map((variable) => ({
+      id: variable.id,
+      name: variable.name,
+      value: cloneVariableValue(variable.value),
+      source: variableSource(variable),
+    })),
+    relations: sketches.flatMap((sketch) => (sketch.relations || []).map((relation) => ({
+      sketchId: sketch.id,
+      id: relation && relation.id,
+      expression: relation && relation.expression ? relation.expression : "",
+    }))),
+    features: features.map((feature) => ({
+      id: feature.id,
+      depthExpression: feature.depthExpression || "",
+      startOffsetExpression: feature.startOffsetExpression || "",
+      offsetExpression: feature.offsetExpression || "",
+      angleExpression: feature.angleExpression || "",
+    })),
+  };
 }
 
-function clearVariableStatus() {
-  if (
-    status.textContent === "A variable name starts with a letter and uses letters, digits, and underscores."
-    || status.textContent === "Enter a number."
-    || status.textContent === "A variable with that name already exists."
-    || status.textContent === "A distance needs a variable greater than zero."
-    || status.textContent === "An angle needs a variable from 0 to 180."
-    || status.textContent === "A distance that uses this variable needs a value greater than zero."
-    || status.textContent === "An angle that uses this variable needs a value from 0 to 180."
-    || status.textContent === "Enter a number. Type #name in a dimension."
-    || status.textContent === "An offset needs a variable of zero or more."
-    || status.textContent === "That variable does not fit this field."
-  ) status.textContent = "";
-}
-
-function askVariableName(suggested) {
-  let seed = suggested || "";
-  for (;;) {
-    const entered = window.prompt("Variable name", seed);
-    if (entered == null) {
-      clearVariableStatus();
-      return null;
+function restoreVariables(snapshot) {
+  const records = snapshot && snapshot.variables ? snapshot.variables : snapshot;
+  const byId = new Map((records || []).map((record) => [record.id, record]));
+  for (const variable of variableList()) {
+    const record = byId.get(variable.id);
+    if (!record) continue;
+    variable.name = record.name;
+    variable.value = cloneVariableValue(record.value);
+    variable.source = record.source;
+  }
+  if (!snapshot || !snapshot.relations) return;
+  const relationByKey = new Map(snapshot.relations.map((record) => [`${record.sketchId}:${record.id}`, record]));
+  for (const sketch of sketches) {
+    for (const relation of sketch.relations || []) {
+      const record = relationByKey.get(`${sketch.id}:${relation.id}`);
+      if (!record) continue;
+      if (record.expression) relation.expression = record.expression;
+      else delete relation.expression;
     }
-    const name = String(entered).trim();
-    if (!name) {
-      clearVariableStatus();
-      return null;
-    }
-    if (!VARIABLE_NAME.test(name)) {
-      seed = name;
-      variableStatus("A variable name starts with a letter and uses letters, digits, and underscores.");
-      continue;
-    }
-    clearVariableStatus();
-    return name;
+  }
+  const featureById = new Map((snapshot.features || []).map((record) => [record.id, record]));
+  for (const feature of features) {
+    const record = featureById.get(feature.id);
+    if (!record) continue;
+    feature.depthExpression = record.depthExpression;
+    feature.startOffsetExpression = record.startOffsetExpression;
+    feature.offsetExpression = record.offsetExpression;
+    feature.angleExpression = record.angleExpression;
   }
 }
 
+function variableCycleProblem(name, source, ignoreId) {
+  const nodes = variableList().map((variable) => ({
+    id: variable.id,
+    name: variable.id === ignoreId ? name : variable.name,
+    source: variable.id === ignoreId ? source : variableSource(variable),
+  }));
+  if (!ignoreId) nodes.push({ id: "", name, source });
+  const byName = new Map();
+  for (const node of nodes) byName.set(node.name.toLowerCase(), node);
+  const visiting = new Set();
+  const done = new Set();
+  const walk = (node) => {
+    if (!node) return false;
+    const key = node.name.toLowerCase();
+    if (done.has(key)) return false;
+    if (visiting.has(key)) return true;
+    visiting.add(key);
+    for (const ref of measureRefNames(node.source)) {
+      if (walk(byName.get(ref.toLowerCase()))) return true;
+    }
+    visiting.delete(key);
+    done.add(key);
+    return false;
+  };
+  for (const node of nodes) {
+    if (walk(node)) return "Those variables refer to each other.";
+  }
+  return "";
+}
+
+function rebuildVariableValues() {
+  const list = variableList();
+  const state = new Map();
+  const evalOne = (variable) => {
+    if (!variable) return;
+    const mark = state.get(variable.id);
+    if (mark === "done" || mark === "visiting") return;
+    state.set(variable.id, "visiting");
+    const source = variableSource(variable);
+    variable.source = source;
+    for (const name of measureRefNames(source)) {
+      const dep = variableByName(name);
+      if (dep && dep !== variable) evalOne(dep);
+    }
+    const ran = runMeasureScript(source, { anyValue: true });
+    if (ran.ok) variable.value = ran.value;
+    state.set(variable.id, "done");
+  };
+  for (const variable of list) evalOne(variable);
+}
+
+function rewriteDrivenNames(from, to) {
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) return;
+  for (const variable of variableList()) {
+    variable.source = rewriteMeasureName(variableSource(variable), from, to);
+  }
+  for (const sketch of sketches) {
+    for (const relation of sketch.relations || []) {
+      if (relation && relation.expression) relation.expression = rewriteMeasureName(relation.expression, from, to);
+    }
+  }
+  for (const feature of features) {
+    if (feature.depthExpression) feature.depthExpression = rewriteMeasureName(feature.depthExpression, from, to);
+    if (feature.startOffsetExpression) feature.startOffsetExpression = rewriteMeasureName(feature.startOffsetExpression, from, to);
+    if (feature.offsetExpression) feature.offsetExpression = rewriteMeasureName(feature.offsetExpression, from, to);
+    if (feature.angleExpression) feature.angleExpression = rewriteMeasureName(feature.angleExpression, from, to);
+  }
+}
+
+function evalMeasureExpression(text, spec) {
+  const ran = runMeasureScript(text);
+  if (!ran.ok) return ran;
+  if (spec && !measureFits(ran.value, spec)) {
+    return { ok: false, value: ran.value, error: spec.fitError || "That variable does not fit this field." };
+  }
+  return ran;
+}
+
+function expressionMeasureProblem() {
+  for (const sketch of sketches) {
+    for (const relation of sketch.relations || []) {
+      if (!relation || !relation.expression) continue;
+      const spec = relation.type === "angle"
+        ? { kind: "angle", fitError: "An angle needs a variable from 0 to 180." }
+        : { kind: "distance", fitError: "A distance needs a variable greater than zero." };
+      const ran = evalMeasureExpression(relation.expression, spec);
+      if (!ran.ok) return ran.error;
+    }
+  }
+  const checks = [
+    ["depthExpression", { kind: "distance", fitError: "Enter a depth greater than zero." }],
+    ["startOffsetExpression", { kind: "offset", fitError: "Enter an offset of zero or more." }],
+    ["offsetExpression", { kind: "offset", fitError: "Enter an offset of zero or more." }],
+    ["angleExpression", { kind: "number", fitError: "Enter a number or equation." }],
+  ];
+  for (const feature of features) {
+    for (const [field, spec] of checks) {
+      if (!feature[field]) continue;
+      const ran = evalMeasureExpression(feature[field], spec);
+      if (!ran.ok) return ran.error;
+    }
+  }
+  return "";
+}
+
+function drivenFitProblem() {
+  for (const variable of variableList()) {
+    const problem = variableFitProblem(variable.id, variable.value);
+    if (problem) return problem;
+  }
+  return expressionMeasureProblem();
+}
+
+function rebuildExpressions({ solve = true } = {}) {
+  rebuildVariableValues();
+  syncBoundDimensions(solve);
+}
+
+let lastVariableStatus = "";
+
+function variableStatus(message) {
+  lastVariableStatus = message || "";
+  status.textContent = lastVariableStatus;
+}
+
+function clearVariableStatus() {
+  if (lastVariableStatus && status.textContent === lastVariableStatus) status.textContent = "";
+  lastVariableStatus = "";
+}
+
 function variableFitProblem(id, value) {
+  const numeric = typeof value === "number" && Number.isFinite(value);
   for (const sketch of sketches) {
     for (const relation of sketch.relations || []) {
       if (!relation || relation.variable !== id) continue;
+      if (!numeric) return "A dimension needs a number.";
       if (relation.type === "distance" && !(value > 0)) {
         return "A distance that uses this variable needs a value greater than zero.";
       }
@@ -11340,11 +11569,14 @@ function variableFitProblem(id, value) {
     }
   }
   for (const feature of features) {
-    if (feature.depthVariable === id && !(value > 0)) {
-      return "A distance that uses this variable needs a value greater than zero.";
+    if (feature.depthVariable === id && (!numeric || !(value > 0))) {
+      return numeric ? "A distance that uses this variable needs a value greater than zero." : "A dimension needs a number.";
     }
-    if ((feature.startOffsetVariable === id || feature.offsetVariable === id) && !(value >= 0)) {
-      return "An offset needs a variable of zero or more.";
+    if ((feature.startOffsetVariable === id || feature.offsetVariable === id) && (!numeric || !(value >= 0))) {
+      return numeric ? "An offset needs a variable of zero or more." : "A dimension needs a number.";
+    }
+    if (feature.angleVariable === id && !numeric) {
+      return "A dimension needs a number.";
     }
   }
   return "";
@@ -11364,10 +11596,10 @@ function driveVariable(variable) {
     let used = false;
     for (const relation of sketch.relations || []) {
       if (!relation || relation.variable !== variable.id) continue;
-      if (relation.type === "distance" && variable.value > 0) {
+      if (relation.type === "distance" && variableNumber(variable) > 0) {
         relation.value = variable.value;
         used = true;
-      } else if (relation.type === "angle" && !relation.perpendicular && variable.value >= 0 && variable.value <= 180) {
+      } else if (relation.type === "angle" && !relation.perpendicular && variableNumber(variable) >= 0 && variableNumber(variable) <= 180) {
         storeAngleValue(relation, variable.value * Math.PI / 180);
         used = true;
       }
@@ -11387,19 +11619,19 @@ function driveVariable(variable) {
   if (touched.length) refreshSketchDisplay();
   let featuresChanged = false;
   for (const feature of features) {
-    if (feature.depthVariable === variable.id && variable.value > 0) {
+    if (feature.depthVariable === variable.id && variableNumber(variable) > 0) {
       feature.depth = variable.value;
       featuresChanged = true;
     }
-    if (feature.startOffsetVariable === variable.id && variable.value >= 0) {
+    if (feature.startOffsetVariable === variable.id && variableNumber(variable) >= 0) {
       feature.startOffset = variable.value;
       featuresChanged = true;
     }
-    if (feature.offsetVariable === variable.id && variable.value >= 0) {
+    if (feature.offsetVariable === variable.id && variableNumber(variable) >= 0) {
       feature.offset = variable.value;
       featuresChanged = true;
     }
-    if (feature.angleVariable === variable.id) {
+    if (feature.angleVariable === variable.id && Number.isFinite(variableNumber(variable))) {
       feature.angle = variable.value;
       featuresChanged = true;
     }
@@ -11408,50 +11640,169 @@ function driveVariable(variable) {
   rebuildTree();
 }
 
-function commitVariableValue(variable, value) {
-  const rounded = roundVariable(value);
-  if (!Number.isFinite(rounded)) {
-    variableStatus("Enter a number.");
+function commitVariableEdit(variable, name, value, source) {
+  const clean = cloneVariableValue(value);
+  const text = typeof source === "string" && source.trim() ? source.trim() : variableSource({ value: clean, source });
+  if (!VARIABLE_NAME.test(name)) {
+    variableStatus("A variable name starts with a letter and uses letters, digits, and underscores.");
     return false;
   }
-  const problem = variableFitProblem(variable.id, rounded);
+  const taken = variableByName(name);
+  if (taken && taken !== variable) {
+    variableStatus("A variable with that name already exists.");
+    return false;
+  }
+  const cycle = variableCycleProblem(name, text, variable.id);
+  if (cycle) {
+    variableStatus(cycle);
+    return false;
+  }
+  const snapshot = snapshotVariables();
+  const oldName = variable.name;
+  variable.name = name;
+  variable.value = clean;
+  variable.source = text;
+  if (oldName !== name) rewriteDrivenNames(oldName, name);
+  rebuildVariableValues();
+  const problem = drivenFitProblem();
   if (problem) {
+    restoreVariables(snapshot);
     variableStatus(problem);
     return false;
   }
   clearVariableStatus();
-  if (rounded === variable.value) return true;
+  const previous = snapshot.variables.find((record) => record.id === variable.id);
+  const nameChanged = !previous || name !== previous.name;
+  const valueChanged = snapshot.variables.some((record) => {
+    const current = variableById(record.id);
+    return !current || current.name !== record.name || current.source !== record.source || !variableValuesEqual(current.value, record.value);
+  }) || snapshot.relations.some((record) => {
+    const sketch = sketches.find((item) => item.id === record.sketchId);
+    const relation = sketch && (sketch.relations || []).find((item) => item && item.id === record.id);
+    return (relation && relation.expression || "") !== record.expression;
+  });
+  if (!nameChanged && !valueChanged) {
+    restoreVariables(snapshot);
+    return true;
+  }
+  restoreVariables(snapshot);
   historyNote();
-  variable.value = rounded;
-  driveVariable(variable);
+  variable.name = name;
+  variable.value = clean;
+  variable.source = text;
+  if (oldName !== name) rewriteDrivenNames(oldName, name);
+  rebuildExpressions({ solve: true });
+  rebuildTree();
+  if (selectedSketch) layoutDesignSketch();
   return true;
 }
 
-function editVariableValue(variable) {
-  const entered = window.prompt(`Value of ${variable.name}`, formatSketchDistance(variable.value));
-  if (entered == null) return;
-  const text = String(entered).trim();
-  if (text.startsWith("#")) {
-    variableStatus("Enter a number. Type #name in a dimension.");
-    return;
-  }
-  commitVariableValue(variable, Number(text));
+function setVariableNote(text) {
+  if (!variableNote) return;
+  variableNote.hidden = !text;
+  variableNote.textContent = text || "";
 }
 
-function renameVariable(variable) {
-  const name = askVariableName(variable.name);
-  if (!name) return;
+let variablePromptWait = null;
+
+function finishVariablePrompt(result) {
+  const wait = variablePromptWait;
+  variablePromptWait = null;
+  if (wait) wait(result || null);
+}
+
+function hideVariablePrompt() {
+  if (variablePrompt) variablePrompt.hidden = true;
+  setVariableNote("");
+  clearVariableStatus();
+}
+
+function closeVariablePrompt() {
+  hideVariablePrompt();
+  finishVariablePrompt(null);
+}
+
+function openVariablePrompt(variable, seed) {
+  if (!variablePrompt || !variableNameInput || !variableValueInput) return;
+  closeMenu();
+  variablePrompt.dataset.variableId = variable ? variable.id : "";
+  if (variablePromptText) variablePromptText.textContent = variable ? "Edit variable" : "Variable";
+  const seedName = !variable && seed && seed.name ? String(seed.name) : "";
+  const seedValue = !variable && seed && seed.value != null && String(seed.value) !== "" ? String(seed.value) : "1";
+  variableNameInput.value = variable ? variable.name : seedName;
+  variableValueInput.value = variable ? variableSource(variable) : seedValue;
+  setVariableNote("");
+  variablePrompt.hidden = false;
+  if (!variable && seedName) {
+    variableValueInput.focus();
+    variableValueInput.select();
+  } else {
+    variableNameInput.focus();
+    variableNameInput.select();
+  }
+}
+
+function askNewVariable(seed) {
+  return new Promise((resolve) => {
+    if (!variablePrompt || !variableNameInput || !variableValueInput) {
+      resolve(null);
+      return;
+    }
+    if (variablePromptWait) finishVariablePrompt(null);
+    variablePromptWait = resolve;
+    openVariablePrompt(null, seed || {});
+  });
+}
+
+function editVariable(variable) {
+  if (variablePromptWait) finishVariablePrompt(null);
+  openVariablePrompt(variable);
+}
+
+function submitVariablePrompt() {
+  if (!variablePrompt || variablePrompt.hidden) return;
+  const name = String(variableNameInput && variableNameInput.value || "").trim();
+  const entered = variableValueInput ? variableValueInput.value : "";
+  const entry = readVariableEntry(entered);
+  if (!entry) {
+    setVariableNote(status.textContent || "Enter a value.");
+    return;
+  }
+  const id = variablePrompt.dataset.variableId;
+  const existing = id ? variableById(id) : variableByName(name);
+  if (existing) {
+    if (!commitVariableEdit(existing, name, entry.value, entry.source)) {
+      setVariableNote(status.textContent);
+      return;
+    }
+    hideVariablePrompt();
+    finishVariablePrompt(existing);
+    return;
+  }
+  if (!VARIABLE_NAME.test(name)) {
+    variableStatus("A variable name starts with a letter and uses letters, digits, and underscores.");
+    setVariableNote(status.textContent);
+    return;
+  }
   const taken = variableByName(name);
-  if (taken && taken !== variable) {
+  if (taken) {
     variableStatus("A variable with that name already exists.");
+    setVariableNote(status.textContent);
+    return;
+  }
+  const cycle = variableCycleProblem(name, entry.source, "");
+  if (cycle) {
+    variableStatus(cycle);
+    setVariableNote(cycle);
     return;
   }
   clearVariableStatus();
-  if (name === variable.name) return;
   historyNote();
-  variable.name = name;
+  const created = insertVariable(name, entry.value, entry.source);
+  rebuildExpressions({ solve: true });
   rebuildTree();
-  if (selectedSketch) layoutDesignSketch();
+  hideVariablePrompt();
+  finishVariablePrompt(created);
 }
 
 function deleteVariable(variable) {
@@ -11470,98 +11821,52 @@ function deleteVariable(variable) {
   const list = ensureVariables();
   const index = list.findIndex((item) => item.id === variable.id);
   if (index >= 0) list.splice(index, 1);
+  rebuildExpressions({ solve: true });
   rebuildTree();
   if (selectedSketch) layoutDesignSketch();
   clearVariableStatus();
 }
 
-function askVariableValue(message, fallback) {
-  const entered = window.prompt(message, formatSketchDistance(fallback));
-  if (entered == null) {
-    clearVariableStatus();
-    return null;
-  }
-  const value = Number(String(entered).trim());
-  if (!Number.isFinite(value)) {
-    variableStatus("Enter a number.");
-    return null;
-  }
-  clearVariableStatus();
-  return value;
-}
-
 function createVariable() {
   closeMenu();
-  const name = askVariableName("");
-  if (!name) return;
-  const existing = variableByName(name);
-  const value = askVariableValue(
-    existing ? `Value of ${existing.name}` : "Value",
-    existing ? existing.value : 1
-  );
-  if (value == null) return;
-  if (existing) {
-    commitVariableValue(existing, value);
-    return;
-  }
-  historyNote();
-  insertVariable(name, value);
-  rebuildTree();
+  if (variablePromptWait) finishVariablePrompt(null);
+  openVariablePrompt(null);
 }
 
 function shownDimension(kind, relation, number) {
+  if (relation && relation.expression) return relation.expression;
   const variable = relation && variableById(relation.variable);
-  if (variable) return `#${variable.name}`;
+  if (variable) return shownGlobal(variable.name);
   if (kind === "angle") return formatSketchAngle(number).replace(/°$/, "");
   return formatSketchDistance(number);
 }
 
 function dimensionFromVariable(variable, kind) {
+  const value = variableNumber(variable);
+  if (!Number.isFinite(value)) {
+    variableStatus("A dimension needs a number.");
+    return null;
+  }
   if (kind === "distance") {
-    if (!(variable.value > 0)) {
+    if (!(value > 0)) {
       variableStatus("A distance needs a variable greater than zero.");
       return null;
     }
     clearVariableStatus();
-    return { value: variable.value, variable: variable.id, create: null };
+    return { value, variable: variable.id, expression: "", create: null };
   }
-  if (variable.value < 0 || variable.value > 180) {
+  if (value < 0 || value > 180) {
     variableStatus("An angle needs a variable from 0 to 180.");
     return null;
   }
   clearVariableStatus();
-  return { value: variable.value * Math.PI / 180, variable: variable.id, create: null };
+  return { value: value * Math.PI / 180, variable: variable.id, expression: "", create: null };
 }
 
-function createVariableFromToken(token, seed, kind) {
-  const named = token ? `No variable named "${token}".` : "That variable does not exist.";
-  if (!window.confirm(`${named} Create a new variable?`)) {
-    clearVariableStatus();
-    return null;
-  }
-  const name = askVariableName(token);
-  if (!name) return null;
-  const existing = variableByName(name);
-  if (existing) return existing;
-  const chosen = askVariableValue("Value", Number.isFinite(seed) ? seed : 1);
-  if (chosen == null) return null;
-  if (kind === "distance" && !(chosen > 0)) {
-    variableStatus("A distance needs a variable greater than zero.");
-    return null;
-  }
-  if (kind === "angle" && (chosen < 0 || chosen > 180)) {
-    variableStatus("An angle needs a variable from 0 to 180.");
-    return null;
-  }
-  if (kind === "offset" && !(chosen >= 0)) {
-    variableStatus("An offset needs a variable of zero or more.");
-    return null;
-  }
-  clearVariableStatus();
-  historyNote();
-  const variable = insertVariable(name, chosen);
-  rebuildTree();
-  return variable;
+async function createVariableFromToken(token, seed, kind) {
+  const number = kind === "angle" && Number.isFinite(seed) ? seed * 180 / Math.PI : seed;
+  const value = Number.isFinite(number) ? formatSketchDistance(number) : "1";
+  return askNewVariable({ name: token || "", value });
 }
 
 function measureFits(value, spec) {
@@ -11574,97 +11879,210 @@ function measureFits(value, spec) {
   return true;
 }
 
-function readMeasureText(entered, spec, { create = false } = {}) {
+function shownGlobal(name) {
+  return `$.${name}`;
+}
+
+function loneGlobalName(text) {
+  const match = String(text == null ? "" : text).trim().replace(/°$/, "").match(/^\$\.\s*([A-Za-z_][A-Za-z0-9_]*)$/);
+  return match ? match[1] : "";
+}
+
+function measureGlobals() {
+  const globals = {};
+  for (const variable of variableList()) {
+    const value = freezeVariableValue(cloneVariableValue(variable.value));
+    globals[variable.name] = value;
+    globals[variable.name.toLowerCase()] = value;
+  }
+  return Object.freeze(globals);
+}
+
+function missingMeasureGlobals(text) {
+  const missing = [];
+  const seen = new Set();
+  const pattern = /\$\.\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+  let match = pattern.exec(text);
+  while (match) {
+    const name = match[1];
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      if (!variableByName(name)) missing.push(name);
+    }
+    match = pattern.exec(text);
+  }
+  return missing;
+}
+
+const measureFnCache = new Map();
+
+function jsErrorText(error) {
+  if (!error) return "JavaScript error";
+  const name = typeof error.name === "string" ? error.name.trim() : "";
+  const message = typeof error.message === "string" ? error.message.trim() : "";
+  if (name && message) return `${name}: ${message}`;
+  return message || name || String(error);
+}
+
+function compileMeasure(text, asExpression) {
+  const key = `${asExpression ? "e" : "s"}:${text}`;
+  const cached = measureFnCache.get(key);
+  if (cached) return cached;
+  const source = asExpression ? `return (${text});` : String(text);
+  const fn = Function("$", source);
+  measureFnCache.set(key, fn);
+  return fn;
+}
+
+function runMeasureScript(text, { anyValue = false } = {}) {
+  const missing = missingMeasureGlobals(text);
+  if (missing.length) {
+    return { ok: false, value: NaN, error: `No variable named "${missing[0]}".` };
+  }
+  const globals = measureGlobals();
+  let fn = null;
+  try {
+    fn = compileMeasure(text, true);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      return { ok: false, value: NaN, error: jsErrorText(error) };
+    }
+    try {
+      fn = compileMeasure(text, false);
+    } catch (bodyError) {
+      return { ok: false, value: NaN, error: jsErrorText(bodyError) };
+    }
+  }
+  let value;
+  try {
+    value = fn(globals);
+  } catch (error) {
+    return { ok: false, value: NaN, error: jsErrorText(error) };
+  }
+  if (anyValue) return { ok: true, value, error: "" };
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return { ok: false, value, error: "This field needs a number." };
+  }
+  return { ok: true, value, error: "" };
+}
+
+function readVariableNumber(entered) {
+  const entry = readVariableEntry(entered, { anyValue: false });
+  return entry ? entry.value : null;
+}
+
+function readVariableValue(entered) {
+  const entry = readVariableEntry(entered);
+  return entry ? entry.value : null;
+}
+
+function readVariableEntry(entered, { anyValue = true } = {}) {
+  const text = String(entered == null ? "" : entered).trim();
+  if (!text) {
+    variableStatus(anyValue ? "Enter a value." : "This field needs a number.");
+    return null;
+  }
+  const ran = runMeasureScript(text, { anyValue });
+  if (!ran.ok) {
+    variableStatus(ran.error);
+    return null;
+  }
+  clearVariableStatus();
+  return { value: ran.value, source: text };
+}
+
+function readMeasureText(entered, spec) {
   const text = String(entered == null ? "" : entered).trim().replace(/°$/, "");
-  if (!text) return { ok: false, value: NaN, variable: "", missing: "", error: "Enter a number." };
-  if (text.startsWith("#")) {
-    const token = text.slice(1).trim();
-    let found = token ? variableByName(token) : null;
-    if (!found && create) found = createVariableFromToken(token, spec.seed, spec.kind === "offset" ? "offset" : spec.kind);
+  if (!text) return { ok: false, value: NaN, variable: "", expression: "", missing: "", error: "Enter a number or equation." };
+  const token = loneGlobalName(text);
+  if (token) {
+    const found = variableByName(token);
     if (!found) {
       return {
         ok: false,
         value: NaN,
         variable: "",
+        expression: "",
         missing: token,
-        error: token ? `No variable named "${token}".` : "That variable does not exist.",
+        error: `No variable named "${token}".`,
       };
     }
-    if (!measureFits(found.value, spec)) {
-      return { ok: false, value: found.value, variable: found.id, missing: "", error: spec.fitError || "That variable does not fit this field." };
+    const number = variableNumber(found);
+    if (!Number.isFinite(number)) {
+      return { ok: false, value: number, variable: found.id, expression: "", missing: "", error: "A dimension needs a number." };
+    }
+    if (!measureFits(number, spec)) {
+      return { ok: false, value: number, variable: found.id, expression: "", missing: "", error: spec.fitError || "That variable does not fit this field." };
     }
     clearVariableStatus();
-    return { ok: true, value: found.value, variable: found.id, missing: "", error: "", name: found.name };
+    return { ok: true, value: number, variable: found.id, expression: "", missing: "", error: "", name: found.name };
   }
-  const number = Number(text);
-  if (!measureFits(number, spec)) {
-    return { ok: false, value: number, variable: "", missing: "", error: spec.fitError || "Enter a number." };
+  const ran = runMeasureScript(text);
+  if (!ran.ok) {
+    return { ok: false, value: ran.value, variable: "", expression: "", missing: "", error: ran.error };
+  }
+  if (!measureFits(ran.value, spec)) {
+    return { ok: false, value: ran.value, variable: "", expression: "", missing: "", error: spec.fitError || "This field needs a number." };
   }
   clearVariableStatus();
-  return { ok: true, value: number, variable: "", missing: "", error: "" };
+  return { ok: true, value: ran.value, variable: "", expression: keptMeasureExpression(text), missing: "", error: "" };
 }
 
-function shownMeasure(value, variableId) {
+function shownMeasure(value, variableId, expression) {
+  if (expression) return expression;
   const variable = variableById(variableId);
-  if (variable) return `#${variable.name}`;
+  if (variable) return shownGlobal(variable.name);
   return formatSketchDistance(value);
 }
 
-function settleMeasureInput(input, spec) {
+async function settleMeasureInput(input, spec) {
   if (!input) return readMeasureText("", spec);
-  const result = readMeasureText(input.value, spec, { create: true });
-  if (result.ok && result.variable) input.value = `#${result.name}`;
+  let result = readMeasureText(input.value, spec);
+  if (!result.ok && result.missing) {
+    const created = await createVariableFromToken(result.missing, spec.seed, spec.kind === "offset" ? "offset" : spec.kind);
+    if (created) {
+      if (loneGlobalName(input.value) && created.name !== result.missing) input.value = shownGlobal(created.name);
+      result = readMeasureText(input.value, spec);
+    }
+  }
+  if (result.ok && result.expression) input.value = result.expression;
+  else if (result.ok && result.variable) input.value = shownGlobal(result.name);
   else if (result.ok) input.value = formatSketchDistance(result.value);
   return result;
 }
 
-function parseDimensionEntry(entered, kind, current) {
+async function parseDimensionEntry(entered, kind, current) {
   const text = String(entered).trim().replace(/°$/, "");
   if (!text) return null;
-  if (text.startsWith("#")) {
-    const token = text.slice(1).trim();
-    const found = token ? variableByName(token) : null;
-    if (found) return dimensionFromVariable(found, kind);
-    const named = token ? `No variable named "${token}".` : "That variable does not exist.";
-    if (!window.confirm(`${named} Create a new variable?`)) {
+  const token = loneGlobalName(text);
+  if (token) {
+    let found = variableByName(token);
+    if (!found) found = await createVariableFromToken(token, current, kind);
+    if (!found) {
       clearVariableStatus();
       return null;
     }
-    const name = askVariableName(token);
-    if (!name) return null;
-    const existing = variableByName(name);
-    if (existing) return dimensionFromVariable(existing, kind);
-    const seed = kind === "angle" ? current * 180 / Math.PI : current;
-    const chosen = askVariableValue("Value", Number.isFinite(seed) ? seed : 1);
-    if (chosen == null) return null;
-    if (kind === "distance" && !(chosen > 0)) {
-      variableStatus("A distance needs a variable greater than zero.");
-      return null;
-    }
-    if (kind === "angle" && (chosen < 0 || chosen > 180)) {
-      variableStatus("An angle needs a variable from 0 to 180.");
-      return null;
-    }
-    clearVariableStatus();
-    return {
-      value: kind === "angle" ? chosen * Math.PI / 180 : chosen,
-      variable: null,
-      create: { name, value: chosen },
-    };
+    return dimensionFromVariable(found, kind);
   }
-  const number = Number(text);
-  if (!Number.isFinite(number)) return null;
+  const ran = runMeasureScript(text);
+  if (!ran.ok) {
+    variableStatus(ran.error);
+    return null;
+  }
+  const number = ran.value;
   clearVariableStatus();
+  const expression = keptMeasureExpression(text);
   if (kind === "distance") {
     if (!(number > 0)) return null;
-    return { value: number, variable: null, create: null };
+    return { value: number, variable: null, expression, create: null };
   }
   if (number < 0 || number > 180) return null;
-  return { value: number * Math.PI / 180, variable: null, create: null };
+  return { value: number * Math.PI / 180, variable: null, expression, create: null };
 }
 
-function askDimension(message, shown, kind, current) {
-  const entered = window.prompt(`${message}. Type #name to use a variable.`, shown);
+async function askDimension(message, shown, kind, current) {
+  const entered = window.prompt(`${message}. Type $.name to use a variable. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.`, shown);
   if (entered == null) {
     clearVariableStatus();
     return null;
@@ -11674,9 +12092,11 @@ function askDimension(message, shown, kind, current) {
 
 function assignDimensionBinding(relation, result, kind) {
   let variable = result.variable ? variableById(result.variable) : null;
-  if (result.create) variable = insertVariable(result.create.name, result.create.value);
+  if (result.create) variable = insertVariable(result.create.name, result.create.value, result.create.source);
   if (variable) relation.variable = variable.id;
   else delete relation.variable;
+  if (!variable && result.expression) relation.expression = result.expression;
+  else delete relation.expression;
   if (kind === "angle") {
     storeAngleValue(relation, variable ? variable.value * Math.PI / 180 : result.value);
     return;
@@ -11695,12 +12115,12 @@ function refreshSketchAfterRelation() {
   layoutDesignSketch();
 }
 
-function setSketchDistance(a, b, moverId) {
+async function setSketchDistance(a, b, moverId) {
   if (!selectedSketch) return;
   const origin = a === ORIGIN_KEY || b === ORIGIN_KEY;
   const existing = findSketchDistance(selectedSketch, a, b);
   const current = existing ? existing.value : measureSketchDistance(selectedSketch, a, b);
-  const result = askSketchDistance(
+  const result = await askSketchDistance(
     origin ? "Distance from the origin" : "Distance",
     current > 1e-8 ? current : 1,
     existing
@@ -11719,12 +12139,12 @@ function setSketchDistance(a, b, moverId) {
   if (result.create) rebuildTree();
 }
 
-function editSketchDistance(id) {
+async function editSketchDistance(id) {
   if (!selectedSketch) return;
   const relation = sketchRelationById(selectedSketch, id);
   if (!relation || relation.type !== "distance") return;
   const origin = relation.a === ORIGIN_KEY || relation.b === ORIGIN_KEY;
-  const result = askSketchDistance(origin ? "Distance from the origin" : "Distance", relation.value, relation);
+  const result = await askSketchDistance(origin ? "Distance from the origin" : "Distance", relation.value, relation);
   if (result == null) return;
   historyNote();
   assignDimensionBinding(relation, result, "distance");
@@ -11802,7 +12222,7 @@ function storeAngleValue(relation, value) {
   else delete relation.parallel;
 }
 
-function setSketchAngle(a, b, c, d) {
+async function setSketchAngle(a, b, c, d) {
   if (!selectedSketch || !angleRefsDistinct(a, b, c, d)) return;
   const at = (id) => sketchEndpoint(selectedSketch, id);
   const ends = orientAngleEnds(a, b, c, d, at);
@@ -11812,7 +12232,7 @@ function setSketchAngle(a, b, c, d) {
     return;
   }
   const measured = measureSketchAngle(selectedSketch, ends[0], ends[1], ends[2], ends[3]);
-  const result = askSketchAngle(measured);
+  const result = await askSketchAngle(measured);
   if (result == null) return;
   historyNote();
   if (!selectedSketch.relations) selectedSketch.relations = [];
@@ -11832,11 +12252,11 @@ function setSketchAngle(a, b, c, d) {
   if (result.create) rebuildTree();
 }
 
-function editSketchAngle(id) {
+async function editSketchAngle(id) {
   if (!selectedSketch) return;
   const relation = sketchRelationById(selectedSketch, id);
   if (!relation || relation.type !== "angle") return;
-  const result = askSketchAngle(angleTarget(relation), relation);
+  const result = await askSketchAngle(angleTarget(relation), relation);
   if (result == null) return;
   historyNote();
   assignDimensionBinding(relation, result, "angle");
@@ -12577,11 +12997,13 @@ function layoutSketchRelations() {
 function paintRelationText(el, relation) {
   const variable = relation && !relation.perpendicular && variableById(relation.variable);
   const named = !!(variable && (relation.type === "distance" || relation.type === "angle"));
-  if (named) el.textContent = `#${variable.name}`;
+  const expressed = !!(relation && relation.expression && (relation.type === "distance" || relation.type === "angle"));
+  if (named) el.textContent = shownGlobal(variable.name);
+  else if (expressed) el.textContent = relation.type === "angle" ? `${relation.expression}°` : relation.expression;
   else if (relation.type === "angle") {
     el.textContent = relation.perpendicular ? "⊥" : relation.parallel ? "0°" : formatSketchAngle(relation.value);
   } else el.textContent = formatSketchDistance(relation.value);
-  if (!named) return;
+  if (!named && !expressed) return;
   const title = svgEl("title");
   title.textContent = relation.type === "angle"
     ? formatSketchAngle(angleTarget(relation))
@@ -13819,6 +14241,7 @@ function readSketchRelations(list, points) {
       if (!anyRef(a) || !anyRef(b) || (!local(a) && !local(b))) continue;
       relation = { type: "distance", a, b, value };
       if (typeof record.variable === "string" && record.variable) relation.variable = record.variable;
+      if (typeof record.expression === "string" && record.expression.trim()) relation.expression = record.expression.trim();
     } else if (record.type === "angle") {
       const a = typeof record.a === "string" ? record.a : "";
       const b = typeof record.b === "string" ? record.b : "";
@@ -13836,6 +14259,7 @@ function readSketchRelations(list, points) {
       if (perpendicular) relation.perpendicular = true;
       if (parallel) relation.parallel = true;
       if (!perpendicular && typeof record.variable === "string" && record.variable) relation.variable = record.variable;
+      if (!perpendicular && typeof record.expression === "string" && record.expression.trim()) relation.expression = record.expression.trim();
     } else if (record.type === "line") {
       const point = typeof record.point === "string" ? record.point : "";
       const through = typeof record.through === "string" ? record.through : "";
@@ -13947,19 +14371,39 @@ function pruneVariableBindings() {
 // disagree, the variable wins and the sketch moves.
 function syncBoundDimensions(solve) {
   let refresh = false;
+  let moved = false;
   for (const sketch of sketches) {
     const pending = [];
     for (const relation of sketch.relations || []) {
-      if (!relation || !relation.variable) continue;
+      if (!relation) continue;
+      if (relation.expression && (relation.type === "distance" || (relation.type === "angle" && !relation.perpendicular))) {
+        const spec = relation.type === "angle"
+          ? { kind: "angle", fitError: "An angle needs a variable from 0 to 180." }
+          : { kind: "distance", fitError: "A distance needs a variable greater than zero." };
+        const ran = evalMeasureExpression(relation.expression, spec);
+        if (!ran.ok) continue;
+        if (relation.type === "distance") {
+          const changed = Math.abs(relation.value - ran.value) > 1e-4;
+          relation.value = ran.value;
+          if (changed) pending.push(relation);
+        } else {
+          const next = ran.value * Math.PI / 180;
+          const changed = Math.abs(angleTarget(relation) - next) > 1e-6;
+          storeAngleValue(relation, next);
+          if (changed) pending.push(relation);
+        }
+        continue;
+      }
+      if (!relation.variable) continue;
       const variable = variableById(relation.variable);
       if (!variable) continue;
       if (relation.type === "distance") {
-        if (!(variable.value > 0)) continue;
+        if (!(variableNumber(variable) > 0)) continue;
         const changed = Math.abs(relation.value - variable.value) > 1e-4;
         relation.value = variable.value;
         if (changed) pending.push(relation);
       } else if (relation.type === "angle" && !relation.perpendicular) {
-        if (variable.value < 0 || variable.value > 180) continue;
+        if (!(variableNumber(variable) >= 0 && variableNumber(variable) <= 180)) continue;
         const next = variable.value * Math.PI / 180;
         const changed = Math.abs(angleTarget(relation) - next) > 1e-6;
         storeAngleValue(relation, next);
@@ -13973,30 +14417,56 @@ function syncBoundDimensions(solve) {
         movePointToDistance(sketch, relation, mover);
       } else moveSketchAngle(sketch, relation);
       if (sketch === selectedSketch) refresh = true;
+      else moved = true;
     }
   }
   if (refresh) refreshSketchAfterRelation();
+  else if (moved) refreshSketchDisplay();
   let featuresChanged = false;
   for (const feature of features) {
     const depthVar = variableById(feature.depthVariable);
-    if (depthVar && depthVar.value > 0 && Math.abs((feature.depth || 0) - depthVar.value) > 1e-4) {
+    if (depthVar && variableNumber(depthVar) > 0 && Math.abs((feature.depth || 0) - depthVar.value) > 1e-4) {
       feature.depth = depthVar.value;
       featuresChanged = true;
+    } else if (!depthVar && feature.depthExpression) {
+      const ran = evalMeasureExpression(feature.depthExpression, { kind: "distance", fitError: "Enter a depth greater than zero." });
+      if (ran.ok && Math.abs((feature.depth || 0) - ran.value) > 1e-4) {
+        feature.depth = ran.value;
+        featuresChanged = true;
+      }
     }
     const startVar = variableById(feature.startOffsetVariable);
-    if (startVar && startVar.value >= 0 && Math.abs((feature.startOffset || 0) - startVar.value) > 1e-4) {
+    if (startVar && variableNumber(startVar) >= 0 && Math.abs((feature.startOffset || 0) - startVar.value) > 1e-4) {
       feature.startOffset = startVar.value;
       featuresChanged = true;
+    } else if (!startVar && feature.startOffsetExpression) {
+      const ran = evalMeasureExpression(feature.startOffsetExpression, { kind: "offset", fitError: "Enter an offset of zero or more." });
+      if (ran.ok && Math.abs((feature.startOffset || 0) - ran.value) > 1e-4) {
+        feature.startOffset = ran.value;
+        featuresChanged = true;
+      }
     }
     const offsetVar = variableById(feature.offsetVariable);
-    if (offsetVar && offsetVar.value >= 0 && Math.abs((feature.offset || 0) - offsetVar.value) > 1e-4) {
+    if (offsetVar && variableNumber(offsetVar) >= 0 && Math.abs((feature.offset || 0) - offsetVar.value) > 1e-4) {
       feature.offset = offsetVar.value;
       featuresChanged = true;
+    } else if (!offsetVar && feature.offsetExpression) {
+      const ran = evalMeasureExpression(feature.offsetExpression, { kind: "offset", fitError: "Enter an offset of zero or more." });
+      if (ran.ok && Math.abs((feature.offset || 0) - ran.value) > 1e-4) {
+        feature.offset = ran.value;
+        featuresChanged = true;
+      }
     }
     const angleVar = variableById(feature.angleVariable);
-    if (angleVar && Math.abs((feature.angle || 0) - angleVar.value) > 1e-4) {
+    if (angleVar && Number.isFinite(variableNumber(angleVar)) && Math.abs((feature.angle || 0) - angleVar.value) > 1e-4) {
       feature.angle = angleVar.value;
       featuresChanged = true;
+    } else if (!angleVar && feature.angleExpression) {
+      const ran = evalMeasureExpression(feature.angleExpression, { kind: "number", fitError: "Enter a number or equation." });
+      if (ran.ok && Math.abs((feature.angle || 0) - ran.value) > 1e-4) {
+        feature.angle = ran.value;
+        featuresChanged = true;
+      }
     }
   }
   if (featuresChanged && solve) rebuildFeatures();
@@ -14019,6 +14489,8 @@ function packSketchRelations(relations) {
       };
       if (typeof relation.variable === "string" && variableById(relation.variable)) {
         packedDistance.variable = relation.variable;
+      } else if (typeof relation.expression === "string" && relation.expression.trim()) {
+        packedDistance.expression = relation.expression.trim();
       }
       packed.push(packedDistance);
       continue;
@@ -14042,6 +14514,8 @@ function packSketchRelations(relations) {
       if (relation.parallel) packedAngle.parallel = true;
       if (!relation.perpendicular && typeof relation.variable === "string" && variableById(relation.variable)) {
         packedAngle.variable = relation.variable;
+      } else if (!relation.perpendicular && typeof relation.expression === "string" && relation.expression.trim()) {
+        packedAngle.expression = relation.expression.trim();
       }
       packed.push(packedAngle);
       continue;
@@ -16512,6 +16986,10 @@ window.addEventListener("keydown", (event) => {
     }
     if (pdfPrompt && !pdfPrompt.hidden) {
       hidePdfPrompt();
+      return;
+    }
+    if (variablePrompt && !variablePrompt.hidden) {
+      closeVariablePrompt();
       return;
     }
     if (extrudeSession) {
@@ -20612,7 +21090,7 @@ function topologySummary() {
   };
 }
 
-const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds", "hidden", "operation", "startOffset", "startReverse", "offset", "offsetReverse", "method", "planeRef", "planeRefB", "lineRef", "pointRef", "angle", "offsetReverse", "depthVariable", "startOffsetVariable", "offsetVariable", "angleVariable"]);
+const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds", "hidden", "operation", "startOffset", "startReverse", "offset", "offsetReverse", "method", "planeRef", "planeRefB", "lineRef", "pointRef", "angle", "offsetReverse", "depthVariable", "startOffsetVariable", "offsetVariable", "angleVariable", "depthExpression", "startOffsetExpression", "offsetExpression", "angleExpression"]);
 const PLANE_METHODS = new Set(["offset", "angle", "planePoint", "pointNormal", "mid"]);
 const EXTRUDE_ENDS = new Set(["blind", "midPlane", "upTo", "upToNext", "throughAll"]);
 const SOLID_OPERATIONS = new Set(["new", "add", "remove", "intersect"]);
@@ -21380,7 +21858,7 @@ function extrudeAxis(sketch, reverse) {
 
 function featureMeasure(feature, field, variableField) {
   const variable = feature && variableById(feature[variableField]);
-  if (variable) return variable.value;
+  if (variable && Number.isFinite(variableNumber(variable))) return variable.value;
   return Number(feature && feature[field]);
 }
 
@@ -21989,11 +22467,13 @@ function packFeature(feature) {
       packed.offset = Number(featureMeasure(feature, "offset", "offsetVariable")) || 0;
       packed.offsetReverse = !!feature.offsetReverse;
       if (feature.offsetVariable) packed.offsetVariable = feature.offsetVariable;
+      else if (feature.offsetExpression) packed.offsetExpression = feature.offsetExpression;
     }
     if (feature.method === "angle") {
       packed.angle = Number(featureMeasure(feature, "angle", "angleVariable")) || 0;
       packed.reverse = !!feature.reverse;
       if (feature.angleVariable) packed.angleVariable = feature.angleVariable;
+      else if (feature.angleExpression) packed.angleExpression = feature.angleExpression;
     }
     if (feature.hidden) packed.hidden = true;
     return packed;
@@ -22013,10 +22493,13 @@ function packFeature(feature) {
     operation: solidOperation(feature),
   };
   if (feature.startOffsetVariable) packed.startOffsetVariable = feature.startOffsetVariable;
+  else if (feature.startOffsetExpression) packed.startOffsetExpression = feature.startOffsetExpression;
   if (feature.offsetVariable) packed.offsetVariable = feature.offsetVariable;
+  else if (feature.offsetExpression) packed.offsetExpression = feature.offsetExpression;
   if (feature.end === "blind" || feature.end === "midPlane") {
     packed.depth = Number(featureMeasure(feature, "depth", "depthVariable")) || 0;
     if (feature.depthVariable) packed.depthVariable = feature.depthVariable;
+    else if (feature.depthExpression) packed.depthExpression = feature.depthExpression;
   }
   if (feature.target) packed.target = structuredClone(feature.target);
   if (feature.partIds && feature.partIds.length) packed.partIds = feature.partIds.slice();
@@ -22039,9 +22522,11 @@ function readPlaneFeature(record) {
     offset: Number.isFinite(Number(record.offset)) ? Number(record.offset) : 0,
     offsetReverse: !!record.offsetReverse,
     offsetVariable: typeof record.offsetVariable === "string" ? record.offsetVariable : "",
+    offsetExpression: typeof record.offsetExpression === "string" ? record.offsetExpression : "",
     angle: Number.isFinite(Number(record.angle)) ? Number(record.angle) : 45,
     reverse: !!record.reverse,
     angleVariable: typeof record.angleVariable === "string" ? record.angleVariable : "",
+    angleExpression: typeof record.angleExpression === "string" ? record.angleExpression : "",
     extras: splitRecord(record, FEATURE_KEYS),
     error: "",
     hidden: !!record.hidden,
@@ -22069,12 +22554,15 @@ function readFeature(record) {
     end,
     depth: Number(record.depth) > 0 ? Number(record.depth) : 10,
     depthVariable: typeof record.depthVariable === "string" ? record.depthVariable : "",
+    depthExpression: typeof record.depthExpression === "string" ? record.depthExpression : "",
     reverse: !!record.reverse,
     startOffset: extrudeOffsetMm(record.startOffset),
     startOffsetVariable: typeof record.startOffsetVariable === "string" ? record.startOffsetVariable : "",
+    startOffsetExpression: typeof record.startOffsetExpression === "string" ? record.startOffsetExpression : "",
     startReverse: !!record.startReverse,
     offset: extrudeOffsetMm(record.offset),
     offsetVariable: typeof record.offsetVariable === "string" ? record.offsetVariable : "",
+    offsetExpression: typeof record.offsetExpression === "string" ? record.offsetExpression : "",
     offsetReverse: !!record.offsetReverse,
     operation: SOLID_OPERATIONS.has(record.operation) ? record.operation : "new",
     target: record.target && typeof record.target === "object" ? structuredClone(record.target) : null,
@@ -22176,8 +22664,8 @@ function setExtrudeNote(text) {
 
 const DEPTH_MEASURE = { kind: "distance", seed: 10, fitError: "Enter a depth greater than zero." };
 const OFFSET_MEASURE = { kind: "offset", seed: 0, fitError: "Enter an offset of zero or more." };
-const PLANE_OFFSET_MEASURE = { kind: "number", seed: 0, fitError: "Enter a number." };
-const PLANE_ANGLE_MEASURE = { kind: "number", seed: 45, fitError: "Enter a number." };
+const PLANE_OFFSET_MEASURE = { kind: "number", seed: 0, fitError: "Enter a number or equation." };
+const PLANE_ANGLE_MEASURE = { kind: "number", seed: 45, fitError: "Enter a number or equation." };
 
 function currentExtrudeDraft() {
   if (!extrudeSession) return null;
@@ -22194,14 +22682,17 @@ function currentExtrudeDraft() {
     end,
     depth: depth.ok ? depth.value : NaN,
     depthVariable: depth.variable || "",
+    depthExpression: depth.expression || "",
     reverse: end === "midPlane"
       ? false
       : !!(extrudeReverseInput && extrudeReverseInput.checked),
     startOffset: start.ok ? start.value : NaN,
     startOffsetVariable: start.variable || "",
+    startOffsetExpression: start.expression || "",
     startReverse: !!(extrudeStartReverseInput && extrudeStartReverseInput.checked),
     offset: offset.ok ? offset.value : NaN,
     offsetVariable: offset.variable || "",
+    offsetExpression: offset.expression || "",
     offsetReverse: !!(extrudeOffsetReverseInput && extrudeOffsetReverseInput.checked),
     target: extrudeSession.target,
     partIds: extrudeSession.partIds || [],
@@ -22215,18 +22706,18 @@ function currentExtrudeDraft() {
   };
 }
 
-function settleExtrudeMeasures() {
+async function settleExtrudeMeasures() {
   const end = extrudeEndSelect ? extrudeEndSelect.value : "blind";
   if (extrudeStartOffsetInput) {
-    const start = settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
+    const start = await settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
     if (!start.ok) return start;
   }
   if (end === "blind" || end === "midPlane") {
-    const depth = settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
+    const depth = await settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
     if (!depth.ok) return depth;
   }
   if (end === "upTo" && extrudeOffsetInput) {
-    const offset = settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
+    const offset = await settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
     if (!offset.ok) return offset;
   }
   return { ok: true };
@@ -22351,10 +22842,10 @@ function beginExtrudeEdit(feature) {
   extrudePromptText.textContent = `Edit ${feature.name}.`;
   if (extrudeOperationSelect) extrudeOperationSelect.value = solidOperation(feature);
   extrudeEndSelect.value = feature.end;
-  extrudeDepthInput.value = shownMeasure(feature.depth || feature.depthUsed || 10, feature.depthVariable);
-  if (extrudeStartOffsetInput) extrudeStartOffsetInput.value = shownMeasure(feature.startOffset || 0, feature.startOffsetVariable);
+  extrudeDepthInput.value = shownMeasure(feature.depth || feature.depthUsed || 10, feature.depthVariable, feature.depthExpression);
+  if (extrudeStartOffsetInput) extrudeStartOffsetInput.value = shownMeasure(feature.startOffset || 0, feature.startOffsetVariable, feature.startOffsetExpression);
   if (extrudeStartReverseInput) extrudeStartReverseInput.checked = !!feature.startReverse;
-  if (extrudeOffsetInput) extrudeOffsetInput.value = shownMeasure(feature.offset || 0, feature.offsetVariable);
+  if (extrudeOffsetInput) extrudeOffsetInput.value = shownMeasure(feature.offset || 0, feature.offsetVariable, feature.offsetExpression);
   if (extrudeOffsetReverseInput) extrudeOffsetReverseInput.checked = !!feature.offsetReverse;
   extrudeReverseInput.checked = !!feature.reverse;
   extrudePrompt.hidden = false;
@@ -22364,9 +22855,9 @@ function beginExtrudeEdit(feature) {
   syncExtrudePrompt();
 }
 
-function commitExtrude() {
+async function commitExtrude() {
   if (!extrudeSession) return;
-  const settled = settleExtrudeMeasures();
+  const settled = await settleExtrudeMeasures();
   if (!settled.ok) {
     setExtrudeNote(settled.error || "Could not extrude that sketch.");
     return;
@@ -22398,12 +22889,15 @@ function commitExtrude() {
       end: draft.end,
       depth: draft.depth,
       depthVariable: draft.depthVariable || "",
+      depthExpression: draft.depthExpression || "",
       reverse: draft.reverse,
       startOffset: draft.startOffset,
       startOffsetVariable: draft.startOffsetVariable || "",
+      startOffsetExpression: draft.startOffsetExpression || "",
       startReverse: draft.startReverse,
       offset: draft.offset,
       offsetVariable: draft.offsetVariable || "",
+      offsetExpression: draft.offsetExpression || "",
       offsetReverse: draft.offsetReverse,
       target: draft.target,
       operation: solidOperation(draft),
@@ -22419,12 +22913,15 @@ function commitExtrude() {
     feature.end = draft.end;
     feature.depth = draft.depth;
     feature.depthVariable = draft.depthVariable || "";
+    feature.depthExpression = draft.depthExpression || "";
     feature.reverse = draft.reverse;
     feature.startOffset = draft.startOffset;
     feature.startOffsetVariable = draft.startOffsetVariable || "";
+    feature.startOffsetExpression = draft.startOffsetExpression || "";
     feature.startReverse = draft.startReverse;
     feature.offset = draft.offset;
     feature.offsetVariable = draft.offsetVariable || "";
+    feature.offsetExpression = draft.offsetExpression || "";
     feature.offsetReverse = draft.offsetReverse;
     feature.target = draft.target;
     feature.operation = solidOperation(draft);
@@ -22553,23 +23050,23 @@ function bindExtrudePrompt() {
   if (extrudeOperationSelect) extrudeOperationSelect.addEventListener("change", () => syncExtrudePrompt());
   extrudeEndSelect.addEventListener("change", () => syncExtrudePrompt());
   extrudeDepthInput.addEventListener("input", () => syncExtrudePrompt());
-  extrudeDepthInput.addEventListener("change", () => {
-    settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
+  extrudeDepthInput.addEventListener("change", async () => {
+    await settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
     syncExtrudePrompt();
   });
   extrudeReverseInput.addEventListener("change", () => syncExtrudePrompt());
   if (extrudeStartOffsetInput) {
     extrudeStartOffsetInput.addEventListener("input", () => syncExtrudePrompt());
-    extrudeStartOffsetInput.addEventListener("change", () => {
-      settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
+    extrudeStartOffsetInput.addEventListener("change", async () => {
+      await settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
       syncExtrudePrompt();
     });
   }
   if (extrudeStartReverseInput) extrudeStartReverseInput.addEventListener("change", () => syncExtrudePrompt());
   if (extrudeOffsetInput) {
     extrudeOffsetInput.addEventListener("input", () => syncExtrudePrompt());
-    extrudeOffsetInput.addEventListener("change", () => {
-      settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
+    extrudeOffsetInput.addEventListener("change", async () => {
+      await settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
       syncExtrudePrompt();
     });
   }
@@ -22640,6 +23137,10 @@ function currentPlaneDraft() {
       const parsed = readMeasureText(planeOffsetInput && planeOffsetInput.value, PLANE_OFFSET_MEASURE);
       return parsed.variable || "";
     })(),
+    offsetExpression: (() => {
+      const parsed = readMeasureText(planeOffsetInput && planeOffsetInput.value, PLANE_OFFSET_MEASURE);
+      return parsed.expression || "";
+    })(),
     offsetReverse: !!(planeOffsetReverseInput && planeOffsetReverseInput.checked),
     angle: (() => {
       const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
@@ -22648,6 +23149,10 @@ function currentPlaneDraft() {
     angleVariable: (() => {
       const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
       return parsed.variable || "";
+    })(),
+    angleExpression: (() => {
+      const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
+      return parsed.expression || "";
     })(),
     reverse: !!(planeAngleReverseInput && planeAngleReverseInput.checked),
   };
@@ -22740,9 +23245,9 @@ function cancelPlane() {
 
 function fillPlanePrompt(feature) {
   if (planeMethodSelect) planeMethodSelect.value = feature && PLANE_METHODS.has(feature.method) ? feature.method : "offset";
-  if (planeOffsetInput) planeOffsetInput.value = shownMeasure(feature && feature.offset != null ? feature.offset : 0, feature && feature.offsetVariable);
+  if (planeOffsetInput) planeOffsetInput.value = shownMeasure(feature && feature.offset != null ? feature.offset : 0, feature && feature.offsetVariable, feature && feature.offsetExpression);
   if (planeOffsetReverseInput) planeOffsetReverseInput.checked = !!(feature && feature.offsetReverse);
-  if (planeAngleInput) planeAngleInput.value = shownMeasure(feature && feature.angle != null ? feature.angle : 45, feature && feature.angleVariable);
+  if (planeAngleInput) planeAngleInput.value = shownMeasure(feature && feature.angle != null ? feature.angle : 45, feature && feature.angleVariable, feature && feature.angleExpression);
   if (planeAngleReverseInput) planeAngleReverseInput.checked = !!(feature && feature.reverse);
 }
 
@@ -22803,22 +23308,22 @@ function beginPlaneEdit(feature) {
   syncPlanePrompt();
 }
 
-function settlePlaneMeasures() {
+async function settlePlaneMeasures() {
   const method = planeMethodSelect && PLANE_METHODS.has(planeMethodSelect.value) ? planeMethodSelect.value : "offset";
   if (method === "offset" && planeOffsetInput) {
-    const offset = settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
+    const offset = await settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
     if (!offset.ok) return offset;
   }
   if (method === "angle" && planeAngleInput) {
-    const angle = settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
+    const angle = await settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
     if (!angle.ok) return angle;
   }
   return { ok: true };
 }
 
-function commitPlane() {
+async function commitPlane() {
   if (!planeSession) return;
-  const settled = settlePlaneMeasures();
+  const settled = await settlePlaneMeasures();
   if (!settled.ok) {
     setPlaneNote(settled.error || "Could not make that plane.");
     return;
@@ -22850,9 +23355,11 @@ function commitPlane() {
   feature.pointRef = draft.pointRef ? structuredClone(draft.pointRef) : null;
   feature.offset = Number.isFinite(draft.offset) ? draft.offset : 0;
   feature.offsetVariable = draft.offsetVariable || "";
+  feature.offsetExpression = draft.offsetExpression || "";
   feature.offsetReverse = !!draft.offsetReverse;
   feature.angle = Number.isFinite(draft.angle) ? draft.angle : 45;
   feature.angleVariable = draft.angleVariable || "";
+  feature.angleExpression = draft.angleExpression || "";
   feature.reverse = !!draft.reverse;
   hidePlanePrompt();
   rebuildFeatures({ fromId: feature.id });
@@ -23193,16 +23700,16 @@ function bindPlanePrompt() {
   });
   if (planeOffsetInput) {
     planeOffsetInput.addEventListener("input", () => syncPlanePrompt());
-    planeOffsetInput.addEventListener("change", () => {
-      settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
+    planeOffsetInput.addEventListener("change", async () => {
+      await settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
       syncPlanePrompt();
     });
   }
   if (planeOffsetReverseInput) planeOffsetReverseInput.addEventListener("change", () => syncPlanePrompt());
   if (planeAngleInput) {
     planeAngleInput.addEventListener("input", () => syncPlanePrompt());
-    planeAngleInput.addEventListener("change", () => {
-      settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
+    planeAngleInput.addEventListener("change", async () => {
+      await settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
       syncPlanePrompt();
     });
   }
@@ -23210,6 +23717,18 @@ function bindPlanePrompt() {
 }
 
 bindPlanePrompt();
+
+function bindVariablePrompt() {
+  if (!variablePrompt) return;
+  variablePrompt.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitVariablePrompt();
+  });
+  const cancel = document.getElementById("variable-cancel");
+  if (cancel) cancel.addEventListener("click", () => closeVariablePrompt());
+}
+
+bindVariablePrompt();
 
 function togglePlane() {
   if (planeSession) {

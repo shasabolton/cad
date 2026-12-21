@@ -982,6 +982,120 @@
       color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
     }
+    #variable-prompt {
+      position: absolute;
+      z-index: 8;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(26rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #variable-prompt[hidden],
+    #variable-prompt [hidden] {
+      display: none;
+    }
+    #variable-prompt p {
+      margin: 0;
+    }
+    #variable-prompt label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-muted);
+      font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #variable-prompt input[type="text"] {
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #variable-prompt input:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #variable-assign {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    #variable-name {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    #variable-dollar,
+    #variable-eq {
+      flex: none;
+      color: var(--ink);
+      font: 13px/1 ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
+    }
+    #variable-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink);
+      font: 13px/1.3 ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
+    }
+    #variable-wrap-body {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 1.4em;
+      min-width: 0;
+    }
+    #variable-value {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
+    }
+    #variable-prompt .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #variable-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: var(--bg-hover);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #variable-prompt button:hover,
+    #variable-prompt button:focus-visible {
+      background: var(--bg-hover-strong);
+      outline: none;
+    }
+    #variable-prompt button.primary {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #variable-prompt button.primary:hover,
+    #variable-prompt button.primary:focus-visible {
+      background: #ff6a50;
+    }
+    #variable-note {
+      color: var(--status);
+    }
     #handles {
       position: absolute;
       inset: 0;
@@ -1768,9 +1882,9 @@
         <path d="M1.8 8 8 4.2 14.2 8 8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </svg>
     </button>
-    <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type #name in a dimension to use it">
+    <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type $.name in a dimension to use it">
       <svg viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M6.2 2.4 4.6 13.6M11.4 2.4 9.8 13.6M2.6 6.1h11M2.2 10.1h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        <path d="M8 2.1v11.8M11.1 4.7c-.5-.9-1.5-1.4-2.9-1.4-1.7 0-2.9.8-2.9 2.1 0 1.4 1.1 2 2.9 2.5 1.9.5 3.1 1.1 3.1 2.6 0 1.4-1.3 2.3-3.2 2.3-1.5 0-2.6-.6-3.2-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
       </svg>
     </button>
     <button type="button" id="export-pdf" aria-label="Export PDF" title="Export PDF tiles. Each closed loop in the sketch is a page of the image">
@@ -1881,7 +1995,7 @@
     </button>
     <label id="edge-fit" hidden title="Starting allowance for a new section. Drag left or right while holding a corner to change that section.">
       Tolerance
-      <input id="edge-fit-mm" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres">
+      <input id="edge-fit-mm" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       mm
     </label>
     <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
@@ -1944,7 +2058,7 @@
         </select>
       </label>
       <label id="extrude-start-offset-label">Starting offset
-        <input id="extrude-start-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Starting offset in millimetres">
+        <input id="extrude-start-offset" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="0" aria-label="Starting offset in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
       <label class="check" id="extrude-start-reverse-label"><input id="extrude-start-reverse" type="checkbox"> Reverse start offset</label>
       <label>End
@@ -1957,11 +2071,11 @@
         </select>
       </label>
       <label id="extrude-depth-label">Depth
-        <input id="extrude-depth" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="10" aria-label="Depth in millimetres">
+        <input id="extrude-depth" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="10" aria-label="Depth in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
       <p id="extrude-target" hidden>Select a face, vertex, plane, or point.</p>
       <label id="extrude-offset-label" hidden>Offset distance
-        <input id="extrude-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Offset distance in millimetres">
+        <input id="extrude-offset" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="0" aria-label="Offset distance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
       <label class="check" id="extrude-offset-reverse-label" hidden><input id="extrude-offset-reverse" type="checkbox"> Reverse offset</label>
       <label class="check" id="extrude-reverse-label"><input id="extrude-reverse" type="checkbox"> Reverse direction</label>
@@ -1984,17 +2098,37 @@
       </label>
       <p id="plane-target">Select a plane or a face.</p>
       <label id="plane-offset-label" hidden>Offset
-        <input id="plane-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Offset in millimetres">
+        <input id="plane-offset" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="0" aria-label="Offset in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
       <label class="check" id="plane-offset-reverse-label" hidden><input id="plane-offset-reverse" type="checkbox"> Reverse offset</label>
       <label id="plane-angle-label" hidden>Angle
-        <input id="plane-angle" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="45" aria-label="Angle in degrees">
+        <input id="plane-angle" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="45" aria-label="Angle in degrees" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
       <label class="check" id="plane-angle-reverse-label" hidden><input id="plane-angle-reverse" type="checkbox"> Reverse angle</label>
       <p id="plane-note" hidden></p>
       <div class="actions">
         <button type="button" id="plane-cancel">Cancel</button>
         <button type="submit" id="plane-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="variable-prompt" hidden role="dialog" aria-labelledby="variable-prompt-text">
+      <p id="variable-prompt-text">Variable</p>
+      <div id="variable-assign">
+        <span id="variable-dollar">$.</span>
+        <input id="variable-name" type="text" autocomplete="off" spellcheck="false" aria-label="Variable name">
+        <span id="variable-eq">=</span>
+      </div>
+      <div id="variable-wrap">
+        <div>function($) {</div>
+        <div id="variable-wrap-body">return (
+          <input id="variable-value" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Variable value">
+        );</div>
+        <div>}</div>
+      </div>
+      <p id="variable-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="variable-cancel">Cancel</button>
+        <button type="submit" id="variable-go" class="primary">OK</button>
       </div>
     </form>
     <form id="pdf-prompt" hidden role="dialog" aria-labelledby="pdf-prompt-text">
