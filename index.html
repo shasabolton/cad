@@ -638,8 +638,7 @@
       position: absolute;
       z-index: 4;
       top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 12px;
       display: flex;
       align-items: center;
       gap: 12px;
@@ -680,8 +679,7 @@
       position: absolute;
       z-index: 6;
       top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -768,8 +766,7 @@
       position: absolute;
       z-index: 6;
       top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -877,8 +874,7 @@
       position: absolute;
       z-index: 6;
       top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -986,8 +982,7 @@
       position: absolute;
       z-index: 8;
       top: 14px;
-      left: 50%;
-      transform: translateX(-50%);
+      left: 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1766,7 +1761,17 @@
       cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e7e9eb' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23110e09' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #design-sketch .spline-handle.dot {
+      fill: #4da3ff;
+    }
+    #design-sketch .spline-handle.dot.unlocked {
       fill: var(--ink);
+      stroke: #4da3ff;
+    }
+    #design-sketch .spline-handle.dot.defined {
+      fill: var(--ink);
+    }
+    #design-sketch .spline-handle.dot.over {
+      fill: #ff3b30;
     }
     #design-sketch .draft-node.snap,
     #design-sketch .merge-node.snap,
@@ -1999,10 +2004,10 @@
       mm
     </label>
     <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
+    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, collinear, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
     <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
     <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock.</span>
+    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.</span>
     <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>

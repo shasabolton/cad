@@ -1,7 +1,7 @@
 """Serve this folder and write project JSON back into it.
 
 The viewer starts a new project, or loads a workspace path with
-``?project=projects/santaFace.json``, and saves with PUT ``/__project``.
+``?project=projects/cube.json``, and saves with PUT ``/__project``.
 Only ``.json`` files inside this folder can be written. Bind to localhost
 so that write stays on this machine.
 

@@ -2849,12 +2849,14 @@ function endSketchPointer(event) {
   }
 }
 
-// An Onshape sketch spline is a curvature-continuous cubic through the clicked
-// points. Chord length is the parameter. Every point has a tangent handle pair.
-// While tangent lock is on, the handles stay opposite and the same length. A
-// handle shows the solved tangent until it is dragged; that drag clamps the
-// tangent. The stored offset is the Bézier control, one third of the outgoing
-// tangent. Tangent lock off keeps each handle where it is and lets it move alone.
+// A sketch spline is a cubic through the clicked points. Each knot has two
+// control arms: construction lines from the knot to handle points. Those
+// points are the Bézier controls. A new spline seeds the arms from a
+// curvature-continuous solve, then the arms stay as sketch geometry.
+// Tangent lock is collinear plus equal on the two arms, so they stay on one
+// line and the same length. Unlocking removes those relations and each arm
+// moves alone. Angles, lengths, and point constraints can then fully define
+// the curve.
 function dedupePoints(points, closed) {
   const clean = [];
   for (const point of points || []) {
@@ -3290,6 +3292,7 @@ function splineKnotIdSet(sketch) {
   for (const curve of (sketch && sketch.curves) || []) {
     if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
     for (const id of curve.pointIds) if (id) ids.add(id);
+    for (const id of splineArmPointIds(curve)) ids.add(id);
   }
   return ids;
 }
@@ -3404,8 +3407,27 @@ function discardSplineDraft() {
   endSplineHistory();
 }
 
-function splineHandleOffsets(curve) {
-  const points = splineCoords(selectedSketch, curve);
+function splineArmOffsets(sketch, curve) {
+  if (!sketch || !curve || !Array.isArray(curve.arms) || !Array.isArray(curve.pointIds)) return null;
+  if (curve.arms.length !== curve.pointIds.length) return null;
+  const points = splineCoords(sketch, curve);
+  if (!points || points.length < 2 || points.some((point) => !point)) return null;
+  const offsets = points.map((point, index) => {
+    const arm = curve.arms[index];
+    const posAt = arm && sketchEndpoint(sketch, arm.pos);
+    const negAt = arm && sketchEndpoint(sketch, arm.neg);
+    if (!point || !posAt || !negAt) return null;
+    return {
+      pos: [posAt[0] - point[0], posAt[1] - point[1]],
+      neg: [negAt[0] - point[0], negAt[1] - point[1]],
+    };
+  });
+  if (offsets.some((pair) => !pair)) return null;
+  return { points, offsets };
+}
+
+function solvedSplineHandleOffsets(sketch, curve) {
+  const points = splineCoords(sketch, curve);
   if (!points || points.length < 2 || points.some((point) => !point)) return null;
   if (curve.closed && points.length < 3) return null;
   const derivatives = splineDerivatives(points, !!curve.closed, curve.handles);
@@ -3421,6 +3443,295 @@ function splineHandleOffsets(curve) {
   });
   if (offsets.some((pair) => !pair)) return null;
   return { points, offsets };
+}
+
+function splineHandleOffsets(curve, sketch = selectedSketch) {
+  return splineArmOffsets(sketch, curve) || solvedSplineHandleOffsets(sketch, curve);
+}
+
+function sampleSplineHandles(sketch, curve) {
+  const frame = splineArmOffsets(sketch, curve);
+  if (!frame) return curve && curve.handles;
+  return frame.offsets.map((pair) => ({
+    locked: false,
+    pos: [pair.pos[0], pair.pos[1]],
+    neg: [pair.neg[0], pair.neg[1]],
+  }));
+}
+
+function splineArmPointIds(curve) {
+  const ids = [];
+  for (const arm of (curve && curve.arms) || []) {
+    if (!arm) continue;
+    if (arm.pos) ids.push(arm.pos);
+    if (arm.neg) ids.push(arm.neg);
+  }
+  return ids;
+}
+
+function splineArmLineIds(sketch) {
+  const ids = new Set();
+  for (const curve of (sketch && sketch.curves) || []) {
+    if (!curve || curve.type !== "spline") continue;
+    for (const arm of curve.arms || []) {
+      if (!arm) continue;
+      if (arm.posLine) ids.add(arm.posLine);
+      if (arm.negLine) ids.add(arm.negLine);
+    }
+  }
+  return ids;
+}
+
+function splineArmByHandle(sketch, pointId) {
+  if (!sketch || !pointId) return null;
+  for (const curve of sketch.curves || []) {
+    if (!curve || curve.type !== "spline") continue;
+    const arms = curve.arms || [];
+    for (let index = 0; index < arms.length; index++) {
+      const arm = arms[index];
+      if (!arm) continue;
+      if (arm.pos === pointId) return { curve, index, side: "pos", arm };
+      if (arm.neg === pointId) return { curve, index, side: "neg", arm };
+    }
+  }
+  return null;
+}
+
+function refreshSplineHandleCache(sketch, curve) {
+  const frame = splineArmOffsets(sketch, curve);
+  if (!frame) return;
+  const handles = [];
+  for (let i = 0; i < frame.offsets.length; i++) {
+    const pair = frame.offsets[i];
+    const locked = splineNodeLocked(curve, i);
+    if (locked) handles.push([pair.pos[0], pair.pos[1]]);
+    else handles.push({ locked: false, pos: [pair.pos[0], pair.pos[1]], neg: [pair.neg[0], pair.neg[1]] });
+  }
+  curve.handles = handles;
+}
+
+function dropSplineArm(sketch, arm) {
+  if (!sketch || !arm) return;
+  const dropLines = new Set([arm.posLine, arm.negLine].filter(Boolean));
+  const dropRels = new Set([arm.collinear, arm.equal].filter(Boolean));
+  if (dropLines.size) {
+    sketch.lines = (sketch.lines || []).filter((line) => line && !dropLines.has(line.id));
+  }
+  if (dropRels.size) {
+    sketch.relations = (sketch.relations || []).filter((relation) => relation && !dropRels.has(relation.id));
+  }
+  const keep = new Set();
+  for (const curve of sketch.curves || []) {
+    if (!curve || curve.type !== "spline") continue;
+    for (const id of curve.pointIds || []) if (id) keep.add(id);
+    for (const other of curve.arms || []) {
+      if (!other || other === arm) continue;
+      if (other.pos) keep.add(other.pos);
+      if (other.neg) keep.add(other.neg);
+    }
+  }
+  for (const line of sketch.lines || []) {
+    if (!line) continue;
+    keep.add(line.a);
+    keep.add(line.b);
+  }
+  for (const arc of sketch.arcs || []) {
+    if (!arc) continue;
+    keep.add(arc.center);
+    keep.add(arc.start);
+    keep.add(arc.end);
+  }
+  for (const id of [arm.pos, arm.neg]) {
+    if (!id || keep.has(id)) continue;
+    dropSketchPoint(sketch, id);
+  }
+}
+
+function dropSplineArms(sketch, curve) {
+  if (!sketch || !curve || !Array.isArray(curve.arms)) return;
+  const arms = curve.arms.slice();
+  curve.arms = [];
+  for (const arm of arms) dropSplineArm(sketch, arm);
+}
+
+function ensureArmPoint(sketch, id, at) {
+  const found = id && sketchPointById(sketch, id);
+  if (found && found.at) return found;
+  return ensureSketchPointAt(sketch, at, null);
+}
+
+function ensureArmLine(sketch, id, a, b) {
+  if (!sketch.lines) sketch.lines = [];
+  let line = id && sketchLineById(sketch, id);
+  if (!line) {
+    line = (sketch.lines || []).find((item) => (
+      item && ((item.a === a && item.b === b) || (item.a === b && item.b === a))
+    )) || null;
+  }
+  if (!line) {
+    line = { id: newId(), a, b, construction: true };
+    sketch.lines.push(line);
+  } else {
+    line.a = a;
+    line.b = b;
+    line.construction = true;
+  }
+  return line;
+}
+
+function removeSplineArmLock(sketch, arm) {
+  if (!sketch || !arm) return;
+  const drop = new Set([arm.collinear, arm.equal].filter(Boolean));
+  if (drop.size) {
+    sketch.relations = (sketch.relations || []).filter((relation) => relation && !drop.has(relation.id));
+  }
+  delete arm.collinear;
+  delete arm.equal;
+  arm.locked = false;
+}
+
+function addSplineArmLock(sketch, curve, index) {
+  const arm = curve && curve.arms && curve.arms[index];
+  const knot = curve && curve.pointIds && curve.pointIds[index];
+  if (!sketch || !arm || !knot || !arm.pos || !arm.neg) return;
+  if (!sketch.relations) sketch.relations = [];
+  if (!arm.collinear || !sketchRelationById(sketch, arm.collinear)) {
+    const existing = findSketchCollinear(sketch, knot, arm.pos, knot, arm.neg);
+    if (existing) arm.collinear = existing.id;
+    else {
+      const relation = { id: newId(), type: "collinear", a: knot, b: arm.pos, c: knot, d: arm.neg };
+      sketch.relations.push(relation);
+      arm.collinear = relation.id;
+    }
+  }
+  if (!arm.equal || !sketchRelationById(sketch, arm.equal)) {
+    const existing = findSketchEqual(sketch, knot, arm.pos, knot, arm.neg);
+    if (existing) arm.equal = existing.id;
+    else {
+      const relation = { id: newId(), type: "equal", a: knot, b: arm.pos, c: knot, d: arm.neg };
+      sketch.relations.push(relation);
+      arm.equal = relation.id;
+    }
+  }
+  arm.locked = true;
+}
+
+function placeSplineArmPoints(sketch, curve, index, pair) {
+  const knotId = curve.pointIds[index];
+  const knot = sketchPointById(sketch, knotId);
+  const arm = curve.arms[index];
+  if (!knot || !knot.at || !arm || !pair) return;
+  const pos = ensureArmPoint(sketch, arm.pos, [knot.at[0] + pair.pos[0], knot.at[1] + pair.pos[1]]);
+  const neg = ensureArmPoint(sketch, arm.neg, [knot.at[0] + pair.neg[0], knot.at[1] + pair.neg[1]]);
+  if (!pos || !neg) return;
+  let px = pair.pos[0];
+  let py = pair.pos[1];
+  let nx = pair.neg[0];
+  let ny = pair.neg[1];
+  if (Math.hypot(px, py) < 1e-4) {
+    px = 1;
+    py = 0;
+  }
+  if (Math.hypot(nx, ny) < 1e-4) {
+    nx = -px;
+    ny = -py;
+  }
+  pos.at[0] = knot.at[0] + px;
+  pos.at[1] = knot.at[1] + py;
+  neg.at[0] = knot.at[0] + nx;
+  neg.at[1] = knot.at[1] + ny;
+  arm.pos = pos.id;
+  arm.neg = neg.id;
+  arm.knot = knotId;
+  const posLine = ensureArmLine(sketch, arm.posLine, knotId, pos.id);
+  const negLine = ensureArmLine(sketch, arm.negLine, knotId, neg.id);
+  arm.posLine = posLine.id;
+  arm.negLine = negLine.id;
+}
+
+function seedSplineArmPair(sketch, curve, index, frame) {
+  const pair = frame && frame.offsets && frame.offsets[index];
+  if (pair) return pair;
+  const points = splineCoords(sketch, curve);
+  const point = points[index];
+  if (!point) return { pos: [1, 0], neg: [-1, 0] };
+  const next = points[index + 1] || points[index - 1] || [point[0] + 1, point[1]];
+  const dx = next[0] - point[0];
+  const dy = next[1] - point[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const pos = [dx / len, dy / len];
+  return { pos, neg: [-pos[0], -pos[1]] };
+}
+
+function reconcileSplineArms(sketch, curve) {
+  if (!sketch || !curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) return;
+  const previous = Array.isArray(curve.arms) ? curve.arms : [];
+  const byKnot = new Map();
+  for (const arm of previous) {
+    if (arm && arm.knot && !byKnot.has(arm.knot)) byKnot.set(arm.knot, arm);
+  }
+  const next = [];
+  const kept = new Set();
+  const frame = curve.armsFromHandles || !previous.length
+    ? solvedSplineHandleOffsets(sketch, curve)
+    : null;
+  for (let index = 0; index < curve.pointIds.length; index++) {
+    const knotId = curve.pointIds[index];
+    let arm = byKnot.get(knotId) || null;
+    if (arm) kept.add(arm);
+    else arm = { knot: knotId, locked: !isSplitHandle(curve.handles && curve.handles[index]) };
+    next.push(arm);
+    const knotPoint = sketchPointById(sketch, knotId);
+    const posLive = arm.pos && sketchPointById(sketch, arm.pos);
+    const negLive = arm.neg && sketchPointById(sketch, arm.neg);
+    const host = { pointIds: curve.pointIds, arms: next };
+    if (!knotPoint || !knotPoint.at || curve.armsFromHandles || !posLive || !posLive.at || !negLive || !negLive.at) {
+      placeSplineArmPoints(sketch, host, index, seedSplineArmPair(sketch, curve, index, frame || solvedSplineHandleOffsets(sketch, curve)));
+    } else {
+      placeSplineArmPoints(sketch, host, index, {
+        pos: [posLive.at[0] - knotPoint.at[0], posLive.at[1] - knotPoint.at[1]],
+        neg: [negLive.at[0] - knotPoint.at[0], negLive.at[1] - knotPoint.at[1]],
+      });
+    }
+    if (arm.locked !== false) addSplineArmLock(sketch, { ...curve, arms: next }, index);
+    else removeSplineArmLock(sketch, arm);
+  }
+  curve.arms = next;
+  for (const arm of previous) {
+    if (!kept.has(arm)) dropSplineArm(sketch, arm);
+  }
+  delete curve.armsFromHandles;
+  refreshSplineHandleCache(sketch, curve);
+}
+
+function ensureSplineArms(sketch, curve) {
+  if (!sketch || !curve || curve.type !== "spline") return;
+  reconcileSplineArms(sketch, curve);
+}
+
+function ensureSketchSplineArms(sketch) {
+  if (!sketch) return;
+  for (const curve of sketch.curves || []) ensureSplineArms(sketch, curve);
+}
+
+function markSplineArmsFromHandles(curve) {
+  if (curve) curve.armsFromHandles = true;
+}
+
+function lockSplineArm(sketch, curve, index) {
+  const frame = splineHandleOffsets(curve, sketch);
+  const pair = frame && frame.offsets[index];
+  if (!pair) return;
+  const forward = [-pair.neg[0], -pair.neg[1]];
+  let avg = [(pair.pos[0] + forward[0]) / 2, (pair.pos[1] + forward[1]) / 2];
+  if (Math.hypot(avg[0], avg[1]) < 1e-6) {
+    const posLen = Math.hypot(pair.pos[0], pair.pos[1]);
+    const forwardLen = Math.hypot(forward[0], forward[1]);
+    avg = posLen >= forwardLen ? [pair.pos[0], pair.pos[1]] : forward;
+  }
+  placeSplineArmPoints(sketch, curve, index, { pos: avg, neg: [-avg[0], -avg[1]] });
+  addSplineArmLock(sketch, curve, index);
+  refreshSplineHandleCache(sketch, curve);
 }
 
 function isDatumAxis(axis) {
@@ -3674,6 +3985,7 @@ function flipHandle(handle) {
 }
 
 function orientedChain(curve, index, atStart) {
+  if (selectedSketch) refreshSplineHandleCache(selectedSketch, curve);
   const points = splineCoords(selectedSketch, curve).map((point) => (point ? [point[0], point[1]] : null));
   const pointIds = (curve.pointIds || []).slice();
   const handles = pointIds.map((_, pointIndex) => copyHandle(curve.handles && curve.handles[pointIndex]));
@@ -3792,9 +4104,10 @@ function rebuildSketchLines() {
     if (child.material && child.material.userData.owned) child.material.dispose();
   }
   for (const sketch of sketches) {
+    ensureSketchSplineArms(sketch);
     if (!sketchIsVisible(sketch)) continue;
     for (const curve of sketch.curves || []) {
-      if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
+      if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(splineCoords(sketch, curve), curve.closed, sampleSplineHandles(sketch, curve)));
     }
     const status = sketchShownIdle(sketch) ? { lines: new Map(), points: new Map(), arcs: new Map() } : sketchConstraintStatuses(sketch);
     for (const line of sketch.lines || []) {
@@ -4212,8 +4525,11 @@ function toggleConstruction() {
   const lines = selectedConstructionLines();
   if (lines.length) {
     historyNote();
-    const makeConstruction = !lines.every((line) => line.construction);
-    for (const line of lines) {
+    const armLines = splineArmLineIds(selectedSketch);
+    const editable = lines.filter((line) => line && !armLines.has(line.id));
+    if (!editable.length) return true;
+    const makeConstruction = !editable.every((line) => line.construction);
+    for (const line of editable) {
       if (makeConstruction) line.construction = true;
       else delete line.construction;
     }
@@ -5469,15 +5785,20 @@ function placeTracedSpline(rawPoints, closed, event) {
   }
   const curves = selectedSketch.curves;
   for (let i = curves.length - 1; i >= 0; i--) {
-    if (remove.has(curves[i].id)) curves.splice(i, 1);
+    if (!remove.has(curves[i].id)) continue;
+    dropSplineArms(selectedSketch, curves[i]);
+    curves.splice(i, 1);
   }
-  curves.push({
+  const joined = {
     id: newId(),
     type: "spline",
     pointIds: adopted.pointIds,
     closed: adopted.closed,
     handles: adopted.handles,
-  });
+  };
+  markSplineArmsFromHandles(joined);
+  curves.push(joined);
+  ensureSplineArms(selectedSketch, joined);
   fitDatumPlanes();
   rebuildSketchLines();
   syncDesignSketchModel();
@@ -6287,24 +6608,41 @@ function splineFromSection(section) {
     for (const id of adopted.created) dropSketchPoint(selectedSketch, id);
     return null;
   }
-  return {
+  const curve = {
     id: newId(),
     type: "spline",
     pointIds: adopted.pointIds,
     handles: adopted.handles,
     closed: false,
   };
+  markSplineArmsFromHandles(curve);
+  return curve;
 }
 
 function reverseSplineKnots(curve) {
+  if (selectedSketch) refreshSplineHandleCache(selectedSketch, curve);
   curve.pointIds.reverse();
   splineHandleList(curve).reverse();
   for (let i = 0; i < curve.handles.length; i++) curve.handles[i] = flipHandle(curve.handles[i]);
+  if (Array.isArray(curve.arms)) {
+    curve.arms.reverse();
+    for (const arm of curve.arms) {
+      if (!arm) continue;
+      const pos = arm.pos;
+      const posLine = arm.posLine;
+      arm.pos = arm.neg;
+      arm.posLine = arm.negLine;
+      arm.neg = pos;
+      arm.negLine = posLine;
+    }
+  }
+  markSplineArmsFromHandles(curve);
 }
 
 function appendFittedSection(section) {
   const curves = selectedSketch.curves;
   let curve = edgeAnchor && edgeAnchor.curveId ? curves.find((item) => item.id === edgeAnchor.curveId) : null;
+  if (curve) refreshSplineHandleCache(selectedSketch, curve);
   if (curve && curve.closed) curve = null;
   if (!curve || !curve.pointIds || !curve.pointIds.length) {
     curve = splineFromSection(section);
@@ -6340,6 +6678,7 @@ function appendFittedSection(section) {
     curve.pointIds.push(point.id);
     curve.handles.push(null);
   }
+  markSplineArmsFromHandles(curve);
   return curve;
 }
 
@@ -6398,6 +6737,7 @@ function commitEdgeStroke(preview, corner, event) {
       (endChord(live, false) + endChord(live, true)) / 2
     );
     curve.closed = curve.pointIds.length >= 3;
+    markSplineArmsFromHandles(curve);
     if (dropped && pointsUnusedByLines([dropped]).includes(dropped)) dropSketchPoint(selectedSketch, dropped);
     edgeAnchor = null;
   } else {
@@ -6570,7 +6910,10 @@ function finishSplineDraft() {
     const curves = selectedSketch.curves;
     if (draft.removeId) {
       const removeAt = curves.findIndex((curve) => curve.id === draft.removeId);
-      if (removeAt >= 0) curves.splice(removeAt, 1);
+      if (removeAt >= 0) {
+        dropSplineArms(selectedSketch, curves[removeAt]);
+        curves.splice(removeAt, 1);
+      }
     }
     const source = draft.sourceId ? curves.find((curve) => curve.id === draft.sourceId) : null;
     if (assembled.pointIds.length >= 2 && (!closed || assembled.closed)) {
@@ -6579,14 +6922,19 @@ function finishSplineDraft() {
         source.handles = assembled.handles;
         source.closed = assembled.closed;
         delete source.points;
+        markSplineArmsFromHandles(source);
+        ensureSplineArms(selectedSketch, source);
       } else {
-        curves.push({
+        const created = {
           id: newId(),
           type: "spline",
           pointIds: assembled.pointIds,
           closed: assembled.closed,
           handles: assembled.handles,
-        });
+        };
+        markSplineArmsFromHandles(created);
+        curves.push(created);
+        ensureSplineArms(selectedSketch, created);
       }
       fitDatumPlanes();
     }
@@ -7112,16 +7460,26 @@ function syncDesignSketchModel() {
       manipulators.append(pair.hit, pair.dot);
     });
     if (!curve.pointIds || curve.pointIds.length < 2 || (curve.closed && curve.pointIds.length < 3)) continue;
+    const armed = Array.isArray(curve.arms) && curve.arms.length === curve.pointIds.length;
     curve.pointIds.forEach((id, index) => {
-      for (const side of ["pos", "neg"]) {
-        const leader = svgEl("line");
-        leader.setAttribute("class", "leader");
-        tagManipulator(leader, { curveId: curve.id, index: String(index), side });
-        leaders.append(leader);
+      const arm = armed ? curve.arms[index] : null;
+      if (!armed) {
+        for (const side of ["pos", "neg"]) {
+          const leader = svgEl("line");
+          leader.setAttribute("class", "leader");
+          tagManipulator(leader, { curveId: curve.id, index: String(index), side });
+          leaders.append(leader);
+        }
       }
       for (const side of ["pos", "neg"]) {
         const pair = overlayPair("spline-handle", "Tangent");
-        const fields = { curveId: curve.id, role: "handle", index: String(index), side };
+        const fields = {
+          curveId: curve.id,
+          role: "handle",
+          index: String(index),
+          side,
+          pointId: arm ? (side === "neg" ? arm.neg : arm.pos) : "",
+        };
         tagManipulator(pair.hit, fields);
         tagManipulator(pair.dot, fields);
         pair.hit.addEventListener("pointerdown", onSplinePointerDown);
@@ -7160,7 +7518,7 @@ function referenceCurveSamples(kind, id) {
     const raw = sampleSplineCurve(
       splineCoords(found.sketch, found.curve),
       found.curve.closed,
-      found.curve.handles
+      sampleSplineHandles(found.sketch, found.curve)
     );
     return raw
       .map((at) => projectOntoSketchPlane(found.sketch.plane, at, selectedSketch.plane))
@@ -7311,7 +7669,7 @@ function layoutDesignSketch() {
     if (curve.type !== "spline" || (splineDraft && splineDraft.sourceId === curve.id)) continue;
     committed += pathFromSamples(
       axis,
-      sampleSplineCurve(splineCoords(selectedSketch, curve), curve.closed, curve.handles),
+      sampleSplineCurve(splineCoords(selectedSketch, curve), curve.closed, sampleSplineHandles(selectedSketch, curve)),
       width,
       height
     );
@@ -7516,7 +7874,7 @@ function layoutDesignSketch() {
     const index = Number(el.dataset.index);
     if (el.dataset.role === "node") {
       const point = splineKnotAt(selectedSketch, curve, index);
-      el.classList.toggle("unlocked", isSplitHandle(curve.handles && curve.handles[index]));
+      el.classList.toggle("unlocked", !splineNodeLocked(curve, index));
       el.classList.toggle("snap", !!(
         splineCursorMerge &&
         el.dataset.curveId === splineCursorMerge.curve.id &&
@@ -7633,6 +7991,14 @@ function paintSplineSelection() {
     el.classList.toggle("defined", state === "full");
     el.classList.toggle("over", state === "over");
   }
+  for (const el of designSketch.querySelectorAll(".spline-handle")) {
+    const curve = selectedSketch && (selectedSketch.curves || []).find((item) => item.id === el.dataset.curveId);
+    const index = Number(el.dataset.index);
+    el.classList.toggle("unlocked", !!(curve && !splineNodeLocked(curve, index)));
+    const state = status.get(el.dataset.pointId) || "under";
+    el.classList.toggle("defined", state === "full");
+    el.classList.toggle("over", state === "over");
+  }
 }
 
 function clearSplineDragStyle() {
@@ -7641,7 +8007,9 @@ function clearSplineDragStyle() {
 }
 
 function splineNodeLocked(curve, index) {
-  return !isSplitHandle(curve.handles && curve.handles[index]);
+  const arm = curve && curve.arms && curve.arms[index];
+  if (arm) return arm.locked !== false;
+  return !isSplitHandle(curve && curve.handles && curve.handles[index]);
 }
 
 function startSplineNodeDrag(drag) {
@@ -7653,14 +8021,18 @@ function startSplineNodeDrag(drag) {
     splineSelection = [{ curveId, index }];
   }
   const seen = new Set();
-  drag.group = liveSplineSelection().flatMap((node) => {
-    const curve = (selectedSketch.curves || []).find((item) => item.id === node.curveId);
-    const id = splineKnotId(curve, node.index);
+  const addDragPoint = (id) => {
     if (!id || seen.has(id)) return [];
     const point = sketchPointById(selectedSketch, id);
     if (!point || !point.at) return [];
     seen.add(id);
     return [{ point, origin: [point.at[0], point.at[1]] }];
+  };
+  drag.group = liveSplineSelection().flatMap((node) => {
+    const curve = (selectedSketch.curves || []).find((item) => item.id === node.curveId);
+    const arm = curve && curve.arms && curve.arms[node.index];
+    return addDragPoint(splineKnotId(curve, node.index))
+      .concat(arm ? addDragPoint(arm.pos).concat(addDragPoint(arm.neg)) : []);
   });
   if (!drag.group.length) {
     const id = splineKnotId(drag.curve, index);
@@ -7765,15 +8137,24 @@ function onSplinePointerMove(event) {
     if (!drag.group) startSplineNodeDrag(drag);
     if (drag.group.length) moveSketchDrag(drag.group, dx, dy);
   } else {
-    const at = [drag.anchor[0] + dx, drag.anchor[1] + dy];
-    const offset = offsetFromHandle(drag.side, drag.pointOrigin, at);
-    splineHandleList(drag.curve);
-    const current = drag.curve.handles[drag.index];
-    if (isSplitHandle(current)) {
-      if (drag.side === "pos") current.pos = offset;
-      else current.neg = [-offset[0], -offset[1]];
-    } else {
-      drag.curve.handles[drag.index] = offset;
+    const arm = drag.curve.arms && drag.curve.arms[drag.index];
+    const handleId = arm && (drag.side === "neg" ? arm.neg : arm.pos);
+    const handle = handleId && sketchPointById(selectedSketch, handleId);
+    if (handle && handle.at) {
+      if (!drag.group) drag.group = [{ point: handle, origin: [handle.at[0], handle.at[1]] }];
+      moveSketchDrag(drag.group, dx, dy);
+      refreshSplineHandleCache(selectedSketch, drag.curve);
+    } else if (drag.anchor && drag.pointOrigin) {
+      const at = [drag.anchor[0] + dx, drag.anchor[1] + dy];
+      const offset = offsetFromHandle(drag.side, drag.pointOrigin, at);
+      splineHandleList(drag.curve);
+      const current = drag.curve.handles[drag.index];
+      if (isSplitHandle(current)) {
+        if (drag.side === "pos") current.pos = offset;
+        else current.neg = [-offset[0], -offset[1]];
+      } else {
+        drag.curve.handles[drag.index] = offset;
+      }
     }
   }
   rebuildSketchLines();
@@ -7983,6 +8364,11 @@ if (designSketch) {
       openSketchPointMenu(event, pointHit);
       return;
     }
+    const handleHit = event.target.closest && event.target.closest(".spline-handle");
+    if (handleHit && !handleHit.classList.contains("dot")) {
+      openSplineHandleMenu(event, handleHit);
+      return;
+    }
     const hit = event.target.closest && event.target.closest(".spline-node");
     if (hit && !hit.classList.contains("dot")) openSplineNodeMenu(event, hit);
     else event.preventDefault();
@@ -7990,29 +8376,16 @@ if (designSketch) {
 }
 
 function toggleSplineTangentLock(curve, index, refresh = true) {
-  const frame = splineHandleOffsets(curve);
-  const pair = frame && frame.offsets[index];
-  if (!pair) return;
+  if (!selectedSketch) return;
+  ensureSplineArms(selectedSketch, curve);
+  const arm = curve.arms && curve.arms[index];
+  if (!arm) return;
   historyNote();
-  splineHandleList(curve);
-  if (isSplitHandle(curve.handles[index])) {
-    const forward = [-pair.neg[0], -pair.neg[1]];
-    let avg = [(pair.pos[0] + forward[0]) / 2, (pair.pos[1] + forward[1]) / 2];
-    if (Math.hypot(avg[0], avg[1]) < 1e-6) {
-      const posLen = Math.hypot(pair.pos[0], pair.pos[1]);
-      const forwardLen = Math.hypot(forward[0], forward[1]);
-      avg = posLen >= forwardLen ? [pair.pos[0], pair.pos[1]] : forward;
-    }
-    curve.handles[index] = [avg[0], avg[1]];
-  } else {
-    curve.handles[index] = {
-      locked: false,
-      pos: [pair.pos[0], pair.pos[1]],
-      neg: [pair.neg[0], pair.neg[1]],
-    };
-  }
+  if (arm.locked !== false) removeSplineArmLock(selectedSketch, arm);
+  else lockSplineArm(selectedSketch, curve, index);
   if (!refresh) return;
   rebuildSketchLines();
+  syncDesignSketchModel();
   layoutDesignSketch();
 }
 
@@ -8036,27 +8409,38 @@ function deleteSplineNodes(nodes) {
     const curve = curves[i];
     const drop = grouped.get(curve.id);
     if (!drop || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
+    refreshSplineHandleCache(selectedSketch, curve);
     const pointIds = [];
     const handles = [];
+    const arms = [];
     let removed = 0;
     curve.pointIds.forEach((id, index) => {
       if (drop.has(index)) {
         removed += 1;
         if (id) removedIds.push(id);
+        const arm = curve.arms && curve.arms[index];
+        if (arm) {
+          if (arm.pos) removedIds.push(arm.pos);
+          if (arm.neg) removedIds.push(arm.neg);
+          dropSplineArm(selectedSketch, arm);
+        }
         return;
       }
       pointIds.push(id);
       handles.push(copyHandle(curve.handles && curve.handles[index]));
+      if (curve.arms && curve.arms[index]) arms.push(curve.arms[index]);
     });
     if (!removed) continue;
     changed = true;
     if (pointIds.length < 2 || (curve.closed && pointIds.length < 3)) {
       for (const id of pointIds) if (id) removedIds.push(id);
+      dropSplineArms(selectedSketch, curve);
       curves.splice(i, 1);
       continue;
     }
     curve.pointIds = pointIds;
     curve.handles = handles;
+    curve.arms = arms;
     curve.closed = !!curve.closed && pointIds.length >= 3;
   }
   const unused = pointsUnusedByLines(removedIds);
@@ -8076,6 +8460,24 @@ function splineMenuTargets(curve, index) {
   if (!splineSelectionHas(curve.id, index)) splineSelection = [{ curveId: curve.id, index }];
   paintSplineSelection();
   return liveSplineSelection().slice();
+}
+
+function openSplineHandleMenu(event, el) {
+  if (!sketchEditActive() || splineDraft) return;
+  const curve = (selectedSketch.curves || []).find((item) => item.id === el.dataset.curveId);
+  if (!curve) return;
+  const index = Number(el.dataset.index);
+  const pointId = el.dataset.pointId;
+  if (!pointId || !splineKnotAt(selectedSketch, curve, index)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeMenu();
+  appendSketchPointRelations([pointId], pointId);
+  menu.append(document.createElement("hr"));
+  menu.append(menuItem("Tangent lock", () => {
+    toggleSplineTangentLock(curve, index);
+  }, null, splineNodeLocked(curve, index) ? "✓" : ""));
+  placeMenu(event.clientX, event.clientY);
 }
 
 function openSplineNodeMenu(event, el) {
@@ -8219,7 +8621,10 @@ function paintImageHandleSelection() {
 // which is linear. Concentric is the same match on both axes for two
 // centres. Tangent is the gap from a centre to a line, or the gap between
 // two centres, set against the radii. Normal is the centre's gap to a line,
-// the same signed distance as a point on that line. Fix stores the point's
+// the same signed distance as a point on that line. Collinear puts each
+// end of one line on the other line, the same signed distance twice, so
+// the two segments share one infinite line. A shared end is already on
+// that line and drops out. Fix stores the point's
 // coordinates and locks both axes there. The same
 // Levenberg-Marquardt loop drives every residual to zero. The origin is the
 // sketch point (0, 0).
@@ -8396,6 +8801,7 @@ function relationPointRefs(relation) {
   if (relation.type === "concentric") return [relation.a, relation.b];
   if (relation.type === "tangent") return [relation.a, relation.b, relation.c, relation.d];
   if (relation.type === "normal") return [relation.a, relation.b, relation.center];
+  if (relation.type === "collinear") return [relation.a, relation.b, relation.c, relation.d];
   if (relation.type === "fixed") return [relation.point];
   if (relation.type === "radius") return [relation.center, relation.start, relation.end];
   if (relation.type === "line") {
@@ -8907,6 +9313,57 @@ function normalRefsOk(a, b, center) {
   return !!(a && b && center && a !== b);
 }
 
+function collinearRefsOk(a, b, c, d) {
+  if (!a || !b || !c || !d || a === b || c === d) return false;
+  return angleSegmentKey(a, b) !== angleSegmentKey(c, d);
+}
+
+function findSketchCollinear(sketch, a, b, c, d) {
+  const left = angleSegmentKey(a, b);
+  const right = angleSegmentKey(c, d);
+  return (sketch.relations || []).find((relation) => {
+    if (!relation || relation.type !== "collinear") return false;
+    const first = angleSegmentKey(relation.a, relation.b);
+    const second = angleSegmentKey(relation.c, relation.d);
+    return (first === left && second === right) || (first === right && second === left);
+  }) || null;
+}
+
+// The longer segment is the host line. Each free end of the other segment
+// then has a signed gap to that line. A shared end is already on the host.
+function collinearHost(relation, at) {
+  const A = at(relation.a);
+  const B = at(relation.b);
+  const C = at(relation.c);
+  const D = at(relation.d);
+  if (!A || !B || !C || !D) return null;
+  const lab = Math.hypot(B[0] - A[0], B[1] - A[1]);
+  const lcd = Math.hypot(D[0] - C[0], D[1] - C[1]);
+  if (lab < 1e-8 && lcd < 1e-8) return null;
+  if (lcd > lab) return { through: relation.c, toward: relation.d, guests: [relation.a, relation.b] };
+  return { through: relation.a, toward: relation.b, guests: [relation.c, relation.d] };
+}
+
+function eachCollinearGap(relation, at, visit) {
+  const host = collinearHost(relation, at);
+  if (!host) return false;
+  const seen = new Set([host.through, host.toward]);
+  let wrote = false;
+  for (const guest of host.guests) {
+    if (!guest || seen.has(guest)) continue;
+    seen.add(guest);
+    const point = at(guest);
+    const through = at(host.through);
+    const toward = at(host.toward);
+    if (!point || !through || !toward) continue;
+    const info = lineGap(point, through, toward);
+    if (!info) continue;
+    visit(guest, host.through, host.toward, info);
+    wrote = true;
+  }
+  return wrote;
+}
+
 function circleTangentTarget(radiusA, radiusB, internal) {
   return internal ? Math.abs(radiusA - radiusB) : radiusA + radiusB;
 }
@@ -9097,6 +9554,16 @@ function writeNormalResidual(relation, at, add) {
   return info.gap;
 }
 
+function writeLineGapResidual(guest, through, toward, info, add) {
+  add(guest, 0, info.nx);
+  add(guest, 1, info.ny);
+  add(through, 0, info.through[0]);
+  add(through, 1, info.through[1]);
+  add(toward, 0, info.toward[0]);
+  add(toward, 1, info.toward[1]);
+  return info.gap;
+}
+
 function warmConcentricRelation(relation, at, dragged, writable, write, follow) {
   const A = at(relation.a);
   const B = at(relation.b);
@@ -9192,6 +9659,27 @@ function warmNormalRelation(relation, at, dragged, writable, write, follow) {
   if (centerDrag && !lineDrag && writable(relation.a) && writable(relation.b) && !dragged(relation.a) && !dragged(relation.b)) {
     write(relation.a, A[0] + info.nx * info.gap, A[1] + info.ny * info.gap);
     write(relation.b, B[0] + info.nx * info.gap, B[1] + info.ny * info.gap);
+  }
+}
+
+function warmCollinearRelation(relation, at, dragged, writable, write, follow) {
+  const host = collinearHost(relation, at);
+  if (!host) return;
+  const hostDrag = dragged(host.through) || dragged(host.toward);
+  const seen = new Set([host.through, host.toward]);
+  for (const guest of host.guests) {
+    if (!guest || seen.has(guest)) continue;
+    seen.add(guest);
+    if (dragged(guest) || !writable(guest) || hostDrag) continue;
+    const point = at(guest);
+    const through = at(host.through);
+    const toward = at(host.toward);
+    if (!point || !through || !toward) continue;
+    const info = lineGap(point, through, toward);
+    if (!info || Math.abs(info.gap) < 1e-8) continue;
+    const next = [point[0] - info.nx * info.gap, point[1] - info.ny * info.gap];
+    write(guest, next[0], next[1]);
+    follow(guest, point, next, new Set([host.through, host.toward]));
   }
 }
 
@@ -9344,6 +9832,53 @@ function relaxNormalRelation(relation, read, write, weight, dragged, follow) {
   }
 }
 
+function relaxCollinearRelation(relation, read, write, weight, dragged, follow) {
+  const host = collinearHost(relation, read);
+  if (!host) return;
+  const seen = new Set([host.through, host.toward]);
+  for (const guest of host.guests) {
+    if (!guest || seen.has(guest)) continue;
+    seen.add(guest);
+    const point = read(guest);
+    const through = read(host.through);
+    const toward = read(host.toward);
+    if (!point || !through || !toward) continue;
+    const info = lineGap(point, through, toward);
+    if (!info || Math.abs(info.gap) < 1e-9) continue;
+    const guestDrag = dragged(guest);
+    const aDrag = dragged(host.through);
+    const bDrag = dragged(host.toward);
+    const wg = guestDrag ? 0 : weight(guest);
+    const wa = aDrag ? 0 : weight(host.through);
+    const wb = bDrag ? 0 : weight(host.toward);
+    if (wg > 0 && wa === 0 && wb === 0) {
+      const next = [point[0] - info.nx * info.gap, point[1] - info.ny * info.gap];
+      write(guest, next[0], next[1]);
+      follow(guest, point, next, new Set([host.through, host.toward]));
+      continue;
+    }
+    if (wg === 0 && wa > 0 && wb > 0) {
+      write(host.through, through[0] + info.nx * info.gap, through[1] + info.ny * info.gap);
+      write(host.toward, toward[0] + info.nx * info.gap, toward[1] + info.ny * info.gap);
+      continue;
+    }
+    const lineFree = wa > 0 && wb > 0;
+    const sum = wg + (lineFree ? 1 : 0);
+    if (sum === 0) continue;
+    if (wg > 0) {
+      const share = wg / sum;
+      const next = [point[0] - info.nx * info.gap * share, point[1] - info.ny * info.gap * share];
+      write(guest, next[0], next[1]);
+      follow(guest, point, next, new Set([host.through, host.toward]));
+    }
+    if (lineFree) {
+      const share = 1 / sum;
+      write(host.through, through[0] + info.nx * info.gap * share, through[1] + info.ny * info.gap * share);
+      write(host.toward, toward[0] + info.nx * info.gap * share, toward[1] + info.ny * info.gap * share);
+    }
+  }
+}
+
 function activeSketchRelations(sketch) {
   const list = [];
   for (const relation of sketch.relations || []) {
@@ -9378,6 +9913,8 @@ function activeSketchRelations(sketch) {
       } else if (!circleTangentRefsOk(relation.a, relation.b, relation.c, relation.d)) continue;
     } else if (relation.type === "normal") {
       if (!normalRefsOk(relation.a, relation.b, relation.center)) continue;
+    } else if (relation.type === "collinear") {
+      if (!collinearRefsOk(relation.a, relation.b, relation.c, relation.d)) continue;
     } else if (relation.type === "fixed") {
       if (!fixedRefsOk(relation.point) || !fixedAt(relation)) continue;
     } else {
@@ -9554,6 +10091,15 @@ function sketchConstraintStatuses(sketch) {
         const residual = writeNormalResidual(relation, atOf, (ref, axis, value) => add(row, ref, axis, value));
         if (residual == null) continue;
         consider(row, residual, refs);
+        continue;
+      }
+      if (relation.type === "collinear") {
+        const wrote = eachCollinearGap(relation, atOf, (guest, through, toward, info) => {
+          const gapRow = new Array(n).fill(0);
+          writeLineGapResidual(guest, through, toward, info, (ref, axis, value) => add(gapRow, ref, axis, value));
+          consider(gapRow, info.gap, refs);
+        });
+        if (!wrote) consider(row, 1, refs);
         continue;
       }
       if (relation.type === "fixed") {
@@ -9830,6 +10376,10 @@ function sketchMaxHardResidual(sketch) {
     if (relation.type === "normal") {
       const residual = writeNormalResidual(relation, at, () => {});
       if (residual != null) take(residual);
+      continue;
+    }
+    if (relation.type === "collinear") {
+      eachCollinearGap(relation, at, (guest, through, toward, info) => take(info.gap));
       continue;
     }
     if (relation.type === "fixed") {
@@ -10138,6 +10688,7 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold, pol
     else if (relation.type === "tangent" && relation.line) warmLineTangentRelation(relation, anchorAt, draggedRef, writableRef, writeCoord, follow);
     else if (relation.type === "tangent") warmCircleTangentRelation(relation, anchorAt, draggedRef, writableRef, writeCoord, follow);
     else if (relation.type === "normal") warmNormalRelation(relation, anchorAt, draggedRef, writableRef, writeCoord, follow);
+    else if (relation.type === "collinear") warmCollinearRelation(relation, anchorAt, draggedRef, writableRef, writeCoord, follow);
   }
   seatFixed();
   // A drag's other points are only lightly held, so the numeric steps will
@@ -10353,6 +10904,17 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold, pol
         }
         if (relation.type === "normal") {
           relaxNormalRelation(
+            relation,
+            readAt,
+            writeAt,
+            (ref) => weightOf(ref, last),
+            (ref) => !!(preferred && preferred.has(ref)),
+            relaxFollow
+          );
+          continue;
+        }
+        if (relation.type === "collinear") {
+          relaxCollinearRelation(
             relation,
             readAt,
             writeAt,
@@ -10609,6 +11171,14 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold, pol
       );
       if (residual == null) continue;
       rows.push({ row, residual: residual * hardWeight });
+    }
+    for (const relation of relations) {
+      if (relation.type !== "collinear") continue;
+      eachCollinearGap(relation, (ref) => positionOf(ref, values), (guest, through, toward, info) => {
+        const row = new Array(n).fill(0);
+        writeLineGapResidual(guest, through, toward, info, (ref, axis, value) => addDeriv(row, ref, axis, value * hardWeight));
+        rows.push({ row, residual: info.gap * hardWeight });
+      });
     }
     for (const relation of relations) {
       if (relation.type !== "fixed") continue;
@@ -12154,12 +12724,28 @@ async function editSketchDistance(id) {
   if (result.create) rebuildTree();
 }
 
+function releaseSplineArmRelation(sketch, id) {
+  for (const curve of (sketch && sketch.curves) || []) {
+    if (!curve || !Array.isArray(curve.arms)) continue;
+    for (const arm of curve.arms) {
+      if (!arm || (arm.collinear !== id && arm.equal !== id)) continue;
+      const other = arm.collinear === id ? arm.equal : arm.collinear;
+      delete arm.collinear;
+      delete arm.equal;
+      arm.locked = false;
+      if (!other) continue;
+      sketch.relations = (sketch.relations || []).filter((relation) => relation && relation.id !== other);
+    }
+  }
+}
+
 function removeSketchRelation(id) {
   if (!selectedSketch) return;
   const list = selectedSketch.relations || [];
   if (!list.some((relation) => relation && relation.id === id)) return;
   historyNote();
   selectedSketch.relations = list.filter((relation) => relation && relation.id !== id);
+  releaseSplineArmRelation(selectedSketch, id);
   refreshSketchAfterRelation();
 }
 
@@ -12753,6 +13339,99 @@ function setSketchNormal(a, b, center) {
   refreshSketchAfterRelation();
 }
 
+function moveSketchCollinear(sketch, relation) {
+  const at = (id) => sketchEndpoint(sketch, id);
+  const host = collinearHost(relation, at);
+  if (!host) return;
+  const A = at(host.through);
+  const B = at(host.toward);
+  if (!A || !B) return;
+  const guests = host.guests.filter((id, index) => id && host.guests.indexOf(id) === index && id !== host.through && id !== host.toward);
+  const moved = [];
+  const local = (id) => localSketchRef(sketch, id);
+  const shared = guests.length === 1 ? guests[0] : null;
+  const guestPts = guests.map((id) => at(id));
+  if (guestPts.some((point) => !point)) return;
+  const u = [B[0] - A[0], B[1] - A[1]];
+  if (shared && local(shared) && guestPts[0]) {
+    const pivotId = host.guests.find((id) => id === host.through || id === host.toward);
+    const pivot = pivotId && at(pivotId);
+    const end = guestPts[0];
+    if (pivot) {
+      const v = [end[0] - pivot[0], end[1] - pivot[1]];
+      const delta = parallelDelta(u, v);
+      if (Math.abs(delta) > 1e-10) {
+        const next = rotateAround(end, pivot, delta);
+        if (moveSketchPointTo(sketch, shared, next)) moved.push(shared, ...matchCoRadius(sketch, shared));
+      }
+    }
+  } else if (guests.length === 2 && guests.every(local) && guestPts[0] && guestPts[1]) {
+    const P = guestPts[0];
+    const Q = guestPts[1];
+    const v = [Q[0] - P[0], Q[1] - P[1]];
+    const delta = parallelDelta(u, v);
+    let P2 = P;
+    let Q2 = Q;
+    if (Math.abs(delta) > 1e-10) {
+      const mid = [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2];
+      P2 = rotateAround(P, mid, delta);
+      Q2 = rotateAround(Q, mid, delta);
+    }
+    const info = lineGap(P2, A, B);
+    if (info) {
+      P2 = [P2[0] - info.nx * info.gap, P2[1] - info.ny * info.gap];
+      Q2 = [Q2[0] - info.nx * info.gap, Q2[1] - info.ny * info.gap];
+    }
+    if (moveSketchPointTo(sketch, guests[0], P2)) moved.push(guests[0], ...matchCoRadius(sketch, guests[0]));
+    if (moveSketchPointTo(sketch, guests[1], Q2)) moved.push(guests[1], ...matchCoRadius(sketch, guests[1]));
+  } else if (local(host.through) && local(host.toward)) {
+    const C = at(host.guests[0]);
+    const D = at(host.guests[1]);
+    if (C && D) {
+      const v = [D[0] - C[0], D[1] - C[1]];
+      const delta = parallelDelta(v, u);
+      let A2 = A;
+      let B2 = B;
+      if (Math.abs(delta) > 1e-10) {
+        const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+        A2 = rotateAround(A, mid, delta);
+        B2 = rotateAround(B, mid, delta);
+      }
+      const info = lineGap(A2, C, D);
+      if (info) {
+        A2 = [A2[0] - info.nx * info.gap, A2[1] - info.ny * info.gap];
+        B2 = [B2[0] - info.nx * info.gap, B2[1] - info.ny * info.gap];
+      }
+      if (moveSketchPointTo(sketch, host.through, A2)) moved.push(host.through, ...matchCoRadius(sketch, host.through));
+      if (moveSketchPointTo(sketch, host.toward, B2)) moved.push(host.toward, ...matchCoRadius(sketch, host.toward));
+    }
+  }
+  solveMovedSketch(sketch, moved);
+}
+
+function setSketchCollinear(a, b, c, d) {
+  if (!selectedSketch || !collinearRefsOk(a, b, c, d)) return;
+  if (findSketchCollinear(selectedSketch, a, b, c, d)) return;
+  historyNote();
+  if (!selectedSketch.relations) selectedSketch.relations = [];
+  const relation = { id: newId(), type: "collinear", a, b, c, d };
+  selectedSketch.relations.push(relation);
+  moveSketchCollinear(selectedSketch, relation);
+  refreshSketchAfterRelation();
+}
+
+function appendCollinearChoice(a, b, c, d) {
+  if (!selectedSketch || !collinearRefsOk(a, b, c, d)) return;
+  if (![a, b, c, d].every((id) => sketchEndpoint(selectedSketch, id))) return;
+  if (![a, b, c, d].some((id) => localSketchRef(selectedSketch, id))) return;
+  const existing = findSketchCollinear(selectedSketch, a, b, c, d);
+  if (existing) {
+    menu.append(menuItem("Remove collinear", () => removeSketchRelation(existing.id), "danger"));
+    return;
+  }
+  menu.append(menuItem("Collinear", () => setSketchCollinear(a, b, c, d)));
+}
+
 function setTangentSide(id, internal) {
   if (!selectedSketch) return;
   const relation = sketchRelationById(selectedSketch, id);
@@ -12838,6 +13517,7 @@ function syncSketchRelations() {
       && relation.type !== "concentric"
       && relation.type !== "tangent"
       && relation.type !== "normal"
+      && relation.type !== "collinear"
       && relation.type !== "fixed"
     ) continue;
     const label = svgEl("text");
@@ -12939,12 +13619,14 @@ function layoutSketchRelations() {
       el.textContent = relation.type === "equal" ? "=" : "M";
       continue;
     }
-    if (relation.type === "concentric" || relation.type === "tangent" || relation.type === "normal") {
+    if (relation.type === "concentric" || relation.type === "tangent" || relation.type === "normal" || relation.type === "collinear") {
       const place = relation.type === "concentric"
         ? concentricLabelScreen(selectedSketch, relation, axis, width, height)
         : relation.type === "tangent"
           ? tangentLabelScreen(selectedSketch, relation, axis, width, height)
-          : normalLabelScreen(selectedSketch, relation, axis, width, height);
+          : relation.type === "normal"
+            ? normalLabelScreen(selectedSketch, relation, axis, width, height)
+            : collinearLabelScreen(selectedSketch, relation, axis, width, height);
       if (!place) {
         el.setAttribute("visibility", "hidden");
         continue;
@@ -12952,7 +13634,7 @@ function layoutSketchRelations() {
       el.setAttribute("visibility", "visible");
       el.setAttribute("x", place.x.toFixed(2));
       el.setAttribute("y", place.y.toFixed(2));
-      el.textContent = relation.type === "concentric" ? "◎" : relation.type === "tangent" ? "T" : "N";
+      el.textContent = relation.type === "concentric" ? "◎" : relation.type === "tangent" ? "T" : relation.type === "normal" ? "N" : "L";
       continue;
     }
     if (relation.type === "fixed") {
@@ -13083,6 +13765,23 @@ function offsetLabelScreen(axis, origin, dir, width, height, gap) {
     ny /= span;
   }
   return { x: po.x + nx * gap, y: po.y + ny * gap };
+}
+
+function collinearLabelScreen(sketch, relation, axis, width, height) {
+  const a = sketchEndpoint(sketch, relation.a);
+  const b = sketchEndpoint(sketch, relation.b);
+  const c = sketchEndpoint(sketch, relation.c);
+  const d = sketchEndpoint(sketch, relation.d);
+  if (!a || !b || !c || !d) return null;
+  const origin = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4];
+  const host = collinearHost(relation, (id) => sketchEndpoint(sketch, id));
+  const through = host && sketchEndpoint(sketch, host.through);
+  const toward = host && sketchEndpoint(sketch, host.toward);
+  let dx = through && toward ? toward[0] - through[0] : 1;
+  let dy = through && toward ? toward[1] - through[1] : 0;
+  const len = Math.hypot(dx, dy);
+  const dir = len < 1e-6 ? [0, 1] : [-dy / len, dx / len];
+  return offsetLabelScreen(axis, origin, dir, width, height, 14);
 }
 
 function equalLabelScreen(sketch, relation, axis, width, height) {
@@ -13234,6 +13933,8 @@ function openSketchRelationMenu(event, id) {
     menu.append(menuItem("Remove tangent", () => removeSketchRelation(id), "danger"));
   } else if (relation.type === "normal") {
     menu.append(menuItem("Remove normal", () => removeSketchRelation(id), "danger"));
+  } else if (relation.type === "collinear") {
+    menu.append(menuItem("Remove collinear", () => removeSketchRelation(id), "danger"));
   } else if (relation.type === "fixed") {
     menu.append(menuItem("Remove fix", () => removeSketchRelation(id), "danger"));
   }
@@ -13579,7 +14280,10 @@ function openReferenceMenu(event, el) {
     if (lines.length === 2) {
       const first = sketchLineRecord(lines[0]);
       const second = sketchLineRecord(lines[1]);
-      if (first && second) appendEqualChoice(first.line.a, first.line.b, second.line.a, second.line.b);
+      if (first && second) {
+        appendCollinearChoice(first.line.a, first.line.b, second.line.a, second.line.b);
+        appendEqualChoice(first.line.a, first.line.b, second.line.a, second.line.b);
+      }
     } else if (lines.length === 1) appendCurveEqualChoice();
     if (menu.childElementCount) placeMenu(event.clientX, event.clientY);
     return;
@@ -13784,21 +14488,37 @@ function stripSplinePoints(sketch, drop) {
   for (let i = curves.length - 1; i >= 0; i--) {
     const curve = curves[i];
     if (!curve || curve.type !== "spline" || !Array.isArray(curve.pointIds)) continue;
-    if (!curve.pointIds.some((id) => drop.has(id))) continue;
+    const knotDrop = curve.pointIds.some((id) => drop.has(id));
+    const armDrop = (curve.arms || []).some((arm) => arm && (drop.has(arm.pos) || drop.has(arm.neg)));
+    if (!knotDrop && !armDrop) continue;
+    refreshSplineHandleCache(sketch, curve);
     const pointIds = [];
     const handles = [];
+    const arms = [];
     curve.pointIds.forEach((id, index) => {
-      if (drop.has(id)) return;
+      const arm = curve.arms && curve.arms[index];
+      if (drop.has(id)) {
+        if (arm) dropSplineArm(sketch, arm);
+        return;
+      }
       pointIds.push(id);
       handles.push(copyHandle(curve.handles && curve.handles[index]));
+      if (arm && (drop.has(arm.pos) || drop.has(arm.neg))) {
+        dropSplineArm(sketch, arm);
+        return;
+      }
+      if (arm) arms.push(arm);
     });
     if (pointIds.length < 2 || (curve.closed && pointIds.length < 3)) {
+      dropSplineArms(sketch, curve);
       curves.splice(i, 1);
       continue;
     }
     curve.pointIds = pointIds;
     curve.handles = handles;
+    curve.arms = arms.length === pointIds.length ? arms : [];
     curve.closed = !!curve.closed && pointIds.length >= 3;
+    if (curve.arms.length !== pointIds.length) markSplineArmsFromHandles(curve);
   }
 }
 
@@ -13812,6 +14532,7 @@ function pointsUnusedByLines(ids) {
   for (const curve of selectedSketch.curves || []) {
     if (!curve || curve.type !== "spline") continue;
     for (const id of curve.pointIds || []) used.add(id);
+    for (const id of splineArmPointIds(curve)) used.add(id);
   }
   for (const arc of selectedSketch.arcs || []) {
     if (!arc) continue;
@@ -13899,6 +14620,7 @@ function openSketchLineMenu(event, el) {
     const before = menu.childElementCount;
     if (first && second) {
       appendAngleChoice(first.line.a, first.line.b, second.line.a, second.line.b);
+      appendCollinearChoice(first.line.a, first.line.b, second.line.a, second.line.b);
       appendEqualChoice(first.line.a, first.line.b, second.line.a, second.line.b);
       appendFixedChoice([first.line.a, first.line.b, second.line.a, second.line.b]);
     }
@@ -14198,13 +14920,38 @@ function readSpline(record, points) {
     handles[0] = readOffset(record.startOffset);
     handles[handles.length - 1] = readOffset(record.endOffset);
   }
-  return {
+  const arms = [];
+  if (Array.isArray(record.arms) && record.arms.length === pointIds.length) {
+    for (let i = 0; i < pointIds.length; i++) {
+      const raw = record.arms[i];
+      const pos = raw && typeof raw.pos === "string" ? raw.pos : "";
+      const neg = raw && typeof raw.neg === "string" ? raw.neg : "";
+      if (!pos || !neg || !known.has(pos) || !known.has(neg)) {
+        arms.length = 0;
+        break;
+      }
+      arms.push({
+        knot: pointIds[i],
+        pos,
+        neg,
+        posLine: typeof raw.posLine === "string" ? raw.posLine : "",
+        negLine: typeof raw.negLine === "string" ? raw.negLine : "",
+        collinear: typeof raw.collinear === "string" ? raw.collinear : "",
+        equal: typeof raw.equal === "string" ? raw.equal : "",
+        locked: raw.locked !== false,
+      });
+    }
+  }
+  const curve = {
     id: typeof record.id === "string" && record.id ? record.id : newId(),
     type: "spline",
     pointIds,
     closed: closed && pointIds.length >= 3,
     handles,
   };
+  if (arms.length === pointIds.length) curve.arms = arms;
+  else markSplineArmsFromHandles(curve);
+  return curve;
 }
 
 function readSketchPoints(list) {
@@ -14325,6 +15072,14 @@ function readSketchRelations(list, points) {
       if (!normalRefsOk(a, b, center)) continue;
       if (![a, b, center].every(anyRef) || ![a, b, center].some(local)) continue;
       relation = { type: "normal", a, b, center };
+    } else if (record.type === "collinear") {
+      const a = typeof record.a === "string" ? record.a : "";
+      const b = typeof record.b === "string" ? record.b : "";
+      const c = typeof record.c === "string" ? record.c : "";
+      const d = typeof record.d === "string" ? record.d : "";
+      if (!collinearRefsOk(a, b, c, d)) continue;
+      if (![a, b, c, d].every(anyRef) || ![a, b, c, d].some(local)) continue;
+      relation = { type: "collinear", a, b, c, d };
     } else if (record.type === "fixed") {
       const point = typeof record.point === "string" ? record.point : "";
       const at = readOffset(record.at);
@@ -14591,6 +15346,18 @@ function packSketchRelations(relations) {
       });
       continue;
     }
+    if (relation.type === "collinear") {
+      if (!collinearRefsOk(relation.a, relation.b, relation.c, relation.d)) continue;
+      packed.push({
+        id: relation.id,
+        type: "collinear",
+        a: relation.a,
+        b: relation.b,
+        c: relation.c,
+        d: relation.d,
+      });
+      continue;
+    }
     if (relation.type === "fixed") {
       const at = fixedAt(relation);
       if (!fixedRefsOk(relation.point) || !at) continue;
@@ -14728,6 +15495,7 @@ function packSketchPoints(points) {
 }
 
 function packSketch(sketch) {
+  ensureSketchSplineArms(sketch);
   const packed = {
     ...(sketch.extras || {}),
     id: sketch.id,
@@ -14894,6 +15662,20 @@ function packSpline(curve) {
   };
   const handles = (curve.handles || []).map((record) => packHandle(record));
   if (handles.some((record) => record)) packed.handles = handles;
+  if (Array.isArray(curve.arms) && curve.arms.length === curve.pointIds.length) {
+    packed.arms = curve.arms.map((arm) => {
+      const packedArm = {
+        pos: arm.pos,
+        neg: arm.neg,
+        posLine: arm.posLine,
+        negLine: arm.negLine,
+        locked: arm.locked !== false,
+      };
+      if (arm.collinear) packedArm.collinear = arm.collinear;
+      if (arm.equal) packedArm.equal = arm.equal;
+      return packedArm;
+    });
+  }
   return packed;
 }
 
@@ -16034,7 +16816,7 @@ function sketchClientDistance(sketch, event) {
     }
   };
   for (const curve of sketch.curves || []) {
-    if (curve.type === "spline") consider(sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
+    if (curve.type === "spline") consider(sampleSplineCurve(splineCoords(sketch, curve), curve.closed, sampleSplineHandles(sketch, curve)));
   }
   for (const line of sketch.lines || []) consider(sketchLineEnds(sketch, line));
   for (const arc of sketch.arcs || []) consider(sketchArcSamples(sketch, arc));
@@ -16147,7 +16929,7 @@ function sketchHitsMarquee(sketch, rect, host) {
   const height = viewport.clientHeight;
   for (const curve of sketch.curves || []) {
     const samples = curve.type === "spline"
-      ? sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles)
+      ? sampleSplineCurve(splineCoords(sketch, curve), curve.closed, sampleSplineHandles(sketch, curve))
       : null;
     if (!samples) continue;
     for (const sample of samples) {
@@ -18565,6 +19347,7 @@ function applySketchesHistory(list) {
   }
   pruneUnresolvedSketchRelations();
   pruneVariableBindings();
+  for (const sketch of sketches) ensureSketchSplineArms(sketch);
 }
 
 function assignSketchImage(mesh, sketch, image) {
@@ -18906,6 +19689,7 @@ function installSketches(list) {
   }
   pruneUnresolvedSketchRelations();
   pruneVariableBindings();
+  for (const sketch of sketches) ensureSketchSplineArms(sketch);
   syncBoundDimensions(true);
   syncSketchChrome();
   designInstall -= 1;
@@ -19513,7 +20297,7 @@ function openProject() {
 }
 
 function openProjectPathPrompt() {
-  const entered = window.prompt("Project path in this folder", projectPath || "projects/santaFace.json");
+  const entered = window.prompt("Project path in this folder", projectPath || "projects/cube.json");
   if (entered == null) return;
   const path = entered.trim();
   if (!path) return;
@@ -19642,7 +20426,7 @@ function sketchTileSegments(sketch) {
   for (const curve of sketch.curves || []) {
     if (!curve) continue;
     if (curve.type === "spline") {
-      const samples = sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles);
+      const samples = sampleSplineCurve(splineCoords(sketch, curve), curve.closed, sampleSplineHandles(sketch, curve));
       for (let i = 0; i < samples.length - 1; i++) add(samples[i], samples[i + 1]);
     }
   }

@@ -16,13 +16,13 @@ python serve.py
 Open in the Cursor browser:
 
 ```
-http://127.0.0.1:5501/?project=projects/santaFace.json
+http://127.0.0.1:5501/?project=projects/cube.json
 ```
 
 A path inside this folder works the same way when it is absolute. From the page:
 
 ```js
-await talkingHead.open("projects/santaFace.json")
+await talkingHead.open("projects/cube.json")
 await talkingHead.save()
 await talkingHead.save("projects/other.json")
 ```

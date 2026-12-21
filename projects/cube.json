@@ -1,0 +1,40 @@
+{
+  "format": "talking-head",
+  "version": 1,
+  "parts": {
+    "units": "mm",
+    "parts": []
+  },
+  "sketches": [
+    {
+      "id": "cube-sketch",
+      "name": "Square",
+      "plane": "z",
+      "curves": [
+        {
+          "type": "rectangle",
+          "mode": "center",
+          "points": [[0, 0], [10, 10]]
+        }
+      ],
+      "hidden": true
+    }
+  ],
+  "features": [
+    {
+      "id": "cube-extrude",
+      "name": "Cube",
+      "type": "extrude",
+      "sketchId": "cube-sketch",
+      "end": "blind",
+      "depth": 20,
+      "operation": "new"
+    }
+  ],
+  "order": [
+    { "kind": "sketch", "id": "cube-sketch" },
+    { "kind": "feature", "id": "cube-extrude" }
+  ],
+  "objects": [],
+  "parameters": {}
+}
