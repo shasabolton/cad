@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { ADDITION, SUBTRACTION, INTERSECTION, Brush, Evaluator } from "three-bvh-csg";
 import { buildJpegPdf, canvasToJpeg, closedLoopsFromSegments, paintImageTile } from "./tile-pdf.js";
 
 const status = document.getElementById("status");
@@ -9,6 +11,7 @@ const viewport = document.getElementById("view");
 const tabButtons = [...document.querySelectorAll("#tabs button")];
 const addSketchButton = document.getElementById("add-sketch");
 const extrudeButton = document.getElementById("extrude-tool");
+const planeButton = document.getElementById("plane-tool");
 const variableButton = document.getElementById("variable-tool");
 const imageFileInput = document.getElementById("image-file");
 const fileMenuButton = document.getElementById("file-menu");
@@ -25,9 +28,14 @@ const treeBody = document.getElementById("tree-body");
 const sketchOverlay = document.getElementById("sketch-overlay");
 const sketchToolbar = document.getElementById("sketch-toolbar");
 const sketchToolbarName = document.getElementById("sketch-toolbar-name");
+const sketchConfirm = document.getElementById("sketch-confirm");
+const sketchConfirmName = document.getElementById("sketch-confirm-name");
+const sketchSaveButton = document.getElementById("sketch-save");
+const sketchCancelButton = document.getElementById("sketch-cancel");
 const pointButton = document.getElementById("point-tool");
 const pointHint = document.getElementById("point-hint");
 const lineButton = document.getElementById("line-tool");
+const constructionButton = document.getElementById("construction-tool");
 const lineHint = document.getElementById("line-hint");
 const circleButton = document.getElementById("circle-tool");
 const circleHint = document.getElementById("circle-hint");
@@ -36,7 +44,8 @@ const arcHint = document.getElementById("arc-hint");
 const splineButton = document.getElementById("spline-tool");
 const splineHint = document.getElementById("spline-hint");
 const rectButton = document.getElementById("rect-tool");
-const rectModeSelect = document.getElementById("rect-mode");
+const rectMoreButton = document.getElementById("rect-tool-more");
+const rectMenu = document.getElementById("rect-menu");
 const rectHint = document.getElementById("rect-hint");
 const imageButton = document.getElementById("image-tool");
 const imageHint = document.getElementById("image-hint");
@@ -54,14 +63,63 @@ const pdfNote = document.getElementById("pdf-note");
 const pdfGoButton = document.getElementById("pdf-go");
 const extrudePrompt = document.getElementById("extrude-prompt");
 const extrudePromptText = document.getElementById("extrude-prompt-text");
+const extrudeOperationSelect = document.getElementById("extrude-operation");
 const extrudeEndSelect = document.getElementById("extrude-end");
 const extrudeDepthLabel = document.getElementById("extrude-depth-label");
 const extrudeDepthInput = document.getElementById("extrude-depth");
 const extrudeTargetNote = document.getElementById("extrude-target");
+const extrudeOffsetLabel = document.getElementById("extrude-offset-label");
+const extrudeOffsetInput = document.getElementById("extrude-offset");
+const extrudeOffsetReverseInput = document.getElementById("extrude-offset-reverse");
+const extrudeOffsetReverseLabel = document.getElementById("extrude-offset-reverse-label");
+const extrudeStartOffsetInput = document.getElementById("extrude-start-offset");
+const extrudeStartReverseInput = document.getElementById("extrude-start-reverse");
 const extrudeReverseInput = document.getElementById("extrude-reverse");
 const extrudeReverseLabel = document.getElementById("extrude-reverse-label");
 const extrudeNote = document.getElementById("extrude-note");
 const extrudeGoButton = document.getElementById("extrude-go");
+const planePrompt = document.getElementById("plane-prompt");
+const planePromptText = document.getElementById("plane-prompt-text");
+const planeMethodSelect = document.getElementById("plane-method");
+const planeTargetNote = document.getElementById("plane-target");
+const planeOffsetLabel = document.getElementById("plane-offset-label");
+const planeOffsetInput = document.getElementById("plane-offset");
+const planeOffsetReverseInput = document.getElementById("plane-offset-reverse");
+const planeOffsetReverseLabel = document.getElementById("plane-offset-reverse-label");
+const planeAngleLabel = document.getElementById("plane-angle-label");
+const planeAngleInput = document.getElementById("plane-angle");
+const planeAngleReverseInput = document.getElementById("plane-angle-reverse");
+const planeAngleReverseLabel = document.getElementById("plane-angle-reverse-label");
+const planeNote = document.getElementById("plane-note");
+const planeGoButton = document.getElementById("plane-go");
+
+const THEME_STORAGE_KEY = "talkingHeadTheme";
+const THEME_COLORS = {
+  light: {
+    bg: "#e1e3e5",
+    panel: "#e7e9eb",
+    ink: "#110e09",
+    origin: "#15120b",
+    idle: "#656a72",
+    sheet: "#d5d7db",
+  },
+  dark: {
+    bg: "#1a1c1e",
+    panel: "#141618",
+    ink: "#f6f3ee",
+    origin: "#f4f1ea",
+    idle: "#8d929a",
+    sheet: "#24262a",
+  },
+};
+
+function themeName() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function themeColors() {
+  return THEME_COLORS[themeName()];
+}
 
 function setSketchOverlayHidden(hidden) {
   sketchOverlay.toggleAttribute("hidden", hidden);
@@ -79,7 +137,7 @@ const sketchPlane = new THREE.Plane();
 const sketchHit = new THREE.Vector3();
 
 const HINTS = {
-  "3d": ["Right drag rotates", "Right-click a part, image, plane, feature, or the origin for options", "Scroll zooms", "Wheel drag pans", "Click a part or feature to select it", "Double-click a feature to edit it", "Click an image to move, scale, or rotate it. Shift snaps a right angle", "Click a plane or the origin to select it", "Drag a box to select. Shift adds, Alt removes", "Ctrl+Z undoes, Ctrl+Shift+Z redoes"],
+  "3d": ["Right drag rotates", "Right-click a part, image, plane, feature, or the origin for options", "Scroll zooms", "Wheel drag pans", "Click a part, feature, edge, vertex, or face plane to select it", "Double-click a feature to edit it", "Click an image to move, scale, or rotate it. Shift snaps a right angle", "Click a plane, a feature face, a construction plane, or the origin to select it", "Drag a box to select. Shift adds, Alt removes", "Ctrl+Z undoes, Ctrl+Shift+Z redoes"],
   sheet: ["Laid flat on one plane", "Right drag rotates", "Right-click a part for options", "Scroll zooms", "Wheel drag pans", "Click a part to name it", "Drag a box to select. Shift adds, Alt removes", "Ctrl+Z undoes, Ctrl+Shift+Z redoes"],
   svg: ["True SVG of the parts sheet", "Drag pans", "Scroll zooms", "Click a part to show its anchor points", "Right-click for export and update"],
 };
@@ -101,7 +159,7 @@ let svgFitted = false;
 let selectedSvgId = null;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color("#1a1c1e");
+scene.background = new THREE.Color(themeColors().bg);
 
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 5000);
 const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
@@ -167,10 +225,11 @@ orientationRenderer.setClearColor(0x000000, 0);
 const orientationScene = new THREE.Scene();
 const orientationCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
 const orientationOffset = new THREE.Vector3();
-orientationScene.add(new THREE.Mesh(
+const orientationCore = new THREE.Mesh(
   new THREE.BoxGeometry(0.98, 0.98, 0.98),
-  new THREE.MeshBasicMaterial({ color: "#141618" })
-));
+  new THREE.MeshBasicMaterial({ color: themeColors().panel })
+);
+orientationScene.add(orientationCore);
 
 function orientationFaceTexture(label, background, ink) {
   const canvas = document.createElement("canvas");
@@ -280,12 +339,22 @@ camera.add(fill);
 camera.add(fill.target);
 fill.target.position.set(0, 0, -1);
 
-const ROLE_COLOR = {
-  face: "#e4b08a",
-  wall: "#c9a56a",
-  mechanism: "#8fbf9f",
-};
+const OBJECT_COLORS = [
+  "#b7c3c8",
+  "#c4bdb0",
+  "#b5c0b4",
+  "#c3b6b4",
+  "#b4bcc6",
+  "#c2c0b2",
+  "#b8c2be",
+  "#c0b8c2",
+  "#bcc4b0",
+  "#c4bbb6",
+  "#b3c0c4",
+  "#c1bdb8",
+];
 const SELECTED = new THREE.Color("#ff4d2e");
+const PART_EDGE_MATERIAL = new THREE.LineBasicMaterial({ color: "#111111" });
 
 const partsGroup = new THREE.Group();
 scene.add(partsGroup);
@@ -296,7 +365,7 @@ labels.visible = false;
 scene.add(labels);
 const sheetPad = new THREE.Mesh(
   new THREE.PlaneGeometry(1, 1),
-  new THREE.MeshStandardMaterial({ color: "#24262a", roughness: 1, metalness: 0 })
+  new THREE.MeshStandardMaterial({ color: themeColors().sheet, roughness: 1, metalness: 0 })
 );
 sheetPad.position.z = -0.8;
 sheetPad.visible = false;
@@ -309,6 +378,9 @@ let selectedImage = null;
 let selectedPlane = null;
 let selectedOrigin = false;
 let selectedSketch = null;
+let sketchEditing = false;
+let sketchSession = null;
+let originHidden = false;
 let objectSelection = [];
 let objectSketchPick = "";
 let sketchNodeSelection = [];
@@ -316,17 +388,30 @@ let sketchArm = false;
 const sketches = [];
 const features = [];
 const designOrder = [];
+let designInstall = 0;
+const topology = {
+  ready: false,
+  vertices: new Map(),
+  edges: new Map(),
+};
+let selectedTopology = null;
+let hoverTopology = null;
+const topologyGroup = new THREE.Group();
+topologyGroup.name = "topology";
+scene.add(topologyGroup);
 const extrudePreview = new THREE.Group();
 extrudePreview.name = "extrude-preview";
 scene.add(extrudePreview);
 let selectedFeature = null;
 let extrudeSession = null;
+let planeSession = null;
 let featureRebuildLock = 0;
 let pointTool = false;
 let pointSelection = [];
 let pointDrag = null;
 let pointHover = null;
 let lineTool = false;
+let constructionDraw = false;
 let circleTool = false;
 let arcTool = false;
 let lineSelection = [];
@@ -376,11 +461,18 @@ let edgeAnchor = null;
 const edgeMaps = new Map();
 const splinePoint = new THREE.Vector3();
 const splineFrames = new Map();
+const planeLocal = new THREE.Vector3();
 const sketchLineMaterial = new THREE.LineBasicMaterial({ color: "#4da3ff" });
-const sketchLineDefinedMaterial = new THREE.LineBasicMaterial({ color: "#f6f3ee" });
+const sketchLineDefinedMaterial = new THREE.LineBasicMaterial({ color: themeColors().ink });
 const sketchLineOverMaterial = new THREE.LineBasicMaterial({ color: "#ff3b30" });
 const sketchLineSelectedMaterial = new THREE.LineBasicMaterial({ color: "#ff4d2e" });
-const sketchLineIdleMaterial = new THREE.LineBasicMaterial({ color: "#8d929a" });
+const sketchLineIdleMaterial = new THREE.LineBasicMaterial({ color: themeColors().idle });
+const sketchDash = { dashSize: 2.2, gapSize: 1.5 };
+const sketchLineDashedMaterial = new THREE.LineDashedMaterial({ color: "#4da3ff", ...sketchDash });
+const sketchLineDashedDefinedMaterial = new THREE.LineDashedMaterial({ color: themeColors().ink, ...sketchDash });
+const sketchLineDashedOverMaterial = new THREE.LineDashedMaterial({ color: "#ff3b30", ...sketchDash });
+const sketchLineDashedSelectedMaterial = new THREE.LineDashedMaterial({ color: "#ff4d2e", ...sketchDash });
+const sketchLineDashedIdleMaterial = new THREE.LineDashedMaterial({ color: themeColors().idle, ...sketchDash });
 const sketchPointTexture = (() => {
   const canvas = document.createElement("canvas");
   canvas.width = 32;
@@ -412,10 +504,10 @@ const sketchPointSelectedMaterial = new THREE.PointsMaterial({
 });
 const sketchStatusColors = {
   under: new THREE.Color("#4da3ff"),
-  full: new THREE.Color("#f6f3ee"),
+  full: new THREE.Color(themeColors().ink),
   over: new THREE.Color("#ff3b30"),
 };
-const sketchIdleColor = new THREE.Color("#8d929a");
+const sketchIdleColor = new THREE.Color(themeColors().idle);
 
 function sketchStatusColor(status) {
   return sketchStatusColors[status] || sketchStatusColors.under;
@@ -479,8 +571,15 @@ const datumPlanes = DATUM_SPECS.map((spec) => {
   mesh.add(edge);
   mesh.userData.edge = edge;
   planesGroup.add(mesh);
+  mesh.userData.origin = new THREE.Vector3();
+  mesh.userData.xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
+  mesh.userData.yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
+  mesh.userData.normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
   return mesh;
 });
+const featurePlanes = [];
+const constructionPlanes = [];
+let planePreview = null;
 fitDatumPlanes();
 
 // The origin is a datum, like the planes. It is not stored in a project file,
@@ -518,7 +617,7 @@ const originAxes = [
 const originPoint = new THREE.Points(
   new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3)),
   new THREE.PointsMaterial({
-    color: "#f4f1ea",
+    color: themeColors().origin,
     map: sketchPointTexture,
     size: 9,
     sizeAttenuation: false,
@@ -589,6 +688,30 @@ function shapeFromPart(part) {
   return shape;
 }
 
+function objectColorFor(part, index) {
+  const key = String((part && (part.id || part.featureId || part.name)) || index || 0);
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return new THREE.Color(OBJECT_COLORS[(hash >>> 0) % OBJECT_COLORS.length]);
+}
+
+function attachPartEdges(mesh) {
+  if (!mesh || !mesh.geometry) return;
+  const previous = mesh.userData.edges;
+  if (previous) {
+    mesh.remove(previous);
+    if (previous.geometry) previous.geometry.dispose();
+  }
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 18), PART_EDGE_MATERIAL);
+  edges.raycast = () => {};
+  edges.renderOrder = 1;
+  mesh.userData.edges = edges;
+  mesh.add(edges);
+}
+
 function meshFromPart(part, index) {
   const shape = shapeFromPart(part);
   if (!shape) return null;
@@ -596,15 +719,18 @@ function meshFromPart(part, index) {
     depth: part.thickness,
     bevelEnabled: false,
   });
-  const color = new THREE.Color(ROLE_COLOR[part.role] || "#b0b0b0");
-  color.offsetHSL(0, 0, ((index % 5) - 2) * 0.035);
+  const color = objectColorFor(part, index);
   const material = new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.72,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.02,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
   const mesh = new THREE.Mesh(geometry, material);
+  attachPartEdges(mesh);
   const { origin, x, y, normal } = part.plane;
   const basis = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(x[0], x[1], x[2]),
@@ -622,7 +748,25 @@ function meshFromPart(part, index) {
   return mesh;
 }
 
+function meshSolidBounds(mesh) {
+  if (!mesh || !mesh.geometry) return null;
+  mesh.geometry.computeBoundingBox();
+  const box = mesh.geometry.boundingBox;
+  if (!box) return null;
+  const min = box.min.clone().applyMatrix4(mesh.userData.assemblyMatrix || mesh.matrix);
+  const max = box.max.clone().applyMatrix4(mesh.userData.assemblyMatrix || mesh.matrix);
+  const minX = Math.min(min.x, max.x);
+  const minY = Math.min(min.y, max.y);
+  return {
+    minX,
+    minY,
+    w: Math.max(Math.abs(max.x - min.x), 1e-3),
+    h: Math.max(Math.abs(max.y - min.y), 1e-3),
+  };
+}
+
 function outerBounds(part) {
+  if (!part || !Array.isArray(part.loops)) return null;
   const outer = part.loops.find((loop) => loop.kind === "outer");
   if (!outer) return null;
   let minX = Infinity;
@@ -650,7 +794,7 @@ function makeLabel(text) {
   canvas.width = width;
   canvas.height = height;
   ctx.font = font;
-  ctx.fillStyle = "#f6f3ee";
+  ctx.fillStyle = themeColors().ink;
   ctx.textBaseline = "middle";
   ctx.fillText(text, pad, height / 2);
   const texture = new THREE.CanvasTexture(canvas);
@@ -686,13 +830,13 @@ function layoutSheet() {
   const LABEL_GAP = 3.5;
   const items = [];
   for (const mesh of meshes) {
-    const bounds = outerBounds(mesh.userData.part);
+    const bounds = mesh.userData.meshSolid ? meshSolidBounds(mesh) : outerBounds(mesh.userData.part);
     if (!bounds) continue;
     const sprite = makeLabel(mesh.userData.part.name);
     sprite.userData.mesh = mesh;
     mesh.userData.label = sprite;
     labels.add(sprite);
-    items.push({ mesh, sprite, ...bounds, labelW: sprite.scale.x, labelH: sprite.scale.y });
+    items.push({ mesh, sprite, ...bounds, meshSolid: !!mesh.userData.meshSolid, labelW: sprite.scale.x, labelH: sprite.scale.y });
   }
   if (!items.length) {
     sheetPad.scale.set(1, 1, 1);
@@ -720,17 +864,19 @@ function layoutSheet() {
       rowH = 0;
     }
     const partX = x + (cw - item.w) / 2;
-    const matrix = new THREE.Matrix4().makeBasis(
-      new THREE.Vector3(1, 0, 0),
-      new THREE.Vector3(0, 1, 0),
-      new THREE.Vector3(0, 0, 1)
-    );
-    matrix.setPosition(partX - item.minX, y - item.minY, 0);
+    const matrix = item.meshSolid
+      ? (item.mesh.userData.assemblyMatrix || item.mesh.matrix).clone()
+      : new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0, 1)
+      );
+    if (!item.meshSolid) matrix.setPosition(partX - item.minX, y - item.minY, 0);
     item.mesh.userData.sheetMatrix = matrix;
     item.sprite.position.set(
       x + cw / 2,
       y + item.h + LABEL_GAP,
-      item.mesh.userData.part.thickness + 0.4
+      (Number(item.mesh.userData.part.thickness) || 0) + 0.4
     );
     x += cw + GAP;
     rowH = Math.max(rowH, ch);
@@ -825,6 +971,12 @@ function syncNameplate() {
     nameplate.textContent = "Origin";
     return;
   }
+  if (selectedTopology) {
+    const item = topologyItem(selectedTopology);
+    nameplate.hidden = !item;
+    nameplate.textContent = item ? item.label : "";
+    return;
+  }
   nameplate.hidden = true;
   nameplate.textContent = "";
 }
@@ -837,7 +989,8 @@ function setMode(next) {
   if (mode !== "svg") viewState[mode] = captureView();
   mode = next;
   planesGroup.visible = mode === "3d";
-  originGroup.visible = mode === "3d";
+  originGroup.visible = mode === "3d" && !originHidden;
+  topologyGroup.visible = mode === "3d";
   layoutOrigin();
   syncSketchChrome();
   const showSvg = mode === "svg";
@@ -929,15 +1082,13 @@ function paintObjectSelection() {
   }
   const featureKeys = new Set();
   if (selectedFeature) {
-    for (const mesh of meshes) {
-      if (mesh.userData.featureId === selectedFeature.id) featureKeys.add(mesh.userData.treeKey);
-    }
+    for (const mesh of meshesOfFeature(selectedFeature)) featureKeys.add(mesh.userData.treeKey);
   }
   for (const item of objectSelection) {
     if (item.kind !== "feature") continue;
-    for (const mesh of meshes) {
-      if (mesh.userData.featureId === item.key) featureKeys.add(mesh.userData.treeKey);
-    }
+    const feature = featureById(item.key);
+    if (!feature) continue;
+    for (const mesh of meshesOfFeature(feature)) featureKeys.add(mesh.userData.treeKey);
   }
   for (const mesh of meshes) {
     const editingThis = editingKey && mesh.userData.treeKey === editingKey;
@@ -969,7 +1120,7 @@ function rememberExclusiveSelection() {
   else if (selectedFeature) objectSelection = [{ kind: "feature", key: selectedFeature.id }];
   else if (selectedImage) objectSelection = [{ kind: "image", key: selectedImage.userData.id }];
   else if (selectedSketch) objectSelection = [{ kind: "sketch", key: selectedSketch.id }];
-  else if (selectedPlane) objectSelection = [{ kind: "plane", key: `plane:${selectedPlane.userData.axis}` }];
+  else if (selectedPlane) objectSelection = [{ kind: "plane", key: planeKey(selectedPlane.userData.axis) }];
   else if (selectedOrigin) objectSelection = [{ kind: "origin", key: ORIGIN_KEY }];
   else objectSelection = [];
   paintObjectSelection();
@@ -982,6 +1133,8 @@ function selectMesh(mesh, { reveal = true, skipSvg = false } = {}) {
     layoutHandles();
   }
   selectedFeature = null;
+  selectedTopology = null;
+  sketchEditing = false;
   clearDatumSelection();
   if (selected && selected !== mesh) {
     selected.material.color.copy(selected.userData.baseColor);
@@ -1011,7 +1164,12 @@ function selectImage(mesh) {
   selectedImage = mesh || null;
   if (mesh) {
     const sketch = sketchOfImage(mesh);
-    if (sketch) selectedSketch = sketch;
+    if (sketch) {
+      selectedSketch = sketch;
+      sketchEditing = true;
+    }
+  } else {
+    sketchEditing = false;
   }
   paintPlanes();
   paintOrigin();
@@ -1026,7 +1184,7 @@ function selectionKey() {
   if (selected) return selected.userData.treeKey;
   if (selectedFeature) return selectedFeature.id;
   if (selectedSketch) return selectedSketch.id;
-  if (selectedPlane) return `plane:${selectedPlane.userData.axis}`;
+  if (selectedPlane) return planeKey(selectedPlane.userData.axis);
   if (selectedOrigin) return ORIGIN_KEY;
   return null;
 }
@@ -1061,6 +1219,8 @@ function fitDatumPlanes() {
   }
   const size = reach * 2.2;
   for (const plane of datumPlanes) plane.scale.set(size, size, 1);
+  for (const plane of constructionPlanes) plane.scale.set(size, size, 1);
+  if (planePreview) planePreview.scale.set(size, size, 1);
 }
 
 function paintPlanes() {
@@ -1068,10 +1228,29 @@ function paintPlanes() {
   const picked = new Set(
     objectSelection.filter((item) => item.kind === "plane").map((item) => item.key)
   );
-  for (const plane of datumPlanes) {
+  for (const plane of allPlanes()) {
     const material = plane.material;
     const edge = plane.userData.edge.material;
-    if (selectedPlane === plane || picked.has(`plane:${plane.userData.axis}`)) {
+    const featurePlane = !!plane.userData.featurePlane;
+    if (featurePlane) {
+      const host = meshes.find((mesh) => mesh.userData.part && mesh.userData.part.id === plane.userData.partId);
+      const show = mode === "3d" && planesGroup.visible && host && host.visible && (
+        selectedPlane === plane
+        || picked.has(planeKey(plane.userData.axis))
+        || sketchAxis === plane.userData.axis
+        || sketchArm
+        || !!planeSession
+      );
+      plane.visible = !!show;
+      if (plane.userData.edge) plane.userData.edge.visible = !!show;
+    }
+    if (plane.userData.constructionPlane) {
+      const feature = featureById(plane.userData.planeFeatureId);
+      const show = mode === "3d" && planesGroup.visible && !(feature && (feature.hidden || itemIsRolled("feature", feature.id)));
+      plane.visible = !!show;
+      if (plane.userData.edge) plane.userData.edge.visible = !!show;
+    }
+    if (selectedPlane === plane || picked.has(planeKey(plane.userData.axis))) {
       material.opacity = 0.48;
       material.color.set("#ff4d2e");
       edge.color.set("#ff4d2e");
@@ -1080,7 +1259,7 @@ function paintPlanes() {
       material.color.copy(plane.userData.baseColor);
       edge.color.set("#4da3ff");
     } else {
-      material.opacity = 0.32;
+      material.opacity = featurePlane ? 0.22 : 0.32;
       material.color.copy(plane.userData.baseColor);
       edge.color.copy(plane.userData.baseColor);
     }
@@ -1089,8 +1268,8 @@ function paintPlanes() {
 
 function paintOrigin() {
   const datum = selectedOrigin || objectSelection.some((item) => item.kind === "origin");
-  const inSketch = sketchOriginSelected && !!selectedSketch && mode === "3d";
-  const color = datum ? "#ff4d2e" : inSketch ? "#ffb020" : "#f4f1ea";
+  const inSketch = sketchOriginSelected && sketchEditActive();
+  const color = datum ? "#ff4d2e" : inSketch ? "#ffb020" : themeColors().origin;
   originPoint.material.color.set(color);
   originPoint.material.size = datum || inSketch ? 11 : 9;
   for (const axis of originAxes) {
@@ -1102,6 +1281,7 @@ function clearDatumSelection() {
   if (!selectedPlane && !selectedSketch && !selectedOrigin && !selectedFeature) return;
   selectedPlane = null;
   selectedSketch = null;
+  sketchEditing = false;
   selectedOrigin = false;
   selectedFeature = null;
   paintPlanes();
@@ -1131,23 +1311,27 @@ function selectPlane(plane, { reveal = true } = {}) {
   selectedFeature = null;
   if (editingKey) exitSketchEdit();
   selectedSketch = null;
+  sketchEditing = false;
   selectedOrigin = false;
   selectedPlane = plane;
+  selectedFeature = plane.userData.planeFeatureId ? featureById(plane.userData.planeFeatureId) : null;
   paintSvgSelection(null);
   rememberExclusiveSelection();
   if (mode !== "3d") setMode("3d");
-  syncTreeSelection(`plane:${plane.userData.axis}`, { reveal });
+  syncTreeSelection(selectedFeature ? selectedFeature.id : planeKey(plane.userData.axis), { reveal });
   syncNameplate();
   syncSketchChrome();
 }
 
-function selectSketch(sketch, { reveal = true } = {}) {
+function selectSketch(sketch, { reveal = true, edit = false } = {}) {
   if (!sketch) {
     selectedSketch = null;
+    sketchEditing = false;
     rememberExclusiveSelection();
     syncTreeSelection(selectionKey());
     syncNameplate();
     syncSketchChrome();
+    paintTopology();
     return;
   }
   if (selectedImage) {
@@ -1165,12 +1349,141 @@ function selectSketch(sketch, { reveal = true } = {}) {
   selectedPlane = null;
   selectedOrigin = false;
   selectedSketch = sketch;
+  sketchEditing = !!edit;
+  selectedTopology = null;
   paintSvgSelection(null);
   rememberExclusiveSelection();
   if (mode !== "3d") setMode("3d");
   syncTreeSelection(sketch.id, { reveal });
   syncNameplate();
   syncSketchChrome();
+  syncImages();
+  rebuildSketchLines();
+  paintTopology();
+  markDesignSketching();
+}
+
+function editSketch(sketch, options = {}) {
+  if (!sketch) return;
+  selectSketch(sketch, { ...options, edit: true });
+}
+
+function exitDesignSketchEdit() {
+  if (!sketchEditing) return;
+  sketchEditing = false;
+  sketchSession = null;
+  syncSketchChrome();
+  syncImages();
+  rebuildSketchLines();
+  paintTopology();
+  paintPlanes();
+  markDesignSketching();
+}
+
+function beginSketchSession() {
+  if (!sketchEditing || !selectedSketch) {
+    sketchSession = null;
+    return;
+  }
+  if (sketchSession && sketchSession.id === selectedSketch.id) return;
+  flushHistoryNote();
+  sketchSession = {
+    id: selectedSketch.id,
+    packed: structuredClone(packSketch(selectedSketch)),
+    past: historyState.past.slice(),
+    future: historyState.future.slice(),
+  };
+}
+
+function restoreSketchSession() {
+  if (!sketchSession || !selectedSketch) return;
+  const packed = sketchSession.packed;
+  const id = sketchSession.id;
+  const list = sketches.map((sketch) => (sketch.id === id ? packed : packSketch(sketch)));
+  if (!sketches.some((sketch) => sketch.id === id)) list.push(packed);
+  const generation = ++historyState.generation;
+  historySuspend();
+  try {
+    applySketchesHistory(list);
+    selectedSketch = sketches.find((sketch) => sketch.id === id) || selectedSketch;
+    if (selectedImage && !imageMeshes.some((mesh) => mesh.userData.id === selectedImage.userData.id)) {
+      selectedImage = null;
+    }
+    rebuildFeatures();
+    rebuildTree();
+    applyConsumedSketchVisibility();
+    fitDatumPlanes();
+    const restored = applySketchImages(generation);
+    if (selectedImage && !imageMeshes.includes(selectedImage)) selectedImage = null;
+    if (restored.pending.length) {
+      void finishImageLoads(restored.pending, generation, captureSelection(), restored.ids);
+    }
+  } finally {
+    historyResume();
+  }
+  historyState.past = sketchSession.past.slice();
+  historyState.future = sketchSession.future.slice();
+  historyState.before = null;
+  historyState.queued = false;
+  syncHistoryControls();
+  rebuildSketchLines();
+  syncImages();
+  paintTopology();
+}
+
+function cancelDesignSketchEdit() {
+  if (!sketchEditing) return;
+  settleHistoryGesture();
+  flushHistoryNote();
+  restoreSketchSession();
+  sketchSession = null;
+  exitDesignSketchEdit();
+}
+
+function clearSketchEditSelection() {
+  if (splineSelection.length) {
+    splineSelection = [];
+    paintSplineSelection();
+  }
+  if (pointSelection.length) {
+    pointSelection = [];
+    paintPointSelection();
+  }
+  if (lineSelection.length) {
+    lineSelection = [];
+    paintLineSelection();
+  }
+  if (arcSelection.length) {
+    arcSelection = [];
+    paintArcSelection();
+  }
+  if (sketchOriginSelected) {
+    sketchOriginSelected = false;
+    paintOrigin();
+  }
+  if (selectedImage) {
+    dropHandleDrag();
+    selectedImage = null;
+    layoutHandles();
+    rememberExclusiveSelection();
+    syncTreeSelection(selectionKey());
+    syncNameplate();
+  }
+  if (selectedTopology) selectTopology(null);
+}
+
+function lookNormalToPlane(plane) {
+  if (!plane) return false;
+  const focus = plane.userData.origin
+    ? plane.userData.origin.clone()
+    : plane.getWorldPosition(new THREE.Vector3());
+  lookNormalTo(plane, new THREE.Vector3(0, 0, 1), focus);
+  return true;
+}
+
+function lookNormalToActiveSketch() {
+  if (!selectedSketch) return false;
+  return lookNormalToPlane(planeMeshByAxis(selectedSketch.plane));
 }
 
 function selectOrigin({ reveal = true } = {}) {
@@ -1187,6 +1500,7 @@ function selectOrigin({ reveal = true } = {}) {
   selectedFeature = null;
   if (editingKey) exitSketchEdit();
   selectedSketch = null;
+  sketchEditing = false;
   selectedPlane = null;
   selectedOrigin = true;
   paintSvgSelection(null);
@@ -1216,18 +1530,21 @@ function createSketch(axis) {
     id: newId(),
     name: nextSketchName(),
     plane: axis,
+    planeFrame: storesPlaneFrame(axis) ? packPlaneAxes(livePlaneAxes(axis) || storedPlaneAxes(axis)) : null,
     points: [],
     lines: [],
     arcs: [],
     curves: [],
     relations: [],
     images: [],
+    topologyRefs: {},
     extras: {},
+    hidden: false,
   };
   sketches.push(sketch);
   rememberDesignItem("sketch", sketch.id);
   rebuildTree();
-  selectSketch(sketch);
+  editSketch(sketch);
   return sketch;
 }
 
@@ -1240,7 +1557,10 @@ function deleteSketch(sketch) {
   forgetDesignItem("sketch", sketch.id);
   const doomed = features.filter((feature) => feature.sketchId === sketch.id || featureDependsOn(feature, "sketch", sketch.id));
   for (const feature of doomed) deleteFeature(feature, { history: false, rebuild: false });
-  if (selectedSketch === sketch) selectedSketch = null;
+  if (selectedSketch === sketch) {
+    selectedSketch = null;
+    sketchEditing = false;
+  }
   objectSelection = objectSelection.filter((item) => item.kind !== "sketch" || item.key !== sketch.id);
   paintPlanes();
   rebuildFeatures();
@@ -1250,6 +1570,131 @@ function deleteSketch(sketch) {
   paintObjectSelection();
 }
 
+function askItemName(title, current) {
+  const entered = window.prompt(title, current || "");
+  if (entered == null) return "";
+  return String(entered).trim();
+}
+
+function setSketchVisible(sketch, visible) {
+  if (!sketch) return;
+  historyNote();
+  sketch.hidden = !visible;
+  if (!visible && selectedSketch === sketch && sketchEditing) exitDesignSketchEdit();
+  rebuildTree();
+  rebuildSketchLines();
+  syncImages();
+  paintTopology();
+}
+
+function renameSketch(sketch) {
+  if (!sketch) return;
+  const name = askItemName("Sketch name", sketch.name);
+  if (!name || name === sketch.name) return;
+  historyNote();
+  sketch.name = name;
+  rebuildTree();
+  syncNameplate();
+  syncSketchChrome();
+}
+
+function meshesOfFeature(feature) {
+  if (!feature) return [];
+  const ids = new Set(feature.partIds || []);
+  return meshes.filter((mesh) => {
+    if (mesh.userData.featureId === feature.id) return true;
+    const partId = mesh.userData.part && mesh.userData.part.id;
+    return !!(partId && ids.has(partId));
+  });
+}
+
+function setFeatureVisible(feature, visible) {
+  if (!feature) return;
+  historyNote();
+  feature.hidden = !visible;
+  if (isPlaneFeature(feature)) {
+    rebuildConstructionPlanes();
+    paintPlanes();
+    rebuildTree();
+    return;
+  }
+  if (solidOperation(feature) !== "new") {
+    rebuildFeatures();
+    rebuildTree();
+    return;
+  }
+  for (const mesh of meshesOfFeature(feature)) setPartVisible(mesh, visible);
+  rebuildTree();
+}
+
+function renameFeature(feature) {
+  if (!feature) return;
+  const name = askItemName("Feature name", feature.name);
+  if (!name || name === feature.name) return;
+  historyNote();
+  feature.name = name;
+  for (const mesh of meshesOfFeature(feature)) {
+    if (mesh.userData.part) mesh.userData.part.name = name;
+  }
+  rebuildTree();
+  syncNameplate();
+}
+
+function renamePart(mesh) {
+  if (!mesh || !mesh.userData.part) return;
+  const part = mesh.userData.part;
+  const name = askItemName("Part name", part.name || mesh.userData.treeKey);
+  if (!name || name === part.name) return;
+  historyNote();
+  part.name = name;
+  if (mesh.userData.label) {
+    labels.remove(mesh.userData.label);
+    const sprite = makeLabel(name);
+    sprite.userData.mesh = mesh;
+    mesh.userData.label = sprite;
+    labels.add(sprite);
+  }
+  rebuildTree();
+  layoutSheet();
+  syncNameplate();
+}
+
+function deletePart(mesh) {
+  if (!mesh) return;
+  if (mesh.userData.featureId) {
+    const feature = featureById(mesh.userData.featureId);
+    if (feature) deleteFeature(feature);
+    return;
+  }
+  historyNote();
+  const part = mesh.userData.part;
+  if (mesh.userData.label) {
+    labels.remove(mesh.userData.label);
+    const material = mesh.userData.label.material;
+    if (material) {
+      if (material.map) material.map.dispose();
+      material.dispose();
+    }
+  }
+  disposePartMesh(mesh);
+  const listed = partsDocument.parts || [];
+  const index = listed.indexOf(part);
+  if (index >= 0) listed.splice(index, 1);
+  objectSelection = objectSelection.filter((item) => item.kind !== "part" || item.key !== mesh.userData.treeKey);
+  rebuildTopology();
+  rebuildTree();
+  syncNameplate();
+  paintObjectSelection();
+}
+
+function setDatumVisible(object, visible) {
+  if (!object) return;
+  object.userData.hiddenByUser = !visible;
+  object.visible = visible;
+  if (object.userData && object.userData.edge) object.userData.edge.visible = visible;
+  rebuildTree();
+}
+
 function choosePlane(axis, options) {
   if (sketchArm) {
     sketchArm = false;
@@ -1257,7 +1702,7 @@ function choosePlane(axis, options) {
     createSketch(axis);
     return;
   }
-  const plane = datumPlanes.find((item) => item.userData.axis === axis);
+  const plane = planeMeshByAxis(axis);
   if (plane) selectPlane(plane, options);
 }
 
@@ -1351,6 +1796,21 @@ function featureGlyph() {
   return svg;
 }
 
+function planeFeatureGlyph() {
+  const svg = svgEl("svg");
+  svg.setAttribute("class", "glyph feature");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = svgEl("path");
+  path.setAttribute("d", "M1.8 8 8 4.2 14.2 8 8 11.8Z");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.4");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
 function sketchGlyph() {
   const svg = svgEl("svg");
   svg.setAttribute("class", "glyph");
@@ -1430,10 +1890,12 @@ function syncTreeSelection(key, { reveal = false } = {}) {
   if (row) row.scrollIntoView({ block: "nearest" });
 }
 
-function appendDesignLeaf({ key, kind, axis, name, title, glyph, selectedKeys, bare = false, value = "", variableId = "" }) {
+function appendDesignLeaf({ key, kind, axis, name, title, glyph, selectedKeys, bare = false, value = "", variableId = "", hidden = false }) {
   const node = document.createElement("div");
   node.className = bare ? "node bare" : "node";
   if (kind === "feature") node.classList.add("feature");
+  if (hidden) node.classList.add("is-hidden");
+  if ((kind === "sketch" || kind === "feature") && itemIsRolled(kind, key)) node.classList.add("rolled");
   node.setAttribute("role", "treeitem");
   node.dataset.partId = key;
   node.dataset.kind = kind;
@@ -1464,6 +1926,21 @@ function appendDesignLeaf({ key, kind, axis, name, title, glyph, selectedKeys, b
   treeBody.append(node);
 }
 
+function appendTreeHeading(text) {
+  const heading = document.createElement("p");
+  heading.className = "heading";
+  heading.textContent = text;
+  treeBody.append(heading);
+}
+
+function appendRollbackBar() {
+  if (!rollbackRecord()) return;
+  const bar = document.createElement("div");
+  bar.className = "rollback";
+  bar.setAttribute("aria-hidden", "true");
+  treeBody.append(bar);
+}
+
 function rebuildTree() {
   const selectedKeys = selectionKeySet();
   treeBody.replaceChildren();
@@ -1473,15 +1950,17 @@ function rebuildTree() {
     name: "Origin",
     glyph: originGlyph(),
     selectedKeys,
+    hidden: originHidden,
   });
   for (const plane of datumPlanes) {
     appendDesignLeaf({
-      key: `plane:${plane.userData.axis}`,
+      key: planeKey(plane.userData.axis),
       kind: "plane",
       axis: plane.userData.axis,
       name: plane.userData.name,
       glyph: planeGlyph(plane.userData.axis),
       selectedKeys,
+      hidden: !!plane.userData.hiddenByUser,
     });
   }
   for (const variable of variableList()) {
@@ -1499,11 +1978,14 @@ function rebuildTree() {
     });
   }
   ensureDesignOrder();
+  normalizeRollback();
+  const rolled = rollbackRecord();
+  if (rolled && rolled.kind === "start") appendRollbackBar();
   for (const item of designOrder) {
     if (item.kind === "sketch") {
       const sketch = sketches.find((entry) => entry.id === item.id);
       if (!sketch) continue;
-      const host = datumPlanes.find((plane) => plane.userData.axis === sketch.plane);
+      const host = planeMeshByAxis(sketch.plane);
       appendDesignLeaf({
         key: sketch.id,
         kind: "sketch",
@@ -1512,7 +1994,9 @@ function rebuildTree() {
         glyph: sketchGlyph(),
         selectedKeys,
         bare: true,
+        hidden: !!sketch.hidden && !(sketchEditing && selectedSketch && selectedSketch.id === sketch.id),
       });
+      if (rolled && rolled.kind === "sketch" && rolled.id === sketch.id) appendRollbackBar();
       continue;
     }
     if (item.kind !== "feature") continue;
@@ -1523,16 +2007,20 @@ function rebuildTree() {
       kind: "feature",
       name: feature.name,
       title: featureTitle(feature),
-      glyph: featureGlyph(),
+      glyph: isPlaneFeature(feature) ? planeFeatureGlyph() : featureGlyph(),
       selectedKeys,
       bare: true,
+      hidden: !!feature.hidden,
     });
+    if (rolled && rolled.kind === "feature" && rolled.id === feature.id) appendRollbackBar();
   }
+  appendTreeHeading("Parts");
   if (!meshes.length) {
     const empty = document.createElement("p");
     empty.className = "empty";
     empty.textContent = "No parts";
     treeBody.append(empty);
+    markDesignSketching();
     return;
   }
   for (const mesh of meshes) {
@@ -1586,6 +2074,7 @@ function rebuildTree() {
     if (open) ensureSketchPreview(node);
     treeBody.append(node);
   }
+  markDesignSketching();
 }
 
 treeBody.addEventListener("click", (event) => {
@@ -1600,6 +2089,7 @@ treeBody.addEventListener("click", (event) => {
   }
   if (node.dataset.kind === "plane" || node.dataset.kind === "sketch" || node.dataset.kind === "origin" || node.dataset.kind === "feature" || node.dataset.kind === "part") {
     if (!event.target.closest(".label")) return;
+    if (planeSession && takePlaneSessionTreePick(node)) return;
     if (node.dataset.kind === "origin") selectOrigin({ reveal: false });
     else if (node.dataset.kind === "plane") choosePlane(node.dataset.axis, { reveal: false });
     else if (node.dataset.kind === "feature") {
@@ -1633,49 +2123,115 @@ treeBody.addEventListener("click", (event) => {
 });
 
 treeBody.addEventListener("contextmenu", (event) => {
-  const node = event.target.closest(".node[data-kind='sketch'], .node[data-kind='plane'], .node[data-kind='origin'], .node[data-kind='variable'], .node[data-kind='feature']");
-  if (!node || !treeBody.contains(node)) return;
-  if (node.dataset.kind === "feature") {
+  const node = event.target.closest(".node");
+  if (!node || !treeBody.contains(node)) {
+    if (!treeBody.contains(event.target) && event.target !== treeBody) return;
     event.preventDefault();
-    const feature = features.find((item) => item.id === node.dataset.partId);
+    menu.replaceChildren(treeRollItem("origin", ORIGIN_KEY));
+    placeMenu(event.clientX, event.clientY);
+    return;
+  }
+  event.preventDefault();
+  const kind = node.dataset.kind;
+  const key = node.dataset.partId;
+  if (kind === "feature") {
+    const feature = features.find((item) => item.id === key);
     if (!feature) return;
     selectFeature(feature, { reveal: false });
     menu.replaceChildren(
-      menuItem("Edit extrude", () => beginExtrudeEdit(feature)),
-      menuItem("Delete extrude", () => deleteFeature(feature), "danger"),
+      menuItem("Edit", () => beginFeatureEdit(feature)),
+      menuItem(feature.hidden ? "Show" : "Hide", () => setFeatureVisible(feature, !!feature.hidden)),
+      treeRollItem("feature", key),
+      menuItem("Rename", () => renameFeature(feature)),
+      menuItem("Delete", () => deleteFeature(feature), "danger"),
     );
     placeMenu(event.clientX, event.clientY);
     return;
   }
-  if (node.dataset.kind === "variable") {
-    event.preventDefault();
+  if (kind === "variable") {
     const variable = variableById(node.dataset.variableId);
     if (!variable) return;
     menu.replaceChildren(
-      menuItem("Edit value", () => editVariableValue(variable)),
+      menuItem("Edit", () => editVariableValue(variable)),
+      treeRollItem("variable", key),
       menuItem("Rename", () => renameVariable(variable)),
-      menuItem("Delete variable", () => deleteVariable(variable), "danger"),
+      menuItem("Delete", () => deleteVariable(variable), "danger"),
     );
     placeMenu(event.clientX, event.clientY);
     return;
   }
-  if (node.dataset.kind === "origin") {
-    event.preventDefault();
-    openOriginMenu(event, { reveal: false });
+  if (kind === "origin") {
+    selectOrigin({ reveal: false });
+    menu.replaceChildren(
+      menuItem("Edit", lookAtOrigin),
+      menuItem(originHidden ? "Show" : "Hide", () => {
+        originHidden = !originHidden;
+        originGroup.visible = mode === "3d" && !originHidden;
+        rebuildTree();
+      }),
+      treeRollItem("origin", key),
+    );
+    placeMenu(event.clientX, event.clientY);
     return;
   }
-  if (node.dataset.kind === "plane") {
-    event.preventDefault();
-    const plane = datumPlanes.find((item) => item.userData.axis === node.dataset.axis);
-    if (plane) openPlaneMenu(event, plane, { reveal: false });
+  if (kind === "plane") {
+    const plane = planeMeshByAxis(node.dataset.axis);
+    if (!plane) return;
+    selectPlane(plane, { reveal: false });
+    const focus = plane.userData.origin ? plane.userData.origin.clone() : plane.getWorldPosition(new THREE.Vector3());
+    const items = [
+      menuItem("Edit", () => lookNormalTo(plane, new THREE.Vector3(0, 0, 1), focus)),
+    ];
+    if (plane.userData.planeFeatureId) {
+      const feature = featureById(plane.userData.planeFeatureId);
+      if (feature) {
+        items.push(
+          menuItem("Edit", () => beginPlaneEdit(feature)),
+          menuItem(feature.hidden ? "Show" : "Hide", () => setFeatureVisible(feature, !!feature.hidden)),
+          menuItem("Rename", () => renameFeature(feature)),
+          menuItem("Delete", () => deleteFeature(feature), "danger"),
+        );
+      }
+    } else if (!plane.userData.featurePlane) {
+      items.push(menuItem(plane.visible ? "Hide" : "Show", () => setDatumVisible(plane, !plane.visible)));
+    }
+    items.push(treeRollItem("plane", key, node.dataset.axis));
+    menu.replaceChildren(...items);
+    placeMenu(event.clientX, event.clientY);
     return;
   }
-  if (sketchArm) return;
-  event.preventDefault();
-  const sketch = sketches.find((item) => item.id === node.dataset.partId);
+  if (kind === "part") {
+    const mesh = meshes.find((item) => item.userData.treeKey === key);
+    if (!mesh) return;
+    selectMesh(mesh, { reveal: false });
+    const feature = mesh.userData.featureId ? featureById(mesh.userData.featureId) : null;
+    menu.replaceChildren(
+      menuItem("Edit", () => {
+        if (feature) beginExtrudeEdit(feature);
+        else beginSketchEdit(mesh);
+      }),
+      menuItem(mesh.visible ? "Hide" : "Show", () => {
+        historyNote();
+        setPartVisible(mesh, !mesh.visible);
+      }),
+      treeRollItem("part", key),
+      menuItem("Rename", () => renamePart(mesh)),
+      menuItem("Delete", () => deletePart(mesh), "danger"),
+    );
+    placeMenu(event.clientX, event.clientY);
+    return;
+  }
+  if (kind !== "sketch" || sketchArm) return;
+  const sketch = sketches.find((item) => item.id === key);
   if (!sketch) return;
   selectSketch(sketch, { reveal: false });
-  menu.replaceChildren(menuItem("Delete sketch", () => deleteSketch(sketch), "danger"));
+  menu.replaceChildren(
+    menuItem("Edit", () => editSketch(sketch, { reveal: false })),
+    menuItem(sketch.hidden ? "Show" : "Hide", () => setSketchVisible(sketch, !!sketch.hidden)),
+    treeRollItem("sketch", key),
+    menuItem("Rename", () => renameSketch(sketch)),
+    menuItem("Delete", () => deleteSketch(sketch), "danger"),
+  );
   placeMenu(event.clientX, event.clientY);
 });
 
@@ -1684,7 +2240,14 @@ treeBody.addEventListener("dblclick", (event) => {
   if (featureNode && treeBody.contains(featureNode)) {
     event.preventDefault();
     const feature = features.find((item) => item.id === featureNode.dataset.partId);
-    if (feature) beginExtrudeEdit(feature);
+    if (feature) beginFeatureEdit(feature);
+    return;
+  }
+  const sketchNode = event.target.closest(".node[data-kind='sketch']");
+  if (sketchNode && treeBody.contains(sketchNode)) {
+    event.preventDefault();
+    const sketch = sketches.find((item) => item.id === sketchNode.dataset.partId);
+    if (sketch) editSketch(sketch, { reveal: false });
     return;
   }
   const sketch = event.target.closest(".sketch");
@@ -1695,7 +2258,7 @@ treeBody.addEventListener("dblclick", (event) => {
   if (!mesh) return;
   if (mesh.userData.featureId) {
     const feature = featureById(mesh.userData.featureId);
-    if (feature) beginExtrudeEdit(feature);
+    if (feature) beginFeatureEdit(feature);
     return;
   }
   beginSketchEdit(mesh);
@@ -2003,7 +2566,9 @@ function sampleLoopPoints(loop) {
 }
 
 function rebuildPartGeometry(mesh) {
+  if (!mesh || mesh.userData.meshSolid) return;
   const part = mesh.userData.part;
+  if (!part) return;
   for (const loop of part.loops || []) sampleLoopPoints(loop);
   let geometry;
   try {
@@ -2020,6 +2585,7 @@ function rebuildPartGeometry(mesh) {
   const previous = mesh.geometry;
   mesh.geometry = geometry;
   previous.dispose();
+  attachPartEdges(mesh);
 }
 
 function scheduleSketchMesh(mesh) {
@@ -2142,6 +2708,12 @@ function markSketching(key) {
   if (!key) return;
   const node = treeBody.querySelector(`.node[data-part-id="${CSS.escape(key)}"]`);
   if (node) node.classList.add("sketching");
+}
+
+function markDesignSketching() {
+  for (const node of treeBody.querySelectorAll(".node[data-kind='sketch']")) {
+    node.classList.toggle("sketching", !!(sketchEditing && selectedSketch && node.dataset.partId === selectedSketch.id));
+  }
 }
 
 function commitSketchGeometry(mesh) {
@@ -2860,18 +3432,135 @@ function splineHandleOffsets(curve) {
   return { points, offsets };
 }
 
+function isDatumAxis(axis) {
+  return axis === "x" || axis === "y" || axis === "z";
+}
+
+function isFeaturePlaneId(axis) {
+  return typeof axis === "string" && axis.startsWith("face:");
+}
+
+function isConstructionPlaneId(axis) {
+  return typeof axis === "string" && axis.startsWith("cplane:");
+}
+
+function constructionPlaneAxis(featureId) {
+  return featureId ? `cplane:${featureId}` : "";
+}
+
+function constructionPlaneFeatureId(axis) {
+  if (!isConstructionPlaneId(axis)) return "";
+  return axis.slice("cplane:".length);
+}
+
+function storesPlaneFrame(axis) {
+  return isFeaturePlaneId(axis) || isConstructionPlaneId(axis);
+}
+
+function isSketchPlaneId(axis) {
+  return isDatumAxis(axis) || isFeaturePlaneId(axis) || isConstructionPlaneId(axis);
+}
+
+function planeMeshByAxis(axis) {
+  return datumPlanes.find((plane) => plane.userData.axis === axis)
+    || featurePlanes.find((plane) => plane.userData.axis === axis)
+    || constructionPlanes.find((plane) => plane.userData.axis === axis)
+    || (planePreview && planePreview.userData.axis === axis ? planePreview : null)
+    || null;
+}
+
+function allPlanes() {
+  return datumPlanes.concat(featurePlanes, constructionPlanes, planePreview ? [planePreview] : []);
+}
+
+function planeKey(axis) {
+  return `plane:${axis}`;
+}
+
+function readPlaneAxes(record) {
+  if (!record || typeof record !== "object") return null;
+  const origin = readVec3(record.origin);
+  const x = readVec3(record.x || record.xAxis);
+  const y = readVec3(record.y || record.yAxis);
+  const normal = readVec3(record.normal);
+  if (!origin || !x || !y || !normal) return null;
+  if (x.lengthSq() < 1e-12 || y.lengthSq() < 1e-12 || normal.lengthSq() < 1e-12) return null;
+  return {
+    origin,
+    x: x.normalize(),
+    y: y.normalize(),
+    normal: normal.normalize(),
+  };
+}
+
+function readVec3(value) {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const point = new THREE.Vector3(Number(value[0]), Number(value[1]), Number(value[2]));
+  if (![point.x, point.y, point.z].every(Number.isFinite)) return null;
+  return point;
+}
+
+function packPlaneAxes(frame) {
+  if (!frame) return null;
+  const origin = frame.origin || new THREE.Vector3();
+  const x = frame.xAxis || frame.x;
+  const y = frame.yAxis || frame.y;
+  const normal = frame.normal;
+  if (!x || !y || !normal) return null;
+  return {
+    origin: origin.toArray(),
+    x: x.toArray(),
+    y: y.toArray(),
+    normal: normal.toArray(),
+  };
+}
+
+function storedPlaneAxes(axis) {
+  for (const sketch of sketches) {
+    if (sketch && sketch.plane === axis && sketch.planeFrame) return readPlaneAxes(sketch.planeFrame);
+  }
+  return null;
+}
+
+function livePlaneAxes(axis) {
+  const mesh = planeMeshByAxis(axis);
+  if (!mesh) return null;
+  mesh.updateMatrixWorld(true);
+  if (mesh.userData.origin && mesh.userData.xAxis && mesh.userData.yAxis && mesh.userData.normal) {
+    return {
+      origin: mesh.userData.origin.clone(),
+      x: mesh.userData.xAxis.clone(),
+      y: mesh.userData.yAxis.clone(),
+      normal: mesh.userData.normal.clone(),
+    };
+  }
+  return {
+    origin: new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld),
+    x: new THREE.Vector3(1, 0, 0).transformDirection(mesh.matrixWorld).normalize(),
+    y: new THREE.Vector3(0, 1, 0).transformDirection(mesh.matrixWorld).normalize(),
+    normal: new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld).normalize(),
+  };
+}
+
+function planeUv(frame, world) {
+  planeLocal.copy(world).sub(frame.origin);
+  return [planeLocal.dot(frame.xAxis), planeLocal.dot(frame.yAxis)];
+}
+
 function planeFrame(axis) {
   let frame = splineFrames.get(axis);
   if (frame) return frame;
-  const mesh = datumPlanes.find((plane) => plane.userData.axis === axis);
-  const xAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
-  const yAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
-  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
+  const axes = livePlaneAxes(axis) || storedPlaneAxes(axis) || livePlaneAxes("z");
+  const origin = axes.origin.clone();
+  const xAxis = axes.x.clone().normalize();
+  const yAxis = axes.y.clone().normalize();
+  const normal = axes.normal.clone().normalize();
   frame = {
+    origin,
     xAxis,
     yAxis,
     normal,
-    plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3()),
+    plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin),
   };
   splineFrames.set(axis, frame);
   return frame;
@@ -2879,7 +3568,7 @@ function planeFrame(axis) {
 
 function splineWorldAt(axis, u, v, target) {
   const frame = planeFrame(axis);
-  return target.copy(frame.xAxis).multiplyScalar(u).addScaledVector(frame.yAxis, v).addScaledVector(frame.normal, 0.9);
+  return target.copy(frame.origin).addScaledVector(frame.xAxis, u).addScaledVector(frame.yAxis, v).addScaledVector(frame.normal, 0.9);
 }
 
 const projectedPoint = new THREE.Vector3();
@@ -2889,15 +3578,15 @@ function projectOntoSketchPlane(fromAxis, at, toAxis) {
   if (!fromAxis || !toAxis || fromAxis === toAxis) return [at[0], at[1]];
   const from = planeFrame(fromAxis);
   const to = planeFrame(toAxis);
-  projectedPoint.copy(from.xAxis).multiplyScalar(at[0]).addScaledVector(from.yAxis, at[1]);
-  return [projectedPoint.dot(to.xAxis), projectedPoint.dot(to.yAxis)];
+  projectedPoint.copy(from.origin).addScaledVector(from.xAxis, at[0]).addScaledVector(from.yAxis, at[1]);
+  return planeUv(to, projectedPoint);
 }
 
 function eventToPlanePoint(event, axis) {
   const frame = planeFrame(axis);
   const hit = pointerOnPlane(event, frame.plane, splinePoint);
   if (!hit) return null;
-  return [hit.dot(frame.xAxis), hit.dot(frame.yAxis)];
+  return planeUv(frame, hit);
 }
 
 function projectPlanePoint(axis, u, v, width, height) {
@@ -3014,11 +3703,33 @@ function clearSplineCursor() {
   viewport.classList.remove("spline-merge");
 }
 
-function sketchShownIdle(sketch) {
-  return !!(selectedSketch && sketch && selectedSketch.id !== sketch.id);
+function sketchEditActive() {
+  return !!(sketchEditing && selectedSketch && mode === "3d");
 }
 
-function sketchLineMaterialFor(status, picked, idle) {
+function sketchUsedByFeature(sketchId) {
+  return features.some((feature) => feature.sketchId === sketchId && !itemIsRolled("feature", feature.id));
+}
+
+function sketchIsVisible(sketch) {
+  if (!sketch) return false;
+  if (sketchEditing && selectedSketch && selectedSketch.id === sketch.id) return true;
+  if (itemIsRolled("sketch", sketch.id)) return false;
+  return !sketch.hidden;
+}
+
+function sketchShownIdle(sketch) {
+  return !!(sketch && !(sketchEditActive() && selectedSketch && selectedSketch.id === sketch.id));
+}
+
+function sketchLineMaterialFor(status, picked, idle, construction) {
+  if (construction) {
+    if (picked) return sketchLineDashedSelectedMaterial;
+    if (idle) return sketchLineDashedIdleMaterial;
+    if (status === "full") return sketchLineDashedDefinedMaterial;
+    if (status === "over") return sketchLineDashedOverMaterial;
+    return sketchLineDashedMaterial;
+  }
   if (picked) return sketchLineSelectedMaterial;
   if (idle) return sketchLineIdleMaterial;
   if (status === "full") return sketchLineDefinedMaterial;
@@ -3026,7 +3737,7 @@ function sketchLineMaterialFor(status, picked, idle) {
   return sketchLineMaterial;
 }
 
-function addSketchPolyline(sketch, samples, status) {
+function addSketchPolyline(sketch, samples, status, construction) {
   if (!samples || samples.length < 2) return;
   const positions = new Float32Array(samples.length * 3);
   for (let i = 0; i < samples.length; i++) {
@@ -3037,11 +3748,13 @@ function addSketchPolyline(sketch, samples, status) {
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const picked = objectSelection.length > 1
-    && objectSelection.some((item) => item.kind === "sketch" && item.key === sketch.id);
-  const line = new THREE.Line(geometry, sketchLineMaterialFor(status, picked, sketchShownIdle(sketch)));
+  const picked = (selectedSketch && selectedSketch.id === sketch.id && !sketchEditing)
+    || (objectSelection.length > 1
+      && objectSelection.some((item) => item.kind === "sketch" && item.key === sketch.id));
+  const line = new THREE.Line(geometry, sketchLineMaterialFor(status, picked, sketchShownIdle(sketch), construction));
+  if (construction) line.computeLineDistances();
   line.userData.sketchId = sketch.id;
-  line.visible = !(selectedSketch && selectedSketch.id === sketch.id);
+  line.visible = sketchIsVisible(sketch) && !(sketchEditActive() && selectedSketch.id === sketch.id);
   line.frustumCulled = false;
   line.raycast = () => {};
   line.renderOrder = 2;
@@ -3068,12 +3781,13 @@ function addSketchPointCloud(sketch, pointStatus) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const picked = objectSelection.length > 1
-    && objectSelection.some((item) => item.kind === "sketch" && item.key === sketch.id);
+  const picked = (selectedSketch && selectedSketch.id === sketch.id && !sketchEditing)
+    || (objectSelection.length > 1
+      && objectSelection.some((item) => item.kind === "sketch" && item.key === sketch.id));
   const material = picked ? sketchPointSelectedMaterial : sketchPointStatusMaterial();
   const cloud = new THREE.Points(geometry, material);
   cloud.userData.sketchId = sketch.id;
-  cloud.visible = !(selectedSketch && selectedSketch.id === sketch.id);
+  cloud.visible = sketchIsVisible(sketch) && !(sketchEditActive() && selectedSketch.id === sketch.id);
   cloud.frustumCulled = false;
   cloud.raycast = () => {};
   cloud.renderOrder = 3;
@@ -3087,13 +3801,14 @@ function rebuildSketchLines() {
     if (child.material && child.material.userData.owned) child.material.dispose();
   }
   for (const sketch of sketches) {
+    if (!sketchIsVisible(sketch)) continue;
     for (const curve of sketch.curves || []) {
       if (curve.type === "spline") addSketchPolyline(sketch, sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
     }
     const status = sketchShownIdle(sketch) ? { lines: new Map(), points: new Map(), arcs: new Map() } : sketchConstraintStatuses(sketch);
     for (const line of sketch.lines || []) {
       const ends = sketchLineEnds(sketch, line);
-      if (ends) addSketchPolyline(sketch, ends, status.lines.get(line.id));
+      if (ends) addSketchPolyline(sketch, ends, status.lines.get(line.id), !!line.construction);
     }
     for (const arc of sketch.arcs || []) {
       const samples = sketchArcSamples(sketch, arc);
@@ -3104,7 +3819,7 @@ function rebuildSketchLines() {
   sketchLines.visible = mode === "3d";
   if (!featureRebuildLock && features.length) {
     const before = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
-    rebuildFeatures();
+    rebuildFeatures({ skipId: extrudeSession && extrudeSession.featureId ? extrudeSession.featureId : "" });
     const after = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
     if (before !== after) rebuildTree();
   }
@@ -3112,12 +3827,15 @@ function rebuildSketchLines() {
 }
 
 function paintSplineTool() {
-  const show = !!(selectedSketch && mode === "3d");
+  const show = sketchEditActive();
   if (sketchToolbar) sketchToolbar.hidden = !show;
   if (sketchToolbarName) sketchToolbarName.textContent = show ? selectedSketch.name : "";
+  if (sketchConfirm) sketchConfirm.hidden = !show;
+  if (sketchConfirmName) sketchConfirmName.textContent = show ? selectedSketch.name : "";
   if (splineButton) splineButton.setAttribute("aria-pressed", splineTool && show ? "true" : "false");
   if (pointButton) pointButton.setAttribute("aria-pressed", pointTool && show ? "true" : "false");
   if (lineButton) lineButton.setAttribute("aria-pressed", lineTool && show ? "true" : "false");
+  paintConstructionButton(show);
   if (circleButton) circleButton.setAttribute("aria-pressed", circleTool && show ? "true" : "false");
   if (arcButton) arcButton.setAttribute("aria-pressed", arcTool && show ? "true" : "false");
   if (rectButton) {
@@ -3125,7 +3843,17 @@ function paintSplineTool() {
     rectButton.title = rectangleMode === "center"
       ? "Rectangle: centre and corner (R)"
       : "Rectangle: corner corner (G)";
+    const centerIcon = rectButton.querySelector(".rect-icon-center");
+    const cornerIcon = rectButton.querySelector(".rect-icon-corner");
+    if (centerIcon) centerIcon.toggleAttribute("hidden", rectangleMode !== "center");
+    if (cornerIcon) cornerIcon.toggleAttribute("hidden", rectangleMode !== "corner");
   }
+  if (rectMenu) {
+    for (const item of rectMenu.querySelectorAll("[data-rect-mode]")) {
+      item.setAttribute("aria-checked", item.dataset.rectMode === rectangleMode ? "true" : "false");
+    }
+  }
+  if (!show) closeRectMenu();
   if (imageButton) imageButton.setAttribute("aria-pressed", placeState === "loading" && show ? "true" : "false");
   if (edgeButton) edgeButton.setAttribute("aria-pressed", edgeTool && show ? "true" : "false");
   viewport.classList.toggle("spline-tool", !!(splineTool && show));
@@ -3149,7 +3877,7 @@ function paintSplineTool() {
   if (rectHint) {
     rectHint.hidden = !(rectangleTool && show);
     rectHint.textContent = rectangleMode === "center"
-      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
+      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
       : "Click one corner, then the opposite corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. R switches to centre and corner.";
   }
   if (imageHint) imageHint.hidden = !(placeState === "loading" && show);
@@ -3159,7 +3887,8 @@ function paintSplineTool() {
 }
 
 function syncSketchChrome() {
-  const id = selectedSketch && mode === "3d" ? selectedSketch.id : null;
+  beginSketchSession();
+  const id = sketchEditActive() ? selectedSketch.id : null;
   if (id !== splineSketchId) {
     splineSketchId = id;
     discardSplineDraft();
@@ -3178,6 +3907,7 @@ function syncSketchChrome() {
     lineAnchor = null;
     lineCursor = null;
     lineTool = false;
+    constructionDraw = false;
     lineSelection = [];
     circleTool = false;
     arcTool = false;
@@ -3202,6 +3932,7 @@ function syncSketchChrome() {
   syncDesignSketchModel();
   layoutDesignSketch();
   paintOrigin();
+  paintPlanes();
 }
 
 // A sketch point is the primitive. A line is two of those points. A spline is
@@ -3211,7 +3942,7 @@ function syncSketchChrome() {
 // selected on their own. A relation is stored on the points. Deleting the
 // curve can leave the points, or delete points no other curve uses.
 function setPointTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
@@ -3229,7 +3960,7 @@ function setPointTool(on) {
 }
 
 function updatePointCursor(event) {
-  if (!pointTool || !selectedSketch || pointDrag || mode !== "3d") return;
+  if (!pointTool || !sketchEditActive() || pointDrag) return;
   if (event && Number.isFinite(event.clientX)) {
     pointHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
@@ -3238,7 +3969,7 @@ function updatePointCursor(event) {
 }
 
 function placeSketchPoint(event) {
-  if (!pointTool || !selectedSketch || mode !== "3d") return;
+  if (!pointTool || !sketchEditActive()) return;
   const hit = pointerOnSketch(event);
   if (!hit) return;
   historyNote();
@@ -3288,6 +4019,9 @@ function sketchLineRecord(id) {
     const line = sketchLineById(sketch, id);
     if (line) return { sketch, line };
   }
+  const resolved = topologyEdge(id) || resolveTopologyRef(id);
+  const edge = resolved && resolved.kind === "edge" ? resolved : null;
+  if (edge && edge.line && edge.a !== edge.b) return { sketch: null, line: { id: edge.id, a: edge.a, b: edge.b }, solid: edge };
   return null;
 }
 
@@ -3433,6 +4167,7 @@ function applySnapRelations(sketch, pointId, specs) {
     if (spec.axis) relation.axis = spec.axis;
     if (spec.toward) relation.toward = spec.toward;
     sketch.relations.push(relation);
+    rememberSketchTopologyRefs(sketch);
     snapOntoLine(sketch, relation);
   }
   const preferred = new Map();
@@ -3466,8 +4201,44 @@ function ensureSketchPointAt(sketch, at, pointId) {
   return point;
 }
 
+function selectedConstructionLines() {
+  if (!sketchEditActive()) return [];
+  return liveLineSelection().map((id) => sketchLineById(selectedSketch, id)).filter(Boolean);
+}
+
+function paintConstructionButton(show = sketchEditActive()) {
+  if (!constructionButton) return;
+  const lines = selectedConstructionLines();
+  const pressed = !!(show && (lines.length ? lines.every((line) => line.construction) : constructionDraw));
+  constructionButton.setAttribute("aria-pressed", pressed ? "true" : "false");
+  constructionButton.title = lines.length
+    ? "Construction (Q). Toggle the selected lines"
+    : "Construction (Q). New lines and rectangles are dashed";
+}
+
+function toggleConstruction() {
+  if (!sketchEditActive() || placeState !== "idle" || sketchArm) return false;
+  const lines = selectedConstructionLines();
+  if (lines.length) {
+    historyNote();
+    const makeConstruction = !lines.every((line) => line.construction);
+    for (const line of lines) {
+      if (makeConstruction) line.construction = true;
+      else delete line.construction;
+    }
+    rebuildSketchLines();
+    layoutDesignSketch();
+    paintSplineTool();
+    return true;
+  }
+  constructionDraw = !constructionDraw;
+  paintSplineTool();
+  layoutDesignSketch();
+  return true;
+}
+
 function setLineTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
@@ -3488,7 +4259,7 @@ function setLineTool(on) {
 }
 
 function updateLineCursor(event) {
-  if (!lineTool || !selectedSketch || lineDrag || mode !== "3d") return;
+  if (!lineTool || !sketchEditActive() || lineDrag) return;
   if (event && Number.isFinite(event.clientX)) {
     lineHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
@@ -3506,7 +4277,7 @@ function releaseLineAnchor(keepStamp) {
 }
 
 function placeLinePoint(event) {
-  if (!lineTool || !selectedSketch || mode !== "3d") return;
+  if (!lineTool || !sketchEditActive()) return;
   const now = performance.now();
   const repeat = lastLineStamp
     && now - lastLineStamp < 500
@@ -3562,6 +4333,7 @@ function placeLinePoint(event) {
   }
   if (!selectedSketch.lines) selectedSketch.lines = [];
   const line = { id: newId(), a: start.id, b: end.id };
+  if (constructionDraw) line.construction = true;
   selectedSketch.lines.push(line);
   lineSelection = [line.id];
   fitDatumPlanes();
@@ -3578,7 +4350,7 @@ function clearRoundAnchor() {
 }
 
 function setCircleTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
@@ -3592,7 +4364,7 @@ function setCircleTool(on) {
 }
 
 function setArcTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
@@ -3606,7 +4378,7 @@ function setArcTool(on) {
 }
 
 function updateRoundCursor(event) {
-  if ((!circleTool && !arcTool) || !selectedSketch || arcDrag || mode !== "3d") return;
+  if ((!circleTool && !arcTool) || !sketchEditActive() || arcDrag) return;
   if (event && Number.isFinite(event.clientX)) {
     roundHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
@@ -3707,7 +4479,7 @@ function commitRound(spec) {
 function placeRoundPoint(event, tool) {
   if (tool === "circle" && !circleTool) return;
   if (tool === "arc" && !arcTool) return;
-  if (!selectedSketch || mode !== "3d") return;
+  if (!sketchEditActive()) return;
   const hit = pointerOnSketch(event);
   if (!hit) return;
   const click = roundClick(hit);
@@ -3756,7 +4528,7 @@ function forwardRoundPlacement(event) {
 }
 
 function setSplineTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && edgeTool) setEdgeTool(false);
   if (on && rectangleTool) setRectangleTool(false);
   if (on && pointTool) setPointTool(false);
@@ -3799,14 +4571,14 @@ function edgeFitTolerance() {
 }
 
 function applyEdgeFit(raw, writeBack) {
-  const text = String(raw).trim();
-  const value = Number(text);
-  if (!text || !Number.isFinite(value)) {
-    if (writeBack && edgeFitInput) edgeFitInput.value = formatFitMm(edgeFitMm);
+  const spec = { kind: "number", min: EDGE_FIT_MIN_MM, max: EDGE_FIT_MAX_MM, seed: edgeFitMm, fitError: "Enter a fit from 0.05 to 50." };
+  const parsed = writeBack ? settleMeasureInput(edgeFitInput, spec) : readMeasureText(raw, spec);
+  if (!parsed.ok) {
+    if (writeBack && edgeFitInput && !String(raw).trim().startsWith("#")) edgeFitInput.value = formatFitMm(edgeFitMm);
     return;
   }
-  const next = Math.min(EDGE_FIT_MAX_MM, Math.max(EDGE_FIT_MIN_MM, value));
-  if (writeBack && edgeFitInput) edgeFitInput.value = formatFitMm(next);
+  const next = parsed.value;
+  if (writeBack && edgeFitInput) edgeFitInput.value = parsed.variable ? `#${parsed.name}` : formatFitMm(next);
   if (Math.abs(next - edgeFitMm) < 1e-6) return;
   edgeFitMm = next;
   if (edgeStroke) {
@@ -3831,7 +4603,7 @@ function clearEdgePreview() {
 }
 
 function setEdgeTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && rectangleTool) setRectangleTool(false);
   if (on && pointTool) setPointTool(false);
@@ -3935,10 +4707,49 @@ function pushOnLineRelation(sketch, pointId, throughId, towardId) {
   return true;
 }
 
+// Centre and corner also keeps a construction diagonal and a centre point
+// constrained to that diagonal's midpoint. Those can be deleted later.
+function attachRectangleCenter(sketch, cornerIds, centerClick, fresh) {
+  if (!sketch || !cornerIds || cornerIds.length < 4 || !centerClick || !centerClick.at) return;
+  const a = cornerIds[0];
+  const c = cornerIds[2];
+  if (!a || !c || a === c) return;
+  let reuse = null;
+  if (centerClick.reuseId && sketchPointById(sketch, centerClick.reuseId) && !cornerIds.includes(centerClick.reuseId)) {
+    reuse = centerClick.reuseId;
+  } else {
+    const atId = sketchPointIdAt(sketch, centerClick.at);
+    if (atId && !cornerIds.includes(atId)) reuse = atId;
+  }
+  const point = ensureSketchPointAt(sketch, centerClick.at, reuse);
+  if (!reuse) {
+    fresh.add(point.id);
+    for (const spec of centerClick.axes || []) {
+      if (!spec) continue;
+      if (spec.toward) pushOnLineRelation(sketch, point.id, spec.through, spec.toward);
+      else pushAxisRelation(sketch, point.id, spec.through, spec.axis);
+    }
+  }
+  if (!sketch.lines) sketch.lines = [];
+  if (!findSketchLine(sketch, a, c)) {
+    sketch.lines.push({ id: newId(), a, b: c, construction: true });
+  }
+  if (midpointRefsOk(point.id, a, c) && !findSketchMidpoint(sketch, point.id, a, c)) {
+    if (!sketch.relations) sketch.relations = [];
+    sketch.relations.push({
+      id: newId(),
+      type: "midpoint",
+      point: point.id,
+      a,
+      b: c,
+    });
+  }
+}
+
 // Corners run anti-clockwise from the minimum. Even edges are horizontal.
 // A click can reuse the point it landed on and keep that snap's relations.
 // Passing solve settles those relations against the rest of the sketch.
-function commitRectangleCorners(sketch, corners, clicks, solve) {
+function commitRectangleCorners(sketch, corners, clicks, solve, centerClick) {
   const ids = [];
   const fresh = new Set();
   for (const at of corners) {
@@ -3960,6 +4771,7 @@ function commitRectangleCorners(sketch, corners, clicks, solve) {
     let line = findSketchLine(sketch, a, b);
     if (!line) {
       line = { id: newId(), a, b };
+      if (constructionDraw) line.construction = true;
       sketch.lines.push(line);
     }
     lineIds.push(line.id);
@@ -3973,6 +4785,7 @@ function commitRectangleCorners(sketch, corners, clicks, solve) {
       else pushAxisRelation(sketch, click.pointId, spec.through, spec.axis);
     }
   }
+  if (centerClick) attachRectangleCenter(sketch, ids, centerClick, fresh);
   if (solve) {
     const preferred = new Map();
     const held = new Map();
@@ -4037,6 +4850,12 @@ function sketchSnapRefs(sketch, extra) {
     if (!other || other === sketch) continue;
     pushPoints(other, false);
   }
+  for (const vertex of topology.vertices.values()) {
+    if (!topologyShownInSketch(vertex, sketch)) continue;
+    const at = topologySketchPoint(sketch, vertex.id);
+    if (!at) continue;
+    refs.push({ id: vertex.id, at: [at[0], at[1]], local: false });
+  }
   for (const curve of sketch.curves || []) {
     for (const point of curveSnapPoints(curve)) {
       if (!point) continue;
@@ -4078,6 +4897,10 @@ function closestSketchLine(plane, raw) {
   for (const other of sketches) {
     if (!other || other === selectedSketch) continue;
     for (const line of other.lines || []) consider(line);
+  }
+  for (const edge of topology.edges.values()) {
+    if (!edge.line || !topologyShownInSketch(edge, selectedSketch)) continue;
+    consider({ id: edge.id, a: edge.a, b: edge.b });
   }
   return best;
 }
@@ -4290,7 +5113,7 @@ function pointerOnSketch(event) {
 }
 
 function setRectangleTool(on) {
-  if (!selectedSketch || mode !== "3d") on = false;
+  if (!sketchEditActive()) on = false;
   if (on && splineTool) setSplineTool(false);
   if (on && edgeTool) setEdgeTool(false);
   if (on && pointTool) setPointTool(false);
@@ -4310,7 +5133,7 @@ function setRectangleTool(on) {
 }
 
 function useRectangleShortcut(definition) {
-  if (!selectedSketch || mode !== "3d" || placeState !== "idle" || sketchArm) return false;
+  if (!sketchEditActive() || placeState !== "idle" || sketchArm) return false;
   const next = definition === "corner" ? "corner" : "center";
   if (rectangleTool && rectangleMode === next) {
     if (rectangleAnchor) {
@@ -4322,7 +5145,7 @@ function useRectangleShortcut(definition) {
     return true;
   }
   rectangleMode = next;
-  if (rectModeSelect && rectModeSelect.value !== next) rectModeSelect.value = next;
+  closeRectMenu();
   rectangleAnchor = null;
   if (!rectangleTool) setRectangleTool(true);
   else {
@@ -4334,7 +5157,7 @@ function useRectangleShortcut(definition) {
 }
 
 function updateRectangleCursor(event) {
-  if (!rectangleTool || !selectedSketch || mode !== "3d") return;
+  if (!rectangleTool || !sketchEditActive()) return;
   if (event && Number.isFinite(event.clientX)) {
     rectangleHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
@@ -4345,7 +5168,7 @@ function updateRectangleCursor(event) {
 }
 
 function placeRectanglePoint(event) {
-  if (!rectangleTool || !selectedSketch || mode !== "3d") return;
+  if (!rectangleTool || !sketchEditActive()) return;
   const hit = pointerOnSketch(event);
   if (!hit) return;
   if (!rectangleAnchor) {
@@ -4374,7 +5197,12 @@ function placeRectanglePoint(event) {
     reuseId: hit.reuseId || null,
     axes: hit.reuseId ? [] : (hit.relations || []),
   });
-  lineSelection = commitRectangleCorners(selectedSketch, corners, clicks, true);
+  const centerClick = rectangleMode === "center" ? {
+    at: rectangleAnchor.at,
+    reuseId: rectangleAnchor.pointId,
+    axes: rectangleAnchor.axes,
+  } : null;
+  lineSelection = commitRectangleCorners(selectedSketch, corners, clicks, true, centerClick);
   rectangleAnchor = null;
   rectangleCursor = [hit.point[0], hit.point[1]];
   fitDatumPlanes();
@@ -5221,6 +6049,7 @@ function imagePixelToSketch(mesh, srcX, srcY, axis) {
   edgeWorld.addScaledVector(frame.xAxis, localX * frame.width);
   edgeWorld.addScaledVector(frame.yAxis, localY * frame.height);
   const sketch = planeFrame(axis);
+  edgeWorld.sub(sketch.origin);
   edgeWorld.addScaledVector(sketch.normal, -edgeWorld.dot(sketch.normal));
   return [edgeWorld.dot(sketch.xAxis), edgeWorld.dot(sketch.yAxis)];
 }
@@ -5654,7 +6483,7 @@ function finishEdgeStroke(event) {
 }
 
 function updateEdgeCursor(event) {
-  if (!edgeTool || !selectedSketch || mode !== "3d" || !event) return;
+  if (!edgeTool || !sketchEditActive() || !event) return;
   if (edgeStroke) return;
   edgeHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   const hit = imageUnderCursor(event, selectedSketch.plane);
@@ -5997,7 +6826,7 @@ function splinePointerPoint(event) {
 }
 
 function updateSplineCursor(event) {
-  if (!splineTool || !selectedSketch || splineDrag || mode !== "3d") return;
+  if (!splineTool || !sketchEditActive() || splineDrag) return;
   if (event && Number.isFinite(event.clientX)) {
     splineHover = { clientX: event.clientX, clientY: event.clientY, shiftKey: !!event.shiftKey };
   }
@@ -6014,12 +6843,12 @@ function updateSplineCursor(event) {
 }
 
 function designSketchKey() {
-  if (!selectedSketch || mode !== "3d") return "";
+  if (!sketchEditActive()) return "";
   const pointKey = (selectedSketch.points || []).map((point) => point.id).join(",");
   const relationKey = (selectedSketch.relations || []).map((relation) => relation.id).join(",");
   const lineKey = (selectedSketch.lines || []).map((line) => line && line.id).join(",");
   const arcKey = (selectedSketch.arcs || []).map((arc) => arc && `${arc.id}:${arc.full ? "f" : "a"}`).join(",");
-  const referenceKey = referenceSketchKey();
+  const referenceKey = `${referenceSketchKey()}#${topologySketchKey()}`;
   if (splineDraft) return `draft:${splineDraft.points.length}:${splineDraft.sourceId || ""}#${pointKey}#${relationKey}#${lineKey}#${arcKey}#${referenceKey}`;
   const curveKey = (selectedSketch.curves || [])
     .filter((curve) => curve.type === "spline")
@@ -6043,6 +6872,18 @@ function referenceSketchKey() {
     parts.push(`${other.id}|${points}|${lines}|${arcs}|${curves}`);
   }
   return parts.join(";");
+}
+
+function topologySketchKey() {
+  if (!selectedSketch) return "";
+  const ids = [];
+  for (const vertex of topology.vertices.values()) {
+    if (topologyShownInSketch(vertex, selectedSketch)) ids.push(vertex.id);
+  }
+  for (const edge of topology.edges.values()) {
+    if (topologyShownInSketch(edge, selectedSketch)) ids.push(edge.id);
+  }
+  return ids.join(",");
 }
 
 function overlayPair(className, label) {
@@ -6089,7 +6930,7 @@ function syncSketchLineElements() {
   const group = designSketch && designSketch.querySelector(".sketch-lines");
   if (!group) return;
   group.replaceChildren();
-  if (!selectedSketch || mode !== "3d") return;
+  if (!sketchEditActive()) return;
   for (const line of selectedSketch.lines || []) {
     if (!line || !line.id) continue;
     const casing = svgEl("line");
@@ -6113,7 +6954,7 @@ function syncSketchArcElements() {
   const group = designSketch && designSketch.querySelector(".sketch-arcs");
   if (!group) return;
   group.replaceChildren();
-  if (!selectedSketch || mode !== "3d") return;
+  if (!sketchEditActive()) return;
   for (const arc of selectedSketch.arcs || []) {
     if (!arc || !arc.id) continue;
     const label = arc.full ? "Circle" : "Arc";
@@ -6184,7 +7025,7 @@ function syncReferenceSketchElements() {
   const group = designSketch && designSketch.querySelector(".sketch-references");
   if (!group) return;
   group.replaceChildren();
-  if (!selectedSketch || mode !== "3d") return;
+  if (!sketchEditActive()) return;
   for (const other of sketches) {
     if (!other || other === selectedSketch) continue;
     for (const line of other.lines || []) {
@@ -6200,6 +7041,24 @@ function syncReferenceSketchElements() {
       if (point && point.id && point.at) appendReferencePoint(group, point.id);
     }
   }
+  for (const edge of topology.edges.values()) {
+    if (!topologyShownInSketch(edge, selectedSketch)) continue;
+    if (edge.line && topologySketchEdgeEnds(selectedSketch, edge.id)) {
+      appendReferenceLine(group, edge.id);
+      const visible = group.lastElementChild;
+      if (visible) visible.classList.add("solid");
+    } else if (edge.curve) {
+      appendReferencePath(group, "solid", edge.id, "Edge");
+      const visible = group.lastElementChild;
+      if (visible) visible.classList.add("solid");
+    }
+  }
+  for (const vertex of topology.vertices.values()) {
+    if (!topologyShownInSketch(vertex, selectedSketch)) continue;
+    appendReferencePoint(group, vertex.id);
+    const dot = group.lastElementChild;
+    if (dot) dot.classList.add("solid");
+  }
 }
 
 function syncDesignSketchModel() {
@@ -6214,7 +7073,7 @@ function syncDesignSketchModel() {
   const manipulators = designSketch.querySelector(".manipulators");
   leaders.replaceChildren();
   manipulators.replaceChildren();
-  if (!selectedSketch || mode !== "3d") {
+  if (!sketchEditActive()) {
     syncSketchRelations();
     return;
   }
@@ -6313,6 +7172,7 @@ function referenceCurveSamples(kind, id) {
       .map((at) => projectOntoSketchPlane(found.sketch.plane, at, selectedSketch.plane))
       .filter(Boolean);
   }
+  if (kind === "solid") return topologySketchCurve(selectedSketch, id);
   return null;
 }
 
@@ -6328,12 +7188,14 @@ function layoutReferenceSketches(axis, width, height) {
     }
     if (kind === "line") {
       const found = sketchLineRecord(id);
-      const a = found && sketchEndpoint(selectedSketch, found.line.a);
-      const b = found && sketchEndpoint(selectedSketch, found.line.b);
+      const solidEnds = topologySketchEdgeEnds(selectedSketch, id);
+      const a = solidEnds ? solidEnds[0] : found && sketchEndpoint(selectedSketch, found.line.a);
+      const b = solidEnds ? solidEnds[1] : found && sketchEndpoint(selectedSketch, found.line.b);
       const pa = a && projectPlanePoint(axis, a[0], a[1], width, height);
       const pb = b && projectPlanePoint(axis, b[0], b[1], width, height);
       const snap = !!(activeSketchSnap && activeSketchSnap.lineId === id && el.classList.contains("visible"));
       el.classList.toggle("snap", snap);
+      el.classList.toggle("construction", !!(found && found.line && found.line.construction && !solidEnds && el.classList.contains("visible")));
       if (!pa || !pb || Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.75) {
         el.setAttribute("visibility", "hidden");
         continue;
@@ -6401,7 +7263,8 @@ function selectReferenceLine(id, shift) {
 }
 
 function selectReferenceArc(id, shift) {
-  if (!sketchArcRecord(id)) return;
+  const solid = topologyEdge(id) || resolveTopologyRef(id);
+  if (!sketchArcRecord(id) && !(solid && solid.kind === "edge" && solid.curve)) return;
   if (shift) {
     arcSelection = arcSelectionHas(id)
       ? arcSelection.filter((arcId) => arcId !== id)
@@ -6432,7 +7295,7 @@ function onReferencePointerDown(event) {
   closeMenu();
   if (kind === "point") selectReferencePoint(id, event.shiftKey);
   else if (kind === "line") selectReferenceLine(id, event.shiftKey);
-  else if (kind === "arc") selectReferenceArc(id, event.shiftKey);
+  else if (kind === "arc" || kind === "solid") selectReferenceArc(id, event.shiftKey);
   else if (kind === "spline") {
     const pointId = nearestReferencePointId(id, event);
     if (pointId) selectReferencePoint(pointId, event.shiftKey);
@@ -6440,7 +7303,7 @@ function onReferencePointerDown(event) {
 }
 
 function layoutDesignSketch() {
-  if (!designSketch || designSketch.hidden || !selectedSketch) return;
+  if (!designSketch || designSketch.hidden || !sketchEditActive()) return;
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
   if (width < 2 || height < 2) return;
@@ -6475,10 +7338,18 @@ function layoutDesignSketch() {
     }
     draftCommands = pathFromSamples(axis, samples, width, height);
   }
+  let diagonalCommands = "";
   if (rectangleTool && rectangleAnchor && rectangleCursor) {
     const preview = rectangleCorners(rectangleAnchor.at, rectangleCursor, rectangleMode);
-    if (preview) draftCommands = pathFromSamples(axis, preview.concat([preview[0]]), width, height);
+    if (preview) {
+      draftCommands = pathFromSamples(axis, preview.concat([preview[0]]), width, height);
+      if (rectangleMode === "center") {
+        diagonalCommands = pathFromSamples(axis, [preview[0], preview[2]], width, height);
+      }
+    }
   }
+  const diagonalPath = designSketch.querySelector(".draft-diagonal");
+  if (diagonalPath) diagonalPath.setAttribute("d", diagonalCommands);
   if (lineTool && lineAnchor && lineCursor) {
     const span = Math.hypot(lineCursor[0] - lineAnchor.at[0], lineCursor[1] - lineAnchor.at[1]);
     if (span > 1e-4) draftCommands = pathFromSamples(axis, [lineAnchor.at, lineCursor], width, height);
@@ -6497,7 +7368,13 @@ function layoutDesignSketch() {
     }
     if (samples) draftCommands = pathFromSamples(axis, samples, width, height);
   }
-  if (draftPath) draftPath.setAttribute("d", draftCommands);
+  if (draftPath) {
+    draftPath.setAttribute("d", draftCommands);
+    const draftConstruction = constructionDraw && !!(
+      (lineTool && lineAnchor) || (rectangleTool && rectangleAnchor)
+    );
+    draftPath.classList.toggle("construction", draftConstruction);
+  }
   const edgePath = designSketch.querySelector(".edge");
   const showEdge = !!(edgeTool && edgePreview && edgePreview.points && edgePreview.points.length >= 2);
   if (edgePath) {
@@ -6940,7 +7817,7 @@ function onSplinePointerUp(event) {
 if (pointButton) {
   pointButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setPointTool(!pointTool);
   });
 }
@@ -6948,15 +7825,23 @@ if (pointButton) {
 if (lineButton) {
   lineButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setLineTool(!lineTool);
+  });
+}
+
+if (constructionButton) {
+  constructionButton.addEventListener("click", () => {
+    closeMenu();
+    if (!sketchEditActive()) return;
+    toggleConstruction();
   });
 }
 
 if (circleButton) {
   circleButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setCircleTool(!circleTool);
   });
 }
@@ -6964,7 +7849,7 @@ if (circleButton) {
 if (arcButton) {
   arcButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setArcTool(!arcTool);
   });
 }
@@ -6972,39 +7857,67 @@ if (arcButton) {
 if (splineButton) {
   splineButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setSplineTool(!splineTool);
   });
+}
+
+function closeRectMenu() {
+  if (rectMenu) rectMenu.hidden = true;
+  if (rectMoreButton) rectMoreButton.setAttribute("aria-expanded", "false");
+}
+
+function openRectMenu() {
+  if (!rectMenu || !sketchEditActive()) return;
+  closeMenu();
+  paintSplineTool();
+  rectMenu.hidden = false;
+  if (rectMoreButton) rectMoreButton.setAttribute("aria-expanded", "true");
+}
+
+function chooseRectangleMode(definition) {
+  const next = definition === "corner" ? "corner" : "center";
+  rectangleMode = next;
+  rectangleAnchor = null;
+  closeRectMenu();
+  if (!rectangleTool) setRectangleTool(true);
+  else {
+    paintSplineTool();
+    if (rectangleHover) updateRectangleCursor(rectangleHover);
+    else layoutDesignSketch();
+  }
 }
 
 if (rectButton) {
   rectButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
-    if (rectModeSelect) rectangleMode = rectModeSelect.value === "corner" ? "corner" : "center";
+    closeRectMenu();
+    if (!sketchEditActive()) return;
     setRectangleTool(!rectangleTool);
   });
 }
 
-if (rectModeSelect) {
-  rectModeSelect.addEventListener("change", () => {
-    rectangleMode = rectModeSelect.value === "corner" ? "corner" : "center";
-    rectangleAnchor = null;
-    paintSplineTool();
-    if (rectangleTool && rectangleHover) updateRectangleCursor(rectangleHover);
-    else if (rectangleTool) layoutDesignSketch();
-  });
-  rectModeSelect.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+if (rectMoreButton) {
+  rectMoreButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    rectModeSelect.blur();
+    if (!sketchEditActive()) return;
+    if (rectMenu && !rectMenu.hidden) closeRectMenu();
+    else openRectMenu();
+  });
+}
+
+if (rectMenu) {
+  rectMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-rect-mode]");
+    if (!item) return;
+    chooseRectangleMode(item.dataset.rectMode);
   });
 }
 
 if (edgeButton) {
   edgeButton.addEventListener("click", () => {
     closeMenu();
-    if (!selectedSketch) return;
+    if (!sketchEditActive()) return;
     setEdgeTool(!edgeTool);
   });
 }
@@ -7030,8 +7943,8 @@ if (designSketch) {
     if (pointTool && !pointDrag) updatePointCursor(event);
     if (lineTool && !lineDrag) updateLineCursor(event);
     if ((circleTool || arcTool) && !arcDrag) updateRoundCursor(event);
-    if (edgeTool && selectedSketch && mode === "3d") updateEdgeCursor(event);
-    if (rectangleTool && selectedSketch && mode === "3d") updateRectangleCursor(event);
+    if (edgeTool && sketchEditActive()) updateEdgeCursor(event);
+    if (rectangleTool && sketchEditActive()) updateRectangleCursor(event);
     onSplinePointerMove(event);
     onPointPointerMove(event);
     onLinePointerMove(event);
@@ -7172,7 +8085,7 @@ function splineMenuTargets(curve, index) {
 }
 
 function openSplineNodeMenu(event, el) {
-  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  if (!sketchEditActive() || splineDraft) return;
   const curve = (selectedSketch.curves || []).find((item) => item.id === el.dataset.curveId);
   if (!curve) return;
   const index = Number(el.dataset.index);
@@ -7221,6 +8134,21 @@ function referenceIds(kind) {
     const list = kind === "point" ? other.points : kind === "line" ? other.lines : other.arcs;
     for (const item of list || []) if (item && item.id) ids.add(item.id);
   }
+  if (selectedSketch && kind === "point") {
+    for (const vertex of topology.vertices.values()) {
+      if (topologyShownInSketch(vertex, selectedSketch)) ids.add(vertex.id);
+    }
+  }
+  if (selectedSketch && kind === "line") {
+    for (const edge of topology.edges.values()) {
+      if (edge.line && topologyShownInSketch(edge, selectedSketch)) ids.add(edge.id);
+    }
+  }
+  if (selectedSketch && kind === "arc") {
+    for (const edge of topology.edges.values()) {
+      if (edge.curve && topologyShownInSketch(edge, selectedSketch)) ids.add(edge.id);
+    }
+  }
   return ids;
 }
 
@@ -7247,7 +8175,7 @@ function paintReferenceSelection() {
   for (const el of designSketch.querySelectorAll(".sketch-reference")) {
     const kind = el.dataset.refKind;
     const id = el.dataset.refId;
-    const on = kind === "point" ? points.has(id) : kind === "line" ? lines.has(id) : kind === "arc" ? arcs.has(id) : false;
+    const on = kind === "point" ? points.has(id) : kind === "line" ? lines.has(id) : (kind === "arc" || kind === "solid") ? arcs.has(id) : false;
     el.classList.toggle("selected", on);
     if (el.getAttribute("role") === "button") el.setAttribute("aria-pressed", on ? "true" : "false");
   }
@@ -7458,6 +8386,8 @@ function sketchEndpoint(sketch, ref) {
   if (anchor) return imageAnchorAt(anchor.image, anchor.role);
   const point = sketchPointById(sketch, ref);
   if (point && point.at) return point.at;
+  const solid = topologySketchPoint(sketch, ref);
+  if (solid) return solid;
   const external = externalSketchPoint(sketch, ref);
   if (!external) return null;
   return projectOntoSketchPlane(external.sketch.plane, external.point.at, sketch.plane);
@@ -8840,7 +9770,103 @@ function solveLinearSystem(matrix, rhs) {
   return solved;
 }
 
-function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
+function sketchMaxHardResidual(sketch) {
+  const relations = activeSketchRelations(sketch);
+  const at = (ref) => sketchEndpoint(sketch, ref);
+  let max = 0;
+  const take = (value) => {
+    const size = Math.abs(Number(value));
+    if (Number.isFinite(size) && size > max) max = size;
+  };
+  for (const relation of relations) {
+    if (relation.type === "distance") {
+      const a = at(relation.a);
+      const b = at(relation.b);
+      if (a && b) take(Math.hypot(b[0] - a[0], b[1] - a[1]) - relation.value);
+      continue;
+    }
+    if (relation.type === "radius") {
+      const center = at(relation.center);
+      const start = at(relation.start);
+      const end = at(relation.end);
+      if (center && start && end) {
+        take(Math.hypot(start[0] - center[0], start[1] - center[1]) - Math.hypot(end[0] - center[0], end[1] - center[1]));
+      }
+      continue;
+    }
+    if (relation.type === "angle") {
+      const a = at(relation.a);
+      const b = at(relation.b);
+      const c = at(relation.c);
+      const d = at(relation.d);
+      if (!a || !b || !c || !d) continue;
+      const residual = contributeAngle(relation, [b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]], angleTarget(relation), () => {}, false);
+      if (residual != null) take(residual);
+      continue;
+    }
+    if (relation.type === "equal") {
+      const residual = writeEqualResidual(relation, at, () => {});
+      if (residual != null) take(residual);
+      continue;
+    }
+    if (relation.type === "midpoint") {
+      const point = at(relation.point);
+      const a = at(relation.a);
+      const b = at(relation.b);
+      if (point && a && b) {
+        take(2 * point[0] - a[0] - b[0]);
+        take(2 * point[1] - a[1] - b[1]);
+      }
+      continue;
+    }
+    if (relation.type === "concentric") {
+      const a = at(relation.a);
+      const b = at(relation.b);
+      if (a && b) {
+        take(a[0] - b[0]);
+        take(a[1] - b[1]);
+      }
+      continue;
+    }
+    if (relation.type === "tangent") {
+      const residual = (relation.line ? writeLineTangentResidual : writeCircleTangentResidual)(relation, at, () => {});
+      if (residual != null) take(residual);
+      continue;
+    }
+    if (relation.type === "normal") {
+      const residual = writeNormalResidual(relation, at, () => {});
+      if (residual != null) take(residual);
+      continue;
+    }
+    if (relation.type === "fixed") {
+      const point = at(relation.point);
+      const locked = fixedAt(relation);
+      if (point && locked) {
+        take(point[0] - locked[0]);
+        take(point[1] - locked[1]);
+      }
+      continue;
+    }
+    if (relation.type !== "line") continue;
+    const point = at(relation.point);
+    const through = at(relation.through);
+    if (!point || !through) continue;
+    if (relation.axis === "x" || relation.axis === "y") {
+      take(point[relation.axis === "x" ? 0 : 1] - through[relation.axis === "x" ? 0 : 1]);
+      continue;
+    }
+    const toward = at(relation.toward);
+    if (!toward) continue;
+    const dx = toward[0] - through[0];
+    const dy = toward[1] - through[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-8) continue;
+    take(((point[0] - through[0]) * dy - (point[1] - through[1]) * dx) / len);
+  }
+  return max;
+}
+
+function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold, polish) {
   const relations = activeSketchRelations(sketch);
   if (!relations.length) return;
   const fixedIds = new Set();
@@ -9755,6 +10781,12 @@ function solveSketchDistances(sketch, preferred, hold, softWeight, poseHold) {
     placeImageAnchors(sketch, image);
   }
   if (images.length && typeof refreshSketchImages === "function") refreshSketchImages(sketch);
+  // Holds keep a dimension edit from jumping, but they also leave a small
+  // leftover error. A second pass with a light hold drives the relations
+  // closed, which is the same settle a drag already gets.
+  if (!polish && sketchMaxHardResidual(sketch) > 1e-6) {
+    solveSketchDistances(sketch, preferred, null, 1e-3, poseHold, true);
+  }
 }
 
 function movePointToDistance(sketch, relation, moverId) {
@@ -10078,6 +11110,90 @@ function applyCoincident() {
   else addCoincident(chosen.specs, chosen.moverId);
 }
 
+function distanceSelection() {
+  if (!selectedSketch) return null;
+  const points = livePointSelection();
+  const lines = liveLineSelection();
+  const arcs = liveArcSelection();
+  if (sketchOriginSelected && points.length === 1 && !lines.length && !arcs.length) {
+    if (!sketchPointById(selectedSketch, points[0])) return null;
+    return { a: points[0], b: ORIGIN_KEY, mover: points[0] };
+  }
+  if (sketchOriginSelected) return null;
+  if (points.length === 2 && !lines.length && !arcs.length) {
+    const pair = relationPair(points[0], points[1]);
+    if (!pair) return null;
+    return { a: pair.mover, b: pair.other, mover: pair.mover };
+  }
+  if (points.length === 1 && !lines.length && !arcs.length) {
+    if (!sketchPointById(selectedSketch, points[0])) return null;
+    return { a: points[0], b: ORIGIN_KEY, mover: points[0] };
+  }
+  if (!points.length && lines.length === 1 && !arcs.length) {
+    const current = sketchLineById(selectedSketch, lines[0]);
+    if (!current || !sketchPointById(selectedSketch, current.a) || !sketchPointById(selectedSketch, current.b)) return null;
+    return { a: current.a, b: current.b, mover: current.b };
+  }
+  if (!points.length && !lines.length && arcs.length === 1) {
+    const current = sketchArcById(selectedSketch, arcs[0]);
+    if (!current || !sketchPointById(selectedSketch, current.center) || !sketchPointById(selectedSketch, current.start)) return null;
+    return { a: current.center, b: current.start, mover: current.start };
+  }
+  return null;
+}
+
+function applyDistance() {
+  const chosen = distanceSelection();
+  if (!chosen) return;
+  setSketchDistance(chosen.a, chosen.b, chosen.mover);
+}
+
+function equalSelection() {
+  if (!selectedSketch) return null;
+  const points = livePointSelection();
+  const lines = liveLineSelection();
+  const arcs = liveArcSelection();
+  if (sketchOriginSelected || points.length) return null;
+  if (lines.length === 2 && !arcs.length) {
+    const first = sketchLineRecord(lines[0]);
+    const second = sketchLineRecord(lines[1]);
+    if (!first || !second) return null;
+    return { a: first.line.a, b: first.line.b, c: second.line.a, d: second.line.b };
+  }
+  if (arcs.length === 2 && !lines.length) {
+    const first = sketchArcRecord(arcs[0]);
+    const second = sketchArcRecord(arcs[1]);
+    if (!first || !second) return null;
+    return { a: first.arc.center, b: first.arc.start, c: second.arc.center, d: second.arc.start };
+  }
+  if (lines.length === 1 && arcs.length === 1) {
+    const line = sketchLineRecord(lines[0]);
+    const arc = sketchArcRecord(arcs[0]);
+    if (!line || !arc) return null;
+    return { a: line.line.a, b: line.line.b, c: arc.arc.center, d: arc.arc.start };
+  }
+  return null;
+}
+
+function sameEqualRefs(chosen, a, b, c, d) {
+  if (!chosen) return false;
+  const left = angleSegmentKey(chosen.a, chosen.b);
+  const right = angleSegmentKey(chosen.c, chosen.d);
+  const first = angleSegmentKey(a, b);
+  const second = angleSegmentKey(c, d);
+  return (first === left && second === right) || (first === right && second === left);
+}
+
+function applyEqual() {
+  const chosen = equalSelection();
+  if (!chosen || !equalRefsOk(chosen.a, chosen.b, chosen.c, chosen.d)) return;
+  if (![chosen.a, chosen.b, chosen.c, chosen.d].every((id) => sketchEndpoint(selectedSketch, id))) return;
+  if (![chosen.a, chosen.b, chosen.c, chosen.d].some((id) => localSketchRef(selectedSketch, id))) return;
+  const existing = findSketchEqual(selectedSketch, chosen.a, chosen.b, chosen.c, chosen.d);
+  if (existing) removeSketchRelation(existing.id);
+  else setSketchEqual(chosen.a, chosen.b, chosen.c, chosen.d);
+}
+
 function appendCoincidentChoice(specs, moverId) {
   if (!specs || !specs.length || !selectedSketch) return;
   const existing = specs.map((spec) => coincidentRelation(selectedSketch, spec));
@@ -10183,6 +11299,8 @@ function clearVariableStatus() {
     || status.textContent === "A distance that uses this variable needs a value greater than zero."
     || status.textContent === "An angle that uses this variable needs a value from 0 to 180."
     || status.textContent === "Enter a number. Type #name in a dimension."
+    || status.textContent === "An offset needs a variable of zero or more."
+    || status.textContent === "That variable does not fit this field."
   ) status.textContent = "";
 }
 
@@ -10219,6 +11337,14 @@ function variableFitProblem(id, value) {
       if (relation.type === "angle" && !relation.perpendicular && (value < 0 || value > 180)) {
         return "An angle that uses this variable needs a value from 0 to 180.";
       }
+    }
+  }
+  for (const feature of features) {
+    if (feature.depthVariable === id && !(value > 0)) {
+      return "A distance that uses this variable needs a value greater than zero.";
+    }
+    if ((feature.startOffsetVariable === id || feature.offsetVariable === id) && !(value >= 0)) {
+      return "An offset needs a variable of zero or more.";
     }
   }
   return "";
@@ -10259,6 +11385,26 @@ function driveVariable(variable) {
     touched.push(sketch);
   }
   if (touched.length) refreshSketchDisplay();
+  let featuresChanged = false;
+  for (const feature of features) {
+    if (feature.depthVariable === variable.id && variable.value > 0) {
+      feature.depth = variable.value;
+      featuresChanged = true;
+    }
+    if (feature.startOffsetVariable === variable.id && variable.value >= 0) {
+      feature.startOffset = variable.value;
+      featuresChanged = true;
+    }
+    if (feature.offsetVariable === variable.id && variable.value >= 0) {
+      feature.offset = variable.value;
+      featuresChanged = true;
+    }
+    if (feature.angleVariable === variable.id) {
+      feature.angle = variable.value;
+      featuresChanged = true;
+    }
+  }
+  if (featuresChanged) rebuildFeatures();
   rebuildTree();
 }
 
@@ -10314,6 +11460,12 @@ function deleteVariable(variable) {
     for (const relation of sketch.relations || []) {
       if (relation && relation.variable === variable.id) delete relation.variable;
     }
+  }
+  for (const feature of features) {
+    if (feature.depthVariable === variable.id) delete feature.depthVariable;
+    if (feature.startOffsetVariable === variable.id) delete feature.startOffsetVariable;
+    if (feature.offsetVariable === variable.id) delete feature.offsetVariable;
+    if (feature.angleVariable === variable.id) delete feature.angleVariable;
   }
   const list = ensureVariables();
   const index = list.findIndex((item) => item.id === variable.id);
@@ -10379,6 +11531,91 @@ function dimensionFromVariable(variable, kind) {
   }
   clearVariableStatus();
   return { value: variable.value * Math.PI / 180, variable: variable.id, create: null };
+}
+
+function createVariableFromToken(token, seed, kind) {
+  const named = token ? `No variable named "${token}".` : "That variable does not exist.";
+  if (!window.confirm(`${named} Create a new variable?`)) {
+    clearVariableStatus();
+    return null;
+  }
+  const name = askVariableName(token);
+  if (!name) return null;
+  const existing = variableByName(name);
+  if (existing) return existing;
+  const chosen = askVariableValue("Value", Number.isFinite(seed) ? seed : 1);
+  if (chosen == null) return null;
+  if (kind === "distance" && !(chosen > 0)) {
+    variableStatus("A distance needs a variable greater than zero.");
+    return null;
+  }
+  if (kind === "angle" && (chosen < 0 || chosen > 180)) {
+    variableStatus("An angle needs a variable from 0 to 180.");
+    return null;
+  }
+  if (kind === "offset" && !(chosen >= 0)) {
+    variableStatus("An offset needs a variable of zero or more.");
+    return null;
+  }
+  clearVariableStatus();
+  historyNote();
+  const variable = insertVariable(name, chosen);
+  rebuildTree();
+  return variable;
+}
+
+function measureFits(value, spec) {
+  if (!Number.isFinite(value)) return false;
+  if (spec.kind === "distance" && !(value > 0)) return false;
+  if (spec.kind === "offset" && !(value >= 0)) return false;
+  if (spec.kind === "angle" && (value < 0 || value > 180)) return false;
+  if (spec.min != null && value < spec.min) return false;
+  if (spec.max != null && value > spec.max) return false;
+  return true;
+}
+
+function readMeasureText(entered, spec, { create = false } = {}) {
+  const text = String(entered == null ? "" : entered).trim().replace(/°$/, "");
+  if (!text) return { ok: false, value: NaN, variable: "", missing: "", error: "Enter a number." };
+  if (text.startsWith("#")) {
+    const token = text.slice(1).trim();
+    let found = token ? variableByName(token) : null;
+    if (!found && create) found = createVariableFromToken(token, spec.seed, spec.kind === "offset" ? "offset" : spec.kind);
+    if (!found) {
+      return {
+        ok: false,
+        value: NaN,
+        variable: "",
+        missing: token,
+        error: token ? `No variable named "${token}".` : "That variable does not exist.",
+      };
+    }
+    if (!measureFits(found.value, spec)) {
+      return { ok: false, value: found.value, variable: found.id, missing: "", error: spec.fitError || "That variable does not fit this field." };
+    }
+    clearVariableStatus();
+    return { ok: true, value: found.value, variable: found.id, missing: "", error: "", name: found.name };
+  }
+  const number = Number(text);
+  if (!measureFits(number, spec)) {
+    return { ok: false, value: number, variable: "", missing: "", error: spec.fitError || "Enter a number." };
+  }
+  clearVariableStatus();
+  return { ok: true, value: number, variable: "", missing: "", error: "" };
+}
+
+function shownMeasure(value, variableId) {
+  const variable = variableById(variableId);
+  if (variable) return `#${variable.name}`;
+  return formatSketchDistance(value);
+}
+
+function settleMeasureInput(input, spec) {
+  if (!input) return readMeasureText("", spec);
+  const result = readMeasureText(input.value, spec, { create: true });
+  if (result.ok && result.variable) input.value = `#${result.name}`;
+  else if (result.ok) input.value = formatSketchDistance(result.value);
+  return result;
 }
 
 function parseDimensionEntry(entered, kind, current) {
@@ -10841,11 +12078,12 @@ function appendEqualChoice(a, b, c, d) {
   if (![a, b, c, d].every((id) => sketchEndpoint(selectedSketch, id))) return;
   if (![a, b, c, d].some((id) => localSketchRef(selectedSketch, id))) return;
   const existing = findSketchEqual(selectedSketch, a, b, c, d);
+  const shortcut = sameEqualRefs(equalSelection(), a, b, c, d) ? "E" : "";
   if (existing) {
-    menu.append(menuItem("Remove equal", () => removeSketchRelation(existing.id), "danger"));
+    menu.append(menuItem("Remove equal", () => removeSketchRelation(existing.id), "danger", shortcut));
     return;
   }
-  menu.append(menuItem("Equal", () => setSketchEqual(a, b, c, d)));
+  menu.append(menuItem("Equal", () => setSketchEqual(a, b, c, d), null, shortcut));
 }
 
 function appendMidpointChoice(point, a, b) {
@@ -10892,6 +12130,7 @@ function setSketchFixed(ids) {
       at: [point.at[0], point.at[1]],
     });
   }
+  solveSketchDistances(selectedSketch);
   refreshSketchAfterRelation();
 }
 
@@ -11165,7 +12404,7 @@ function syncSketchRelations() {
   const group = designSketch && designSketch.querySelector(".relations");
   if (!group) return;
   group.replaceChildren();
-  if (!selectedSketch || mode !== "3d") return;
+  if (!sketchEditActive()) return;
   for (const relation of selectedSketch.relations || []) {
     if (!relation) continue;
     if (relation.type === "radius") {
@@ -11834,9 +13073,11 @@ function appendSketchPointRelations(ids, focusId) {
       return;
     }
     const existing = findSketchDistance(selectedSketch, ids[0], ORIGIN_KEY);
+    const distanceKey = distanceSelection();
+    const originShortcut = distanceKey && distanceKey.b === ORIGIN_KEY && distanceKey.a === ids[0] ? "D" : "";
     menu.append(menuItem(existing ? "Edit distance from origin" : "Distance from origin", () => {
       setSketchDistance(ids[0], ORIGIN_KEY, ids[0]);
-    }));
+    }, null, originShortcut));
     if (existing) {
       menu.append(menuItem("Remove distance from origin", () => removeSketchRelation(existing.id), "danger"));
     }
@@ -11857,9 +13098,14 @@ function appendSketchPointRelations(ids, focusId) {
     const pair = relationPair(id, otherId);
     if (!pair) return;
     const existing = findSketchDistance(selectedSketch, pair.mover, pair.other);
+    const distanceKey = distanceSelection();
+    const pairShortcut = distanceKey && (
+      (distanceKey.a === pair.mover && distanceKey.b === pair.other)
+      || (distanceKey.a === pair.other && distanceKey.b === pair.mover)
+    ) ? "D" : "";
     menu.append(menuItem(existing ? "Edit distance" : "Distance", () => {
       setSketchDistance(pair.mover, pair.other, pair.mover);
-    }));
+    }, null, pairShortcut));
     if (existing) menu.append(menuItem("Remove distance", () => removeSketchRelation(existing.id), "danger"));
     appendSketchRelationChoice("Horizontal", { point: pair.mover, through: pair.other, axis: "y" });
     appendSketchRelationChoice("Vertical", { point: pair.mover, through: pair.other, axis: "x" });
@@ -11879,7 +13125,7 @@ function appendSketchPointRelations(ids, focusId) {
 }
 
 function openReferenceMenu(event, el) {
-  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  if (!sketchEditActive() || splineDraft) return;
   let kind = el.dataset.refKind;
   let id = el.dataset.refId;
   event.preventDefault();
@@ -11948,7 +13194,7 @@ function appendCurveEqualChoice() {
 }
 
 function openSketchPointMenu(event, el) {
-  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  if (!sketchEditActive() || splineDraft) return;
   const id = el.dataset.pointId;
   if (!(selectedSketch.points || []).some((point) => point.id === id)) return;
   event.preventDefault();
@@ -11990,7 +13236,10 @@ function paintLineSelection() {
     const state = status.get(el.dataset.lineId) || "under";
     el.classList.toggle("defined", state === "full");
     el.classList.toggle("over", state === "over");
+    const line = selectedSketch && sketchLineById(selectedSketch, el.dataset.lineId);
+    el.classList.toggle("construction", !!(line && line.construction));
   }
+  paintConstructionButton();
   paintReferenceSelection();
 }
 
@@ -12189,7 +13438,7 @@ function lineMenuTargets(id) {
 }
 
 function openSketchLineMenu(event, el) {
-  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  if (!sketchEditActive() || splineDraft) return;
   const line = sketchLineById(selectedSketch, el.dataset.lineId);
   if (!line) return;
   event.preventDefault();
@@ -12200,9 +13449,14 @@ function openSketchLineMenu(event, el) {
     const current = sketchLineById(selectedSketch, targets[0]);
     if (current && sketchPointById(selectedSketch, current.a) && sketchPointById(selectedSketch, current.b)) {
       const existing = findSketchDistance(selectedSketch, current.a, current.b);
+      const distanceKey = distanceSelection();
+      const lineShortcut = distanceKey && (
+        (distanceKey.a === current.a && distanceKey.b === current.b)
+        || (distanceKey.a === current.b && distanceKey.b === current.a)
+      ) ? "D" : "";
       menu.append(menuItem(existing ? "Edit distance" : "Distance", () => {
         setSketchDistance(current.a, current.b, current.b);
-      }));
+      }, null, lineShortcut));
       if (existing) menu.append(menuItem("Remove distance", () => removeSketchRelation(existing.id), "danger"));
       appendSketchRelationChoice("Horizontal", { point: current.a, through: current.b, axis: "y" });
       appendSketchRelationChoice("Vertical", { point: current.a, through: current.b, axis: "x" });
@@ -12433,7 +13687,7 @@ function arcMenuTargets(id) {
 }
 
 function openSketchArcMenu(event, el) {
-  if (!selectedSketch || splineDraft || mode !== "3d") return;
+  if (!sketchEditActive() || splineDraft) return;
   const arc = sketchArcById(selectedSketch, el.dataset.arcId);
   if (!arc) return;
   event.preventDefault();
@@ -12444,9 +13698,14 @@ function openSketchArcMenu(event, el) {
     const current = sketchArcById(selectedSketch, targets[0]);
     if (current && sketchPointById(selectedSketch, current.center) && sketchPointById(selectedSketch, current.start)) {
       const existing = findSketchDistance(selectedSketch, current.center, current.start);
+      const distanceKey = distanceSelection();
+      const radiusShortcut = distanceKey && (
+        (distanceKey.a === current.center && distanceKey.b === current.start)
+        || (distanceKey.a === current.start && distanceKey.b === current.center)
+      ) ? "D" : "";
       menu.append(menuItem(existing ? "Edit radius" : "Radius", () => {
         setSketchDistance(current.center, current.start, current.start);
-      }));
+      }, null, radiusShortcut));
       if (existing) menu.append(menuItem("Remove radius", () => removeSketchRelation(existing.id), "danger"));
       const points = livePointSelection();
       if (points.length === 1) {
@@ -12664,7 +13923,7 @@ function pruneUnresolvedSketchRelations() {
   for (const sketch of sketches) {
     if (!sketch || !sketch.relations) continue;
     sketch.relations = sketch.relations.filter((relation) => (
-      relation && relationPointRefs(relation).every((ref) => !!sketchEndpoint(sketch, ref))
+      relation && relationPointRefs(relation).every((ref) => topologyRefLive(sketch, ref))
     ));
   }
 }
@@ -12675,6 +13934,12 @@ function pruneVariableBindings() {
       if (!relation || !relation.variable) continue;
       if (relation.perpendicular || !variableById(relation.variable)) delete relation.variable;
     }
+  }
+  for (const feature of features) {
+    if (feature.depthVariable && !variableById(feature.depthVariable)) delete feature.depthVariable;
+    if (feature.startOffsetVariable && !variableById(feature.startOffsetVariable)) delete feature.startOffsetVariable;
+    if (feature.offsetVariable && !variableById(feature.offsetVariable)) delete feature.offsetVariable;
+    if (feature.angleVariable && !variableById(feature.angleVariable)) delete feature.angleVariable;
   }
 }
 
@@ -12711,6 +13976,30 @@ function syncBoundDimensions(solve) {
     }
   }
   if (refresh) refreshSketchAfterRelation();
+  let featuresChanged = false;
+  for (const feature of features) {
+    const depthVar = variableById(feature.depthVariable);
+    if (depthVar && depthVar.value > 0 && Math.abs((feature.depth || 0) - depthVar.value) > 1e-4) {
+      feature.depth = depthVar.value;
+      featuresChanged = true;
+    }
+    const startVar = variableById(feature.startOffsetVariable);
+    if (startVar && startVar.value >= 0 && Math.abs((feature.startOffset || 0) - startVar.value) > 1e-4) {
+      feature.startOffset = startVar.value;
+      featuresChanged = true;
+    }
+    const offsetVar = variableById(feature.offsetVariable);
+    if (offsetVar && offsetVar.value >= 0 && Math.abs((feature.offset || 0) - offsetVar.value) > 1e-4) {
+      feature.offset = offsetVar.value;
+      featuresChanged = true;
+    }
+    const angleVar = variableById(feature.angleVariable);
+    if (angleVar && Math.abs((feature.angle || 0) - angleVar.value) > 1e-4) {
+      feature.angle = angleVar.value;
+      featuresChanged = true;
+    }
+  }
+  if (featuresChanged && solve) rebuildFeatures();
 }
 
 function packSketchRelations(relations) {
@@ -12867,7 +14156,9 @@ function packSketchLines(lines, points) {
     const key = [line.a, line.b].slice().sort().join(":");
     if (seen.has(key)) continue;
     seen.add(key);
-    packed.push({ id: line.id, a: line.a, b: line.b });
+    const packedLine = { id: line.id, a: line.a, b: line.b };
+    if (line.construction) packedLine.construction = true;
+    packed.push(packedLine);
   }
   return packed;
 }
@@ -12886,7 +14177,9 @@ function readSketchLines(list, points) {
     let id = typeof record.id === "string" && record.id ? record.id : newId();
     if (seen.has(id)) id = newId();
     seen.add(id);
-    lines.push({ id, a, b });
+    const line = { id, a, b };
+    if (record.construction === true) line.construction = true;
+    lines.push(line);
   }
   return lines;
 }
@@ -12968,6 +14261,10 @@ function packSketch(sketch) {
     plane: sketch.plane,
     curves: (sketch.curves || []).map(packCurve).filter(Boolean),
   };
+  if (storesPlaneFrame(sketch.plane)) {
+    const frame = packPlaneAxes(livePlaneAxes(sketch.plane) || storedPlaneAxes(sketch.plane) || readPlaneAxes(sketch.planeFrame));
+    if (frame) packed.planeFrame = frame;
+  }
   const points = packSketchPoints(sketch.points);
   if (points.length) packed.points = points;
   const lines = packSketchLines(sketch.lines, sketch.points);
@@ -12976,8 +14273,11 @@ function packSketch(sketch) {
   if (arcs.length) packed.arcs = arcs;
   const relations = packSketchRelations(sketch.relations);
   if (relations.length) packed.relations = relations;
+  const topologyRefs = packTopologyRefs(sketch);
+  if (topologyRefs) packed.topologyRefs = topologyRefs;
   const images = (sketch.images || []).map(packSketchImage).filter(Boolean);
   if (images.length) packed.images = images;
+  packed.hidden = !!sketch.hidden;
   return packed;
 }
 
@@ -13137,7 +14437,10 @@ function setPartTransparent(mesh, transparent) {
 }
 
 function syncImages() {
-  for (const mesh of imageMeshes) mesh.visible = mode === "3d" && !mesh.userData.hiddenByUser;
+  for (const mesh of imageMeshes) {
+    const sketch = sketchOfImage(mesh);
+    mesh.visible = mode === "3d" && !mesh.userData.hiddenByUser && (!sketch || sketchIsVisible(sketch));
+  }
   if (selectedImage && !selectedImage.visible) selectImage(null);
 }
 
@@ -13151,11 +14454,19 @@ function setImageVisible(mesh, visible) {
 function showAllParts() {
   historyNote();
   for (const mesh of meshes) setPartVisible(mesh, true);
+  for (const feature of features) feature.hidden = false;
+  for (const sketch of sketches) sketch.hidden = false;
+  originHidden = false;
+  originGroup.visible = mode === "3d";
+  for (const plane of datumPlanes) setDatumVisible(plane, true);
+  paintPlanes();
   for (const mesh of imageMeshes) {
     mesh.userData.hiddenByUser = false;
     const image = imageRecordOf(mesh);
     if (image) image.hidden = false;
   }
+  rebuildTree();
+  rebuildSketchLines();
   syncImages();
 }
 
@@ -13176,7 +14487,7 @@ const PROJECT_VERSION = 1;
 const PROJECT_KEYS = new Set(["format", "version", "parts", "images", "sketches", "features", "order", "objects", "parameters", "view"]);
 const IMAGE_KEYS = new Set(["id", "name", "mime", "data", "hidden", "seeThrough", "center", "width", "height", "aspect", "flipX", "flipY", "angle", "anchors"]);
 const LEGACY_IMAGE_KEYS = new Set(["id", "name", "mime", "data", "placedMode", "hidden", "seeThrough", "frame"]);
-const SKETCH_KEYS = new Set(["id", "name", "plane", "curves", "points", "lines", "arcs", "relations", "images"]);
+const SKETCH_KEYS = new Set(["id", "name", "plane", "planeFrame", "curves", "points", "lines", "arcs", "relations", "images", "topologyRefs", "hidden"]);
 const FRAME_KEYS = new Set(["center", "xAxis", "yAxis", "normal", "width", "height", "aspect"]);
 const IMAGE_LIFT = 0.45;
 const IMAGE_LIFT_STEP = 0.06;
@@ -13216,13 +14527,16 @@ function cancelSketchArm() {
   sketchArm = false;
   if (placeState === "idle") hidePlacePrompt();
   else addSketchButton.setAttribute("aria-pressed", "false");
+  paintPlanes();
 }
 
 function beginSketchArm() {
   cancelPlace();
+  cancelPlane();
   sketchArm = true;
   if (mode !== "3d") setMode("3d");
-  showPlacePrompt("Select a plane.");
+  showPlacePrompt("Select a plane or a face.");
+  paintPlanes();
 }
 
 function cancelPlace() {
@@ -13264,6 +14578,24 @@ function newId() {
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+if (sketchConfirm) {
+  sketchConfirm.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
+}
+if (sketchSaveButton) {
+  sketchSaveButton.addEventListener("click", () => {
+    closeMenu();
+    exitDesignSketchEdit();
+  });
+}
+if (sketchCancelButton) {
+  sketchCancelButton.addEventListener("click", () => {
+    closeMenu();
+    cancelDesignSketchEdit();
+  });
+}
+
 perspectiveButton.addEventListener("click", () => {
   perspectiveOn = !perspectiveOn;
   perspectiveButton.setAttribute("aria-pressed", String(perspectiveOn));
@@ -13274,7 +14606,7 @@ perspectiveButton.addEventListener("click", () => {
 
 imageButton.addEventListener("click", () => {
   closeMenu();
-  if (!selectedSketch || mode !== "3d" || placeState !== "idle") return;
+  if (!sketchEditActive() || placeState !== "idle") return;
   imageFileInput.click();
 });
 
@@ -13282,6 +14614,7 @@ if (variableButton) variableButton.addEventListener("click", () => createVariabl
 
 addSketchButton.addEventListener("click", () => {
   closeMenu();
+  cancelPlane();
   if (sketchArm) {
     cancelSketchArm();
     return;
@@ -13292,6 +14625,7 @@ addSketchButton.addEventListener("click", () => {
     return;
   }
   beginSketchArm();
+  paintPlanes();
 });
 
 document.getElementById("place-cancel").addEventListener("click", () => {
@@ -13391,7 +14725,7 @@ function frameForSketchImage(sketch, image) {
   const s = Math.sin(angle);
   const xSign = image.flipX ? -1 : 1;
   const ySign = image.flipY ? -1 : 1;
-  const center = new THREE.Vector3()
+  const center = basis.origin.clone()
     .addScaledVector(basis.xAxis, image.center[0])
     .addScaledVector(basis.yAxis, image.center[1])
     .addScaledVector(basis.normal, imageLift(sketch, image));
@@ -13413,9 +14747,10 @@ function commitImageFrame(mesh) {
   const frame = mesh && mesh.userData.frame;
   if (!image || !sketch || !frame) return;
   const basis = planeFrame(sketch.plane);
+  const local = frame.center.clone().sub(basis.origin);
   image.center = [
-    Math.round(frame.center.dot(basis.xAxis) * 10000) / 10000,
-    Math.round(frame.center.dot(basis.yAxis) * 10000) / 10000,
+    Math.round(local.dot(basis.xAxis) * 10000) / 10000,
+    Math.round(local.dot(basis.yAxis) * 10000) / 10000,
   ];
   image.width = frame.width;
   image.height = frame.height;
@@ -13509,7 +14844,8 @@ function sketchImagePlacement(sketch, aspect) {
     if (!position) continue;
     for (let i = 0; i < position.count; i++) {
       vertex.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
-      include(vertex.dot(basis.xAxis), vertex.dot(basis.yAxis));
+      const uv = planeUv(basis, vertex);
+      include(uv[0], uv[1]);
     }
   }
   for (const point of sketch.points || []) if (point && point.at) include(point.at[0], point.at[1]);
@@ -13701,6 +15037,7 @@ function closeMenu() {
   menu.hidden = true;
   menu.replaceChildren();
   if (fileMenuButton) fileMenuButton.setAttribute("aria-expanded", "false");
+  closeRectMenu();
 }
 
 function menuItem(label, action, className, shortcut) {
@@ -13794,7 +15131,7 @@ function loadFaceDetector() {
 // A pupil hole is a full circle: every edge is an arc about one center.
 function pupilCircles(part) {
   const circles = [];
-  for (const loop of part.loops) {
+  for (const loop of part.loops || []) {
     if (loop.kind !== "hole" || !loop.curves || loop.curves.length < 2) continue;
     if (!loop.curves.every((curve) => curve.type === "arc" && curve.center)) continue;
     const [x, y] = loop.curves[0].center;
@@ -14058,8 +15395,7 @@ function openOriginMenu(event, { reveal = true } = {}) {
 
 function sketchAcceptsOrigin() {
   return !!(
-    selectedSketch
-    && mode === "3d"
+    sketchEditActive()
     && placeState === "idle"
     && !sketchArm
     && !splineTool
@@ -14196,16 +15532,68 @@ function pickHit(event, { images = true, planes = true } = {}) {
     };
   }
   if (!planes || mode !== "3d" || !planesGroup.visible) return null;
-  const planeHit = raycaster.intersectObjects(datumPlanes, false)[0];
+  const planeHit = raycaster.intersectObjects(allPlanes().filter((plane) => plane.visible), false)[0];
   if (!planeHit) return null;
   return { kind: "plane", mesh: planeHit.object, point: planeHit.point.clone(), faceNormal: null };
+}
+
+function sketchClientDistance(sketch, event) {
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const host = viewport.getBoundingClientRect();
+  let best = Infinity;
+  const consider = (samples) => {
+    if (!samples || samples.length < 2) return;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = projectPlanePoint(sketch.plane, samples[i][0], samples[i][1], width, height);
+      const b = projectPlanePoint(sketch.plane, samples[i + 1][0], samples[i + 1][1], width, height);
+      if (!a || !b) continue;
+      const ax = host.left + a.x;
+      const ay = host.top + a.y;
+      const bx = host.left + b.x;
+      const by = host.top + b.y;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - ax) * dx + (event.clientY - ay) * dy) / len2));
+      best = Math.min(best, Math.hypot(event.clientX - (ax + dx * t), event.clientY - (ay + dy * t)));
+    }
+  };
+  for (const curve of sketch.curves || []) {
+    if (curve.type === "spline") consider(sampleSplineCurve(splineCoords(sketch, curve), curve.closed, curve.handles));
+  }
+  for (const line of sketch.lines || []) consider(sketchLineEnds(sketch, line));
+  for (const arc of sketch.arcs || []) consider(sketchArcSamples(sketch, arc));
+  for (const point of sketch.points || []) {
+    if (!point || !point.at) continue;
+    const at = projectPlanePoint(sketch.plane, point.at[0], point.at[1], width, height);
+    if (!at) continue;
+    best = Math.min(best, Math.hypot(event.clientX - (host.left + at.x), event.clientY - (host.top + at.y)));
+  }
+  return best;
+}
+
+function pickSketch(event) {
+  if (!event || mode !== "3d" || sketchEditActive()) return null;
+  let best = null;
+  let bestDist = 8;
+  for (const sketch of sketches) {
+    if (!sketchIsVisible(sketch)) continue;
+    const dist = sketchClientDistance(sketch, event);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = sketch;
+    }
+  }
+  return best;
 }
 
 function pickDatumPlane(event) {
   if (mode !== "3d" || !planesGroup.visible) return null;
   eventToPointer(event);
   raycaster.setFromCamera(pointer, viewCamera());
-  const hit = raycaster.intersectObjects(datumPlanes, false)[0];
+  const visible = allPlanes().filter((plane) => plane.visible);
+  const hit = raycaster.intersectObjects(visible, false)[0];
   return hit ? hit.object : null;
 }
 
@@ -14221,12 +15609,12 @@ const marqueeBox = new THREE.Box3();
 let boxSelect = null;
 
 function marqueeAllowed() {
-  if (mode === "svg" || placeState !== "idle" || sketchArm || extrudeSession) return false;
+  if (mode === "svg" || placeState !== "idle" || sketchArm || extrudeSession || planeSession) return false;
   if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || arcDrag || sketchDrag) return false;
-  if (edgeTool && selectedSketch && mode === "3d") return false;
-  if (rectangleTool && selectedSketch && mode === "3d") return false;
-  if (lineTool && selectedSketch && mode === "3d") return false;
-  if ((circleTool || arcTool) && selectedSketch && mode === "3d") return false;
+  if (edgeTool && sketchEditActive()) return false;
+  if (rectangleTool && sketchEditActive()) return false;
+  if (lineTool && sketchEditActive()) return false;
+  if ((circleTool || arcTool) && sketchEditActive()) return false;
   return true;
 }
 
@@ -14358,6 +15746,7 @@ function viewObjectsInRect(rect, host) {
   }
   if (mode === "3d") {
     for (const sketch of sketches) {
+      if (!sketchIsVisible(sketch)) continue;
       if (sketchHitsMarquee(sketch, rect, host)) hits.push({ kind: "sketch", key: sketch.id });
     }
     if (originHitsMarquee(rect)) hits.push({ kind: "origin", key: ORIGIN_KEY });
@@ -14603,6 +15992,7 @@ function releaseExclusiveSelection() {
   const hadDatum = !!(selectedPlane || selectedSketch || selectedOrigin);
   selectedPlane = null;
   selectedSketch = null;
+  sketchEditing = false;
   selectedOrigin = false;
   if (hadDatum) syncSketchChrome();
   paintSvgSelection(null);
@@ -14636,7 +16026,7 @@ function setObjectSelection(items) {
       return;
     }
     if (item.kind === "plane") {
-      const plane = datumPlanes.find((entry) => `plane:${entry.userData.axis}` === item.key);
+      const plane = allPlanes().find((entry) => planeKey(entry.userData.axis) === item.key);
       if (plane) selectPlane(plane);
       else selectMesh(null);
       return;
@@ -14746,7 +16136,7 @@ function finishBoxSelect(event) {
   };
   const gesture = event.altKey ? "remove" : event.shiftKey ? "add" : "replace";
   const host = viewport.getBoundingClientRect();
-  if (selectedSketch && mode === "3d") {
+  if (sketchEditActive()) {
     applySplineMarquee(splineNodesInRect(rect, host), gesture);
     applyPointMarquee(sketchPointsInRect(rect, host), gesture);
     applyLineMarquee(sketchLinesInRect(rect, host), gesture);
@@ -14787,7 +16177,7 @@ function onViewPointerDown(event) {
   }
   if (event.button !== 0) return;
   if (event.altKey) event.preventDefault();
-  if (edgeTool && selectedSketch && mode === "3d" && edgeCorner && beginEdgeStroke(event)) return;
+  if (edgeTool && sketchEditActive() && edgeCorner && beginEdgeStroke(event)) return;
   press = { x: event.clientX, y: event.clientY };
   if (!marqueeAllowed()) return;
   boxSelect = {
@@ -14806,12 +16196,21 @@ function onViewPointerMove(event) {
     refitEdgeStroke(event);
     return;
   }
-  if (splineTool && selectedSketch && !splineDrag) updateSplineCursor(event);
-  if (pointTool && selectedSketch && !pointDrag) updatePointCursor(event);
-  if (lineTool && selectedSketch && !lineDrag) updateLineCursor(event);
-  if ((circleTool || arcTool) && selectedSketch && !arcDrag) updateRoundCursor(event);
-  if (edgeTool && selectedSketch && mode === "3d") updateEdgeCursor(event);
-  if (rectangleTool && selectedSketch && mode === "3d") updateRectangleCursor(event);
+  if (splineTool && sketchEditActive() && !splineDrag) updateSplineCursor(event);
+  if (pointTool && sketchEditActive() && !pointDrag) updatePointCursor(event);
+  if (lineTool && sketchEditActive() && !lineDrag) updateLineCursor(event);
+  if ((circleTool || arcTool) && sketchEditActive() && !arcDrag) updateRoundCursor(event);
+  if (edgeTool && sketchEditActive()) updateEdgeCursor(event);
+  if (rectangleTool && sketchEditActive()) updateRectangleCursor(event);
+  if (!drag && mode === "3d") {
+    const next = pickTopology(event);
+    const key = next ? `${next.kind}:${next.id}` : "";
+    const prev = hoverTopology ? `${hoverTopology.kind}:${hoverTopology.id}` : "";
+    if (key !== prev) {
+      hoverTopology = next ? { kind: next.kind, id: next.id } : null;
+      paintTopology();
+    }
+  }
   updateBoxSelect(event);
   if (!drag || event.pointerId !== drag.pointerId) return;
   if (drag.button === 2 && !drag.moved) {
@@ -14844,6 +16243,13 @@ function endDrag(event) {
     else openOriginMenu(event);
     return;
   }
+  if (hit && hit.kind === "part") {
+    const face = featurePlaneFromHit(hit);
+    if (face) {
+      openPlaneMenu(event, face, { point: hit.point });
+      return;
+    }
+  }
   if (hit && hit.kind === "plane") {
     openPlaneMenu(event, hit.mesh, { point: hit.point });
     return;
@@ -14875,11 +16281,20 @@ function onViewClick(event) {
   press = null;
   if (moved > 4) return;
   if (sketchArm) {
+    const face = pickFeaturePlane(event);
+    if (face) {
+      choosePlane(face.userData.axis);
+      return;
+    }
     const plane = pickDatumPlane(event);
     if (plane) choosePlane(plane.userData.axis);
     return;
   }
   if (placeState !== "idle") return;
+  if (planeSession) {
+    pickPlaneSession(event);
+    return;
+  }
   if (extrudeSession) {
     if (extrudeEndSelect && extrudeEndSelect.value === "upTo") {
       const target = pickExtrudeTarget(event);
@@ -14890,58 +16305,55 @@ function onViewClick(event) {
     }
     return;
   }
-  if (splineTool && selectedSketch && mode === "3d") {
+  if (splineTool && sketchEditActive()) {
     placeSplinePoint(event);
     return;
   }
-  if (pointTool && selectedSketch && mode === "3d") {
+  if (pointTool && sketchEditActive()) {
     placeSketchPoint(event);
     return;
   }
-  if (lineTool && selectedSketch && mode === "3d") {
+  if (lineTool && sketchEditActive()) {
     placeLinePoint(event);
     return;
   }
-  if ((circleTool || arcTool) && selectedSketch && mode === "3d") {
+  if ((circleTool || arcTool) && sketchEditActive()) {
     placeRoundPoint(event, circleTool ? "circle" : "arc");
     return;
   }
-  if (rectangleTool && selectedSketch && mode === "3d") {
+  if (rectangleTool && sketchEditActive()) {
     placeRectanglePoint(event);
     return;
   }
-  if (edgeTool && selectedSketch && mode === "3d") return;
+  if (edgeTool && sketchEditActive()) return;
+  const topo = pickTopology(event);
+  if (topo && !sketchEditActive()) {
+    selectTopology(topo);
+    return;
+  }
+  const sketchHitItem = pickSketch(event);
+  if (sketchHitItem) {
+    selectSketch(sketchHitItem, { reveal: true });
+    return;
+  }
   const hit = pickHit(event);
+  if (sketchEditActive()) {
+    if (hit && hit.kind === "image") selectImage(hit.mesh);
+    else if (hit && hit.kind === "origin" && sketchAcceptsOrigin()) selectSketchOrigin(!!event.shiftKey);
+    else clearSketchEditSelection();
+    return;
+  }
   if (hit && hit.kind === "image") selectImage(hit.mesh);
-  else if (hit && hit.kind === "origin") {
-    if (sketchAcceptsOrigin()) selectSketchOrigin(!!event.shiftKey);
-    else selectOrigin();
-  } else if (hit && hit.kind === "plane") {
-    if (selectedSketch && hit.mesh.userData.axis === selectedSketch.plane) {
-      if (splineSelection.length) {
-        splineSelection = [];
-        paintSplineSelection();
-      }
-      if (pointSelection.length) {
-        pointSelection = [];
-        paintPointSelection();
-      }
-      if (lineSelection.length) {
-        lineSelection = [];
-        paintLineSelection();
-      }
-      if (arcSelection.length) {
-        arcSelection = [];
-        paintArcSelection();
-      }
-      if (sketchOriginSelected) {
-        sketchOriginSelected = false;
-        paintOrigin();
-      }
-      return;
-    }
-    selectPlane(hit.mesh);
-  } else selectMesh(hit && hit.kind === "part" ? hit.mesh : null);
+  else if (hit && hit.kind === "origin") selectOrigin();
+  else if (hit && hit.kind === "part") {
+    const face = featurePlaneFromHit(hit);
+    if (face) selectPlane(face);
+    else selectMesh(hit.mesh);
+  } else if (hit && hit.kind === "plane") selectPlane(hit.mesh);
+  else {
+    if (!hit) selectTopology(null);
+    selectMesh(hit && hit.kind === "part" ? hit.mesh : null);
+  }
 }
 
 function onSketchOverlayPointerDown(event) {
@@ -14987,7 +16399,18 @@ view.addEventListener("dblclick", (event) => {
     if (feature) beginExtrudeEdit(feature);
     return;
   }
+  if (planeSession) return;
+  const sketchHitItem = pickSketch(event);
+  if (sketchHitItem) {
+    editSketch(sketchHitItem);
+    return;
+  }
   const hit = pickHit(event);
+  if (hit && hit.kind === "plane" && hit.mesh && hit.mesh.userData.planeFeatureId) {
+    const feature = featureById(hit.mesh.userData.planeFeatureId);
+    if (feature) beginPlaneEdit(feature);
+    return;
+  }
   if (hit && hit.kind === "part" && hit.mesh && hit.mesh.userData.featureId) {
     const feature = featureById(hit.mesh.userData.featureId);
     if (feature) beginExtrudeEdit(feature);
@@ -15079,6 +16502,10 @@ window.addEventListener("keydown", (event) => {
   onSplineShift(event);
   syncMarqueeModifiers(event);
   if (event.key === "Escape") {
+    if (rectMenu && !rectMenu.hidden) {
+      closeRectMenu();
+      return;
+    }
     if (!menu.hidden) {
       closeMenu();
       return;
@@ -15089,6 +16516,10 @@ window.addEventListener("keydown", (event) => {
     }
     if (extrudeSession) {
       cancelExtrude();
+      return;
+    }
+    if (planeSession) {
+      cancelPlane();
       return;
     }
     if (boxSelect) {
@@ -15194,6 +16625,10 @@ window.addEventListener("keydown", (event) => {
       exitSketchEdit();
       return;
     }
+    if (sketchEditing) {
+      exitDesignSketchEdit();
+      return;
+    }
     if (sketchArm) {
       cancelSketchArm();
       return;
@@ -15263,31 +16698,59 @@ window.addEventListener("keydown", (event) => {
       closeMenu();
       return;
     }
-    if (key === "p" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+    if (key === "s" && event.shiftKey && sketchEditActive() && placeState === "idle" && !sketchArm) {
       event.preventDefault();
       closeMenu();
       setPointTool(!pointTool);
       return;
     }
-    if (key === "l" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+    if (key === "d" && sketchAcceptsOrigin()) {
+      event.preventDefault();
+      closeMenu();
+      applyDistance();
+      return;
+    }
+    if (key === "n" && !event.shiftKey && placeState === "idle" && !sketchArm) {
+      event.preventDefault();
+      closeMenu();
+      if (selectedPlane) {
+        lookNormalToPlane(selectedPlane);
+        return;
+      }
+      if (sketchEditActive()) lookNormalToActiveSketch();
+      return;
+    }
+    if (key === "e" && sketchAcceptsOrigin()) {
+      event.preventDefault();
+      closeMenu();
+      applyEqual();
+      return;
+    }
+    if (key === "l" && sketchEditActive() && placeState === "idle" && !sketchArm) {
       event.preventDefault();
       closeMenu();
       setLineTool(!lineTool);
       return;
     }
-    if (key === "c" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+    if (key === "q" && sketchEditActive() && placeState === "idle" && !sketchArm) {
+      event.preventDefault();
+      closeMenu();
+      toggleConstruction();
+      return;
+    }
+    if (key === "c" && sketchEditActive() && placeState === "idle" && !sketchArm) {
       event.preventDefault();
       closeMenu();
       setCircleTool(!circleTool);
       return;
     }
-    if (key === "a" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+    if (key === "a" && sketchEditActive() && placeState === "idle" && !sketchArm) {
       event.preventDefault();
       closeMenu();
       setArcTool(!arcTool);
       return;
     }
-    if (key === "i" && selectedSketch && mode === "3d" && placeState === "idle" && !sketchArm) {
+    if (key === "i" && sketchEditActive() && placeState === "idle" && !sketchArm) {
       event.preventDefault();
       closeMenu();
       if (sketchAcceptsOrigin()) applyCoincident();
@@ -15371,6 +16834,9 @@ window.addEventListener("keydown", (event) => {
   deleteImage(selectedImage);
 });
 window.addEventListener("pointerdown", (event) => {
+  if (rectMenu && !rectMenu.hidden && !rectMenu.contains(event.target) && !(rectMoreButton && rectMoreButton.contains(event.target))) {
+    closeRectMenu();
+  }
   if (menu.hidden || menu.contains(event.target)) return;
   if (fileMenuButton && fileMenuButton.contains(event.target)) return;
   closeMenu();
@@ -15892,7 +17358,7 @@ function appendSheetPad() {
   rect.setAttribute("y", (-(sheetPad.position.y + h / 2)).toFixed(4));
   rect.setAttribute("width", w.toFixed(4));
   rect.setAttribute("height", h.toFixed(4));
-  rect.setAttribute("fill", "#24262a");
+  rect.setAttribute("fill", themeColors().sheet);
   rect.setAttribute("pointer-events", "none");
   svgSheet.append(rect);
 }
@@ -15957,7 +17423,7 @@ function appendSvgPart(mesh) {
     text.setAttribute("y", (-(label.position.y + label.scale.y / 2)).toFixed(4));
     text.setAttribute("text-anchor", "middle");
     text.setAttribute("dominant-baseline", "central");
-    text.setAttribute("fill", "#f6f3ee");
+    text.setAttribute("fill", themeColors().ink);
     text.setAttribute("font-family", "Segoe UI, system-ui, sans-serif");
     text.setAttribute("font-weight", "600");
     text.setAttribute("font-size", fontSize.toFixed(4));
@@ -16168,7 +17634,7 @@ function animate() {
   layoutOrigin();
   if (selectedImage) layoutHandles();
   if (editingKey) layoutSketchOverlay();
-  if (selectedSketch && mode === "3d") layoutDesignSketch();
+  if (sketchEditActive()) layoutDesignSketch();
   renderer.render(scene, viewCamera());
   renderOrientationCube();
 }
@@ -16328,6 +17794,7 @@ function captureSelection() {
     feature: selectedFeature ? selectedFeature.id : null,
     image: selectedImage ? selectedImage.userData.id : null,
     sketch: selectedSketch ? selectedSketch.id : null,
+    sketchEditing: !!sketchEditing,
     plane: selectedPlane ? selectedPlane.userData.axis : null,
     origin: selectedOrigin,
     editing: editingKey,
@@ -16515,6 +17982,7 @@ function disposePartMesh(mesh) {
   if (index >= 0) meshes.splice(index, 1);
   mesh.geometry.dispose();
   mesh.material.dispose();
+  if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
 }
 
 function applyPartsHistory(payload) {
@@ -16571,7 +18039,7 @@ function applySketchesHistory(list) {
   for (const record of records) {
     if (!record || typeof record !== "object") continue;
     const plane = record.plane;
-    if (plane !== "x" && plane !== "y" && plane !== "z") continue;
+    if (!isSketchPlaneId(plane)) continue;
     let id = typeof record.id === "string" ? record.id : "";
     const reused = !!(id && !seen.has(id));
     if (!reused) id = newId();
@@ -16590,16 +18058,26 @@ function applySketchesHistory(list) {
     if (prior) {
       prior.name = name || prior.name;
       prior.plane = plane;
+      prior.planeFrame = storesPlaneFrame(plane) ? (record.planeFrame || prior.planeFrame || null) : null;
       prior.curves = curves;
       prior.points = points;
       prior.lines = lines;
       prior.arcs = arcs;
       prior.relations = relations;
       prior.images = images;
+      prior.topologyRefs = readTopologyRefs(record.topologyRefs);
       prior.extras = extras;
+      prior.hidden = record.hidden === true;
+      prior.hiddenUnset = record.hidden !== true && record.hidden !== false;
       next.push(prior);
     } else {
-      next.push({ id, name, plane, curves, points, lines, arcs, relations, images, extras });
+      next.push({
+        id, name, plane, planeFrame: storesPlaneFrame(plane) ? (record.planeFrame || null) : null,
+        curves, points, lines, arcs, relations, images,
+        topologyRefs: readTopologyRefs(record.topologyRefs), extras,
+        hidden: record.hidden === true,
+        hiddenUnset: record.hidden !== true && record.hidden !== false,
+      });
     }
   }
   sketches.length = 0;
@@ -16722,7 +18200,8 @@ function applySelection(selection) {
   selectedFeature = sel.feature ? featureById(sel.feature) : null;
   selectedImage = sel.image ? imageMeshes.find((mesh) => mesh.userData.id === sel.image) || null : null;
   selectedSketch = sel.sketch ? sketches.find((sketch) => sketch.id === sel.sketch) || null : null;
-  selectedPlane = sel.plane ? datumPlanes.find((plane) => plane.userData.axis === sel.plane) || null : null;
+  sketchEditing = !!(sel.sketchEditing && selectedSketch);
+  selectedPlane = sel.plane ? planeMeshByAxis(sel.plane) : null;
   selectedOrigin = !!sel.origin;
   splineSelection = Array.isArray(sel.spline)
     ? sel.spline.filter((node) => node && node.curveId).map((node) => ({ curveId: node.curveId, index: node.index }))
@@ -16734,7 +18213,7 @@ function applySelection(selection) {
     if (item.kind === "feature") return features.some((feature) => feature.id === item.key);
     if (item.kind === "image") return imageMeshes.some((mesh) => mesh.userData.id === item.key);
     if (item.kind === "sketch") return sketches.some((sketch) => sketch.id === item.key);
-    if (item.kind === "plane") return datumPlanes.some((plane) => `plane:${plane.userData.axis}` === item.key);
+    if (item.kind === "plane") return allPlanes().some((plane) => planeKey(plane.userData.axis) === item.key);
     if (item.kind === "origin") return item.key === ORIGIN_KEY;
     return false;
   });
@@ -16753,6 +18232,7 @@ function applySelection(selection) {
     markSketching(null);
   }
   rebuildTree();
+  markDesignSketching();
   if (editingKey) {
     const mesh = editingMesh();
     if (mesh && mountSketchHandles(sketchOverlay, mesh.userData.part)) {
@@ -16792,6 +18272,8 @@ function applyHistory(snapshot) {
     applySketchesHistory(snapshot.sketches);
     installFeatures(snapshot.features, snapshot.order);
     rebuildFeatures();
+    rebuildTree();
+    applyConsumedSketchVisibility();
     fitDatumPlanes();
     const restored = applySketchImages(generation);
     pending = restored.pending;
@@ -16889,11 +18371,24 @@ function rememberProject(doc) {
   rememberView(doc.view);
 }
 
+function applyConsumedSketchVisibility() {
+  for (const sketch of sketches) {
+    if (!sketch.hiddenUnset) continue;
+    sketch.hidden = sketchUsedByFeature(sketch.id);
+    delete sketch.hiddenUnset;
+  }
+  rebuildSketchLines();
+  syncImages();
+}
+
 function installSketches(list) {
+  designInstall += 1;
   sketches.length = 0;
   selectedSketch = null;
+  sketchEditing = false;
   if (!Array.isArray(list)) {
     syncSketchChrome();
+    designInstall -= 1;
     return;
   }
   const seen = new Set();
@@ -16901,7 +18396,7 @@ function installSketches(list) {
   for (const record of list) {
     if (!record || typeof record !== "object") continue;
     const plane = record.plane;
-    if (plane !== "x" && plane !== "y" && plane !== "z") continue;
+    if (!isSketchPlaneId(plane)) continue;
     let id = typeof record.id === "string" ? record.id : "";
     if (!id || seen.has(id)) id = newId();
     seen.add(id);
@@ -16917,13 +18412,17 @@ function installSketches(list) {
       id,
       name: name || nextSketchName(),
       plane,
+      planeFrame: storesPlaneFrame(plane) ? (record.planeFrame || null) : null,
       curves: readSketchCurves(record.curves, points),
       points,
       lines,
       arcs,
       relations,
       images,
+      topologyRefs: readTopologyRefs(record.topologyRefs),
       extras: splitRecord(record, SKETCH_KEYS),
+      hidden: record.hidden === true,
+      hiddenUnset: record.hidden !== true && record.hidden !== false,
     });
     rememberDesignItem("sketch", id);
   }
@@ -16931,16 +18430,27 @@ function installSketches(list) {
   pruneVariableBindings();
   syncBoundDimensions(true);
   syncSketchChrome();
+  designInstall -= 1;
 }
 
 function clearSceneContent() {
   cancelSketchArm();
   cancelPlace();
   cancelExtrude();
+  cancelPlane();
+  clearConstructionPlanes();
+  clearPlanePreview();
   sketches.length = 0;
   features.length = 0;
+  clearFeaturePlanes();
   designOrder.length = 0;
+  topology.ready = false;
+  topology.vertices.clear();
+  topology.edges.clear();
+  selectedTopology = null;
+  hoverTopology = null;
   selectedSketch = null;
+  sketchEditing = false;
   selectedFeature = null;
   selectedPlane = null;
   selectedOrigin = false;
@@ -16959,6 +18469,7 @@ function clearSceneContent() {
     partsGroup.remove(mesh);
     mesh.geometry.dispose();
     mesh.material.dispose();
+    if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
   }
   meshes.length = 0;
   for (const mesh of [...imageMeshes]) removeImageMesh(mesh);
@@ -17039,12 +18550,14 @@ function sketchForPlane(axis) {
     id: newId(),
     name: nextSketchName(),
     plane: axis,
+    planeFrame: storesPlaneFrame(axis) ? packPlaneAxes(livePlaneAxes(axis) || storedPlaneAxes(axis)) : null,
     points: [],
     lines: [],
     arcs: [],
     curves: [],
     relations: [],
     images: [],
+    topologyRefs: {},
     extras: {},
   };
   sketches.push(sketch);
@@ -17111,7 +18624,7 @@ function applyProjectView(view) {
     ? "3d"
     : requested === "sheet" || requested === "svg" ? requested : "3d";
   planesGroup.visible = mode === "3d";
-  originGroup.visible = mode === "3d";
+  originGroup.visible = mode === "3d" && !originHidden;
   layoutOrigin();
   closeMenu();
   const showSvg = mode === "svg";
@@ -17183,6 +18696,8 @@ async function installProject(doc) {
     installFeatures(doc.features, doc.order);
     installParts(doc.parts);
     rebuildFeatures();
+    rebuildTree();
+    applyConsumedSketchVisibility();
     const failed = await installSketchImages(token);
     if (token !== projectToken) return failed;
     applyProjectView(doc.view);
@@ -17527,6 +19042,55 @@ function openProjectPathPrompt() {
   openWorkspaceProject(path);
 }
 
+function refreshThemeLabels() {
+  for (const mesh of meshes) {
+    const current = mesh.userData.label;
+    if (!current || !mesh.userData.part) continue;
+    labels.remove(current);
+    if (current.material) {
+      if (current.material.map) current.material.map.dispose();
+      current.material.dispose();
+    }
+    const sprite = makeLabel(mesh.userData.part.name);
+    sprite.userData.mesh = mesh;
+    sprite.position.copy(current.position);
+    sprite.scale.copy(current.scale);
+    mesh.userData.label = sprite;
+    labels.add(sprite);
+  }
+}
+
+function applyThemeDrawing() {
+  const colors = themeColors();
+  scene.background.set(colors.bg);
+  orientationCore.material.color.set(colors.panel);
+  sheetPad.material.color.set(colors.sheet);
+  sketchLineDefinedMaterial.color.set(colors.ink);
+  sketchLineDashedDefinedMaterial.color.set(colors.ink);
+  sketchLineIdleMaterial.color.set(colors.idle);
+  sketchLineDashedIdleMaterial.color.set(colors.idle);
+  sketchStatusColors.full.set(colors.ink);
+  sketchIdleColor.set(colors.idle);
+  topologyEdgeMaterial.color.set(colors.idle);
+  topologyHoverMaterial.color.set(colors.ink);
+  refreshThemeLabels();
+  rebuildSketchLines();
+  paintOrigin();
+  paintTopology();
+  if (svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
+}
+
+function setTheme(name) {
+  const theme = name === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem(THEME_STORAGE_KEY, theme);
+  applyThemeDrawing();
+}
+
+function toggleTheme() {
+  setTheme(themeName() === "dark" ? "light" : "dark");
+}
+
 function openFileMenu() {
   menu.replaceChildren();
   const undoItem = menuItem("Undo", () => { undoHistory(); }, null, "Ctrl+Z");
@@ -17541,7 +19105,9 @@ function openFileMenu() {
     menuItem("Save", () => { saveProject(); }, null, "Ctrl+S"),
     menuItem("Save as", () => { saveProjectDownload(); }),
     menuItem("Open", () => { openProject(); }, null, "Ctrl+O"),
-    menuItem("Open path", () => { openProjectPathPrompt(); })
+    menuItem("Open path", () => { openProjectPathPrompt(); }),
+    document.createElement("hr"),
+    menuItem(themeName() === "dark" ? "Light mode" : "Dark mode", () => { toggleTheme(); })
   );
   const rect = fileMenuButton.getBoundingClientRect();
   placeMenu(rect.left, rect.bottom + 4);
@@ -17572,16 +19138,8 @@ async function main() {
     if (!opened.ok) console.error(opened.error);
     return;
   }
-  try {
-    const response = await fetch("parts.json", { cache: "no-store" });
-    if (!response.ok) throw new Error(`parts.json returned ${response.status}`);
-    await installProject(asProject(await response.json()));
-    markProject("ready");
-  } catch (error) {
-    status.textContent = "Could not load parts.json. Open this page from a local server in the project folder.";
-    markProject("error", status.textContent);
-    console.error(error);
-  }
+  const started = await newProject();
+  if (!started.ok) console.error(started.error);
 }
 
 let pdfBusy = false;
@@ -17594,6 +19152,7 @@ function sketchTileSegments(sketch) {
     segments.push({ a: [a[0], a[1]], b: [b[0], b[1]] });
   };
   for (const line of sketch.lines || []) {
+    if (line && line.construction) continue;
     const ends = sketchLineEnds(sketch, line);
     if (ends) add(ends[0], ends[1]);
   }
@@ -17616,20 +19175,1907 @@ function sketchClosedLoops(sketch) {
   return closedLoopsFromSegments(sketchTileSegments(sketch));
 }
 
-const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds"]);
+const TOPOLOGY_MATCH_MM = 0.08;
+const TOPOLOGY_PLANE_MM = 0.25;
+const TOPOLOGY_CORNER_DOT = Math.cos(12 * Math.PI / 180);
+const topologyVertexMaterial = new THREE.PointsMaterial({
+  color: "#d7b56d",
+  size: 8,
+  sizeAttenuation: false,
+  depthTest: false,
+});
+const topologyEdgeMaterial = new THREE.LineBasicMaterial({
+  color: themeColors().idle,
+  depthTest: false,
+});
+const topologyHoverMaterial = new THREE.LineBasicMaterial({
+  color: themeColors().ink,
+  depthTest: false,
+});
+const topologySelectedMaterial = new THREE.LineBasicMaterial({
+  color: "#ffb020",
+  depthTest: false,
+});
+
+function isTopologyRef(id) {
+  return typeof id === "string" && (id.startsWith("tv:") || id.startsWith("te:"));
+}
+
+function topologyVertexId(partId, corner, cap) {
+  return `tv:${partId}:${corner}:${cap}`;
+}
+
+function topologyEdgeId(partId, key) {
+  return `te:${partId}:${key}`;
+}
+
+function topologyVertex(id) {
+  return (id && topology.vertices.get(id)) || null;
+}
+
+function topologyEdge(id) {
+  return (id && topology.edges.get(id)) || null;
+}
+
+function worldOnSketchPlane(world, axis) {
+  if (!world || !axis) return null;
+  const frame = planeFrame(axis);
+  const point = world.isVector3 ? world : new THREE.Vector3(world[0], world[1], world[2]);
+  return planeUv(frame, point);
+}
+
+function partCapWorld(part, uv, cap) {
+  const origin = part.plane.origin;
+  const x = part.plane.x;
+  const y = part.plane.y;
+  const normal = part.plane.normal;
+  const z = cap === "end" ? Number(part.thickness) || 0 : 0;
+  return new THREE.Vector3(
+    origin[0] + x[0] * uv[0] + y[0] * uv[1] + normal[0] * z,
+    origin[1] + x[1] * uv[0] + y[1] * uv[1] + normal[1] * z,
+    origin[2] + x[2] * uv[0] + y[2] * uv[1] + normal[2] * z
+  );
+}
+
+function uniqueLoopPoints(points) {
+  const loop = [];
+  for (const point of points || []) {
+    if (!point || point.length < 2) continue;
+    const prev = loop[loop.length - 1];
+    if (prev && Math.hypot(point[0] - prev[0], point[1] - prev[1]) <= 1e-6) continue;
+    loop.push([point[0], point[1]]);
+  }
+  if (loop.length > 2) {
+    const first = loop[0];
+    const last = loop[loop.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-6) loop.pop();
+  }
+  return loop;
+}
+
+function matchSketchPoint(sketch, uv) {
+  if (!sketch || !uv) return null;
+  let best = null;
+  let bestDist = TOPOLOGY_MATCH_MM;
+  for (const point of sketch.points || []) {
+    if (!point || !point.at) continue;
+    const dist = Math.hypot(point.at[0] - uv[0], point.at[1] - uv[1]);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = point;
+    }
+  }
+  return best;
+}
+
+function loopTurnDot(prev, curr, next) {
+  const ax = curr[0] - prev[0];
+  const ay = curr[1] - prev[1];
+  const bx = next[0] - curr[0];
+  const by = next[1] - curr[1];
+  const al = Math.hypot(ax, ay);
+  const bl = Math.hypot(bx, by);
+  if (al < 1e-9 || bl < 1e-9) return 1;
+  return (ax * bx + ay * by) / (al * bl);
+}
+
+function sharpLoopCorners(loop, sketch) {
+  const corners = [];
+  for (let i = 0; i < loop.length; i++) {
+    const uv = loop[i];
+    const prev = loop[(i - 1 + loop.length) % loop.length];
+    const next = loop[(i + 1) % loop.length];
+    const sharp = loop.length <= 24 || loopTurnDot(prev, uv, next) < TOPOLOGY_CORNER_DOT;
+    if (!sharp) continue;
+    const point = matchSketchPoint(sketch, uv);
+    corners.push({
+      index: i,
+      uv,
+      key: point ? `p-${point.id}` : `c-${i}`,
+      pointId: point ? point.id : "",
+      sketchId: point && sketch ? sketch.id : "",
+    });
+  }
+  if (!corners.length && loop.length) {
+    const point = matchSketchPoint(sketch, loop[0]);
+    corners.push({
+      index: 0,
+      uv: loop[0],
+      key: point ? `p-${point.id}` : "c-0",
+      pointId: point ? point.id : "",
+      sketchId: point && sketch ? sketch.id : "",
+    });
+  }
+  return corners;
+}
+
+function namedLoopCorners(loop, sketch) {
+  if (sketch) {
+    const corners = [];
+    for (let i = 0; i < loop.length; i++) {
+      const point = matchSketchPoint(sketch, loop[i]);
+      if (!point) continue;
+      corners.push({ index: i, uv: loop[i], key: `p-${point.id}`, pointId: point.id, sketchId: sketch.id });
+    }
+    if (corners.length) return corners;
+  }
+  return sharpLoopCorners(loop, sketch);
+}
+
+function loopRun(loop, from, to) {
+  const samples = [loop[from]];
+  let i = from;
+  while (i !== to) {
+    i = (i + 1) % loop.length;
+    samples.push(loop[i]);
+    if (samples.length > loop.length + 1) break;
+  }
+  return samples;
+}
+
+function runIsCurve(samples) {
+  if (!samples || samples.length < 3) return false;
+  const a = samples[0];
+  const b = samples[samples.length - 1];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-8) return true;
+  for (let i = 1; i < samples.length - 1; i++) {
+    const cross = Math.abs((samples[i][0] - a[0]) * dy - (samples[i][1] - a[1]) * dx) / len;
+    if (cross > TOPOLOGY_MATCH_MM) return true;
+  }
+  return false;
+}
+
+function addTopologyVertex(part, corner, cap, world) {
+  const id = topologyVertexId(part.id, corner.key, cap);
+  const feature = part.featureId ? featureById(part.featureId) : null;
+  topology.vertices.set(id, {
+    id,
+    kind: "vertex",
+    partId: part.id,
+    featureId: part.featureId || "",
+    sketchId: corner.sketchId || (feature && feature.sketchId) || "",
+    pointId: corner.pointId || "",
+    corner: corner.key,
+    cap,
+    world,
+    label: `${part.name || "Part"} vertex`,
+    recipe: corner.pointId
+      ? { kind: "extrudeVertex", featureId: part.featureId || "", partId: part.id, sketchId: corner.sketchId, pointId: corner.pointId, cap }
+      : { kind: "partVertex", partId: part.id, corner: corner.key, cap },
+  });
+  return id;
+}
+
+function addTopologyEdge(part, key, spec) {
+  const id = topologyEdgeId(part.id, key);
+  topology.edges.set(id, {
+    id,
+    kind: "edge",
+    partId: part.id,
+    featureId: part.featureId || "",
+    a: spec.a,
+    b: spec.b,
+    cap: spec.cap || "",
+    curve: !!spec.curve,
+    samples: spec.samples || null,
+    worldA: spec.worldA,
+    worldB: spec.worldB,
+    worldSamples: spec.worldSamples || null,
+    line: !spec.curve,
+    label: `${part.name || "Part"} edge`,
+    recipe: spec.recipe,
+  });
+  return id;
+}
+
+function emitPartTopology(part, sketch) {
+  if (!part || !part.plane || !Array.isArray(part.loops)) return;
+  part.loops.forEach((loopRecord, loopIndex) => {
+    const loop = uniqueLoopPoints(loopRecord && loopRecord.points);
+    if (loop.length < 2) return;
+    const corners = namedLoopCorners(loop, sketch);
+    if (!corners.length) return;
+    const caps = ["start", "end"];
+    const vertexAt = {};
+    for (const cap of caps) {
+      for (const corner of corners) {
+        const world = partCapWorld(part, corner.uv, cap);
+        vertexAt[`${corner.key}:${cap}`] = addTopologyVertex(part, corner, cap, world);
+      }
+    }
+    for (const corner of corners) {
+      const a = vertexAt[`${corner.key}:start`];
+      const b = vertexAt[`${corner.key}:end`];
+      const worldA = topology.vertices.get(a).world;
+      const worldB = topology.vertices.get(b).world;
+      addTopologyEdge(part, `v-${loopIndex}-${corner.key}`, {
+        a,
+        b,
+        cap: "vert",
+        curve: false,
+        worldA,
+        worldB,
+        recipe: corner.pointId
+          ? { kind: "extrudeVertical", featureId: part.featureId || "", partId: part.id, pointId: corner.pointId }
+          : { kind: "partVertical", partId: part.id, corner: corner.key },
+      });
+    }
+    for (const cap of caps) {
+      for (let i = 0; i < corners.length; i++) {
+        const from = corners[i];
+        const to = corners[(i + 1) % corners.length];
+        if (from.key === to.key && corners.length === 1) {
+          const samples = loop.concat([loop[0]]);
+          const worldSamples = samples.map((uv) => partCapWorld(part, uv, cap));
+          addTopologyEdge(part, `c-${loopIndex}-${from.key}-${cap}`, {
+            a: vertexAt[`${from.key}:${cap}`],
+            b: vertexAt[`${from.key}:${cap}`],
+            cap,
+            curve: true,
+            samples,
+            worldA: worldSamples[0],
+            worldB: worldSamples[0],
+            worldSamples,
+            recipe: { kind: "loopCurve", partId: part.id, loop: loopIndex, cap },
+          });
+          continue;
+        }
+        const samples = loopRun(loop, from.index, to.index);
+        const curve = runIsCurve(samples);
+        const worldSamples = samples.map((uv) => partCapWorld(part, uv, cap));
+        addTopologyEdge(part, `${curve ? "c" : "e"}-${loopIndex}-${from.key}-${to.key}-${cap}`, {
+          a: vertexAt[`${from.key}:${cap}`],
+          b: vertexAt[`${to.key}:${cap}`],
+          cap,
+          curve,
+          samples,
+          worldA: worldSamples[0],
+          worldB: worldSamples[worldSamples.length - 1],
+          worldSamples,
+          recipe: from.pointId && to.pointId
+            ? { kind: "extrudeEdge", featureId: part.featureId || "", partId: part.id, a: from.pointId, b: to.pointId, cap }
+            : { kind: "partEdge", partId: part.id, loop: loopIndex, from: from.key, to: to.key, cap },
+        });
+      }
+    }
+  });
+}
+
+function loopUvBounds(part) {
+  let minU = Infinity;
+  let minV = Infinity;
+  let maxU = -Infinity;
+  let maxV = -Infinity;
+  for (const loop of (part && part.loops) || []) {
+    for (const point of (loop && loop.points) || []) {
+      if (!point || point.length < 2) continue;
+      minU = Math.min(minU, point[0]);
+      minV = Math.min(minV, point[1]);
+      maxU = Math.max(maxU, point[0]);
+      maxV = Math.max(maxV, point[1]);
+    }
+  }
+  if (!Number.isFinite(minU)) return { minU: -20, minV: -20, maxU: 20, maxV: 20 };
+  return { minU, minV, maxU, maxV };
+}
+
+function featurePlanePartId(axis) {
+  if (!isFeaturePlaneId(axis)) return "";
+  return axis.split(":")[1] || "";
+}
+
+function makeFeaturePlaneMesh(spec) {
+  const color = new THREE.Color(spec.color || "#c4b48a");
+  const mesh = new THREE.Mesh(datumGeometry, new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  }));
+  mesh.renderOrder = -1;
+  const x = spec.x.clone().normalize();
+  const y = spec.y.clone().normalize();
+  const normal = spec.normal.clone().normalize();
+  const basis = new THREE.Matrix4().makeBasis(x, y, normal);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  mesh.position.copy(spec.center || spec.origin);
+  const width = Math.max(spec.width || 40, 8);
+  const height = Math.max(spec.height || 40, 8);
+  mesh.scale.set(width * 1.12, height * 1.12, 1);
+  mesh.userData.kind = "plane";
+  mesh.userData.axis = spec.id;
+  mesh.userData.name = spec.name;
+  mesh.userData.baseColor = color;
+  mesh.userData.partId = spec.partId;
+  mesh.userData.featureId = spec.featureId || "";
+  mesh.userData.origin = spec.origin.clone();
+  mesh.userData.xAxis = x;
+  mesh.userData.yAxis = y;
+  mesh.userData.normal = normal;
+  mesh.userData.featurePlane = true;
+  mesh.visible = false;
+  const edge = new THREE.LineLoop(datumEdgeGeometry, new THREE.LineBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.95,
+  }));
+  edge.position.z = 0.35;
+  edge.renderOrder = 3;
+  edge.raycast = () => {};
+  mesh.add(edge);
+  mesh.userData.edge = edge;
+  planesGroup.add(mesh);
+  return mesh;
+}
+
+function clearFeaturePlanes() {
+  for (const mesh of featurePlanes) {
+    planesGroup.remove(mesh);
+    if (mesh.material) mesh.material.dispose();
+    if (mesh.userData.edge && mesh.userData.edge.material) mesh.userData.edge.material.dispose();
+  }
+  featurePlanes.length = 0;
+}
+
+function disposePlaneMesh(mesh) {
+  if (!mesh) return;
+  planesGroup.remove(mesh);
+  if (mesh.material) mesh.material.dispose();
+  if (mesh.userData.edge && mesh.userData.edge.material) mesh.userData.edge.material.dispose();
+}
+
+function clearConstructionPlanes() {
+  for (const mesh of constructionPlanes) disposePlaneMesh(mesh);
+  constructionPlanes.length = 0;
+}
+
+function clearPlanePreview() {
+  if (!planePreview) return;
+  disposePlaneMesh(planePreview);
+  planePreview = null;
+}
+
+function makeConstructionPlaneMesh(spec) {
+  const color = new THREE.Color(spec.color || "#c4a46a");
+  const mesh = new THREE.Mesh(datumGeometry, new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  }));
+  mesh.renderOrder = -1;
+  const x = spec.x.clone().normalize();
+  const y = spec.y.clone().normalize();
+  const normal = spec.normal.clone().normalize();
+  const basis = new THREE.Matrix4().makeBasis(x, y, normal);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  mesh.position.copy(spec.origin);
+  mesh.userData.kind = "plane";
+  mesh.userData.axis = spec.id;
+  mesh.userData.name = spec.name;
+  mesh.userData.baseColor = color;
+  mesh.userData.origin = spec.origin.clone();
+  mesh.userData.xAxis = x;
+  mesh.userData.yAxis = y;
+  mesh.userData.normal = normal;
+  mesh.userData.constructionPlane = true;
+  mesh.userData.planeFeatureId = spec.featureId || "";
+  mesh.userData.preview = !!spec.preview;
+  const edge = new THREE.LineLoop(datumEdgeGeometry, new THREE.LineBasicMaterial({
+    color,
+    transparent: true,
+    opacity: 0.95,
+  }));
+  edge.position.z = 0.35;
+  edge.renderOrder = 3;
+  edge.raycast = () => {};
+  mesh.add(edge);
+  mesh.userData.edge = edge;
+  planesGroup.add(mesh);
+  return mesh;
+}
+
+function planeBasisFromNormal(normal) {
+  const n = normal.clone().normalize();
+  const helper = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const x = new THREE.Vector3().crossVectors(helper, n);
+  if (x.lengthSq() < 1e-12) x.set(1, 0, 0);
+  x.normalize();
+  const y = new THREE.Vector3().crossVectors(n, x).normalize();
+  return { origin: new THREE.Vector3(), x, y, normal: n };
+}
+
+function matchFeaturePlane(ref) {
+  if (!ref) return null;
+  const stored = readPlaneAxes(ref.frame);
+  let best = null;
+  let bestScore = Infinity;
+  for (const plane of featurePlanes) {
+    if (ref.partId && plane.userData.partId !== ref.partId) continue;
+    if (ref.axis && plane.userData.axis === ref.axis) return livePlaneAxes(plane.userData.axis);
+    if (!stored) continue;
+    const align = Math.abs(plane.userData.normal.dot(stored.normal));
+    if (align < 0.98) continue;
+    const dist = Math.abs(planeFrame(plane.userData.axis).plane.distanceToPoint(stored.origin));
+    if (dist < bestScore) {
+      bestScore = dist;
+      best = plane;
+    }
+  }
+  if (best && bestScore <= 1.5) return livePlaneAxes(best.userData.axis);
+  return stored;
+}
+
+function resolvePlaneRef(ref, visiting = new Set()) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "plane" || ref.axis) {
+    const axis = ref.axis;
+    const featureId = constructionPlaneFeatureId(axis);
+    if (featureId) {
+      if (visiting.has(featureId)) return null;
+      const feature = featureById(featureId);
+      if (feature && !(planeSession && planeSession.featureId === featureId)) {
+        visiting.add(featureId);
+        const resolved = resolvePlaneFeature(feature, visiting);
+        visiting.delete(featureId);
+        if (resolved) return resolved;
+      }
+    }
+    const live = axis ? livePlaneAxes(axis) : null;
+    if (live) return live;
+    if (isFeaturePlaneId(axis) || ref.kind === "face") return matchFeaturePlane(ref);
+    return readPlaneAxes(ref.frame);
+  }
+  if (ref.kind === "face") return matchFeaturePlane(ref) || readPlaneAxes(ref.frame);
+  return null;
+}
+
+function sketchLineWorldEnds(sketch, line) {
+  const ends = sketchLineEnds(sketch, line);
+  if (!ends) return null;
+  const frame = planeFrame(sketch.plane);
+  const a = frame.origin.clone().addScaledVector(frame.xAxis, ends[0][0]).addScaledVector(frame.yAxis, ends[0][1]);
+  const b = frame.origin.clone().addScaledVector(frame.xAxis, ends[1][0]).addScaledVector(frame.yAxis, ends[1][1]);
+  return { a, b };
+}
+
+function resolveLineRef(ref) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "axis" && isDatumAxis(ref.axis)) {
+    const dir = ref.axis === "x" ? new THREE.Vector3(1, 0, 0)
+      : ref.axis === "y" ? new THREE.Vector3(0, 1, 0)
+      : new THREE.Vector3(0, 0, 1);
+    return { a: dir.clone().multiplyScalar(-40), b: dir.clone().multiplyScalar(40) };
+  }
+  if (ref.kind === "sketchLine") {
+    const sketch = sketches.find((item) => item.id === ref.sketchId);
+    const line = sketch && sketchLineById(sketch, ref.lineId);
+    return sketch && line ? sketchLineWorldEnds(sketch, line) : null;
+  }
+  if (ref.kind === "edge") {
+    const edge = topologyEdge(ref.id) || topologyFromRecipe(ref.recipe || ref);
+    if (!edge || edge.curve) return null;
+    if (edge.worldA && edge.worldB) return { a: edge.worldA.clone(), b: edge.worldB.clone() };
+  }
+  if (ref.a && ref.b) {
+    const a = readVec3(ref.a);
+    const b = readVec3(ref.b);
+    if (a && b) return { a, b };
+  }
+  return null;
+}
+
+function resolvePointRef(ref) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "origin") return new THREE.Vector3(0, 0, 0);
+  if (ref.kind === "point") {
+    const sketch = sketches.find((item) => item.id === ref.sketchId);
+    const point = sketch && (sketch.points || []).find((item) => item && item.id === ref.pointId);
+    if (!sketch || !point || !point.at) return readVec3(ref.point);
+    const world = new THREE.Vector3();
+    splineWorldAt(sketch.plane, point.at[0], point.at[1], world);
+    const frame = planeFrame(sketch.plane);
+    return world.addScaledVector(frame.normal, -0.9);
+  }
+  if (ref.kind === "solidVertex" || ref.kind === "vertex") {
+    const vertex = ref.id ? topologyVertex(ref.id) : null;
+    if (vertex && vertex.world) return vertex.world.clone();
+  }
+  return readVec3(ref.point);
+}
+
+function midPlaneFrame(a, b) {
+  if (!a || !b) return null;
+  const n1 = a.normal.clone().normalize();
+  const n2 = b.normal.clone().normalize();
+  if (n1.lengthSq() < 1e-12 || n2.lengthSq() < 1e-12) return null;
+  const aligned = n2.clone();
+  if (n1.dot(aligned) < 0) aligned.negate();
+  if (n1.dot(aligned) > 0.999) {
+    const dist = n1.dot(b.origin.clone().sub(a.origin));
+    return {
+      origin: a.origin.clone().addScaledVector(n1, dist / 2),
+      x: a.x.clone().normalize(),
+      y: a.y.clone().normalize(),
+      normal: n1,
+    };
+  }
+  const normal = n1.clone().add(aligned);
+  if (normal.lengthSq() < 1e-12) return null;
+  normal.normalize();
+  const dir = n1.clone().cross(aligned);
+  if (dir.lengthSq() < 1e-12) return null;
+  dir.normalize();
+  const d1 = n1.dot(a.origin);
+  const d2 = aligned.dot(b.origin);
+  const n1n2 = n1.dot(aligned);
+  const denom = 1 - n1n2 * n1n2;
+  if (Math.abs(denom) < 1e-12) return null;
+  const origin = n1.clone().multiplyScalar(d1 - d2 * n1n2).addScaledVector(aligned, d2 - d1 * n1n2).multiplyScalar(1 / denom);
+  let x = dir;
+  let y = new THREE.Vector3().crossVectors(normal, x);
+  if (y.lengthSq() < 1e-12) return null;
+  y.normalize();
+  x = new THREE.Vector3().crossVectors(y, normal).normalize();
+  return { origin, x, y, normal };
+}
+
+function resolvePlaneFeature(feature, visiting = new Set()) {
+  if (!feature) return null;
+  feature.error = "";
+  const method = PLANE_METHODS.has(feature.method) ? feature.method : "offset";
+  if (method === "offset") {
+    const frame = resolvePlaneRef(feature.planeRef, visiting);
+    if (!frame) {
+      feature.error = "Select a plane or a face.";
+      return null;
+    }
+    const origin = frame.origin.clone();
+    const normal = frame.normal.clone().normalize();
+    const dist = Number(featureMeasure(feature, "offset", "offsetVariable")) || 0;
+    origin.addScaledVector(normal, feature.offsetReverse ? -dist : dist);
+    return {
+      origin,
+      x: frame.x.clone().normalize(),
+      y: frame.y.clone().normalize(),
+      normal,
+    };
+  }
+  if (method === "planePoint") {
+    const frame = resolvePlaneRef(feature.planeRef, visiting);
+    const point = resolvePointRef(feature.pointRef);
+    if (!frame) {
+      feature.error = "Select a plane or a face.";
+      return null;
+    }
+    if (!point) {
+      feature.error = "Select a point.";
+      return null;
+    }
+    return {
+      origin: point,
+      x: frame.x.clone().normalize(),
+      y: frame.y.clone().normalize(),
+      normal: frame.normal.clone().normalize(),
+    };
+  }
+  if (method === "pointNormal") {
+    const line = resolveLineRef(feature.lineRef);
+    let point = resolvePointRef(feature.pointRef);
+    if (!point && !feature.pointRef && line) point = line.a.clone().add(line.b).multiplyScalar(0.5);
+    if (!point) {
+      feature.error = "Select a point.";
+      return null;
+    }
+    if (!line) {
+      feature.error = "Select a line for the normal.";
+      return null;
+    }
+    const normal = line.b.clone().sub(line.a);
+    if (normal.lengthSq() < 1e-12) {
+      feature.error = "That line has no length.";
+      return null;
+    }
+    normal.normalize();
+    const basis = planeBasisFromNormal(normal);
+    return { origin: point, x: basis.x, y: basis.y, normal: basis.normal };
+  }
+  if (method === "mid") {
+    const a = resolvePlaneRef(feature.planeRef, visiting);
+    const b = resolvePlaneRef(feature.planeRefB, visiting);
+    if (!a || !b) {
+      feature.error = "Select two planes or faces.";
+      return null;
+    }
+    const mid = midPlaneFrame(a, b);
+    if (!mid) {
+      feature.error = "Could not make a midpoint plane from those two.";
+      return null;
+    }
+    return mid;
+  }
+  if (method === "angle") {
+    const frame = resolvePlaneRef(feature.planeRef, visiting);
+    const line = resolveLineRef(feature.lineRef);
+    if (!frame) {
+      feature.error = "Select a plane or a face.";
+      return null;
+    }
+    if (!line) {
+      feature.error = "Select a line.";
+      return null;
+    }
+    const axis = line.b.clone().sub(line.a);
+    if (axis.lengthSq() < 1e-12) {
+      feature.error = "That line has no length.";
+      return null;
+    }
+    axis.normalize();
+    if (Math.abs(axis.dot(frame.normal)) > 0.08) {
+      feature.error = "The line needs to lie along the plane.";
+      return null;
+    }
+    const radians = (Number(featureMeasure(feature, "angle", "angleVariable")) || 0) * Math.PI / 180 * (feature.reverse ? -1 : 1);
+    const normal = frame.normal.clone().applyAxisAngle(axis, radians).normalize();
+    let x = axis.clone();
+    if (x.dot(frame.x) < 0) x.negate();
+    const y = new THREE.Vector3().crossVectors(normal, x);
+    if (y.lengthSq() < 1e-12) {
+      feature.error = "Could not build that angled plane.";
+      return null;
+    }
+    y.normalize();
+    x.crossVectors(y, normal).normalize();
+    const origin = line.a.clone().add(line.b).multiplyScalar(0.5);
+    origin.addScaledVector(frame.normal, -frame.normal.dot(origin.clone().sub(frame.origin)));
+    return { origin, x, y, normal };
+  }
+  feature.error = "Unknown plane method.";
+  return null;
+}
+
+function rebuildConstructionPlanes() {
+  const keepAxis = selectedPlane && selectedPlane.userData.constructionPlane ? selectedPlane.userData.axis : "";
+  clearConstructionPlanes();
+  splineFrames.clear();
+  for (const feature of orderedFeatures()) {
+    if (!isPlaneFeature(feature)) continue;
+    if (itemIsRolled("feature", feature.id)) continue;
+    if (planeSession && planeSession.featureId === feature.id) continue;
+    const frame = resolvePlaneFeature(feature);
+    if (!frame) continue;
+    constructionPlanes.push(makeConstructionPlaneMesh({
+      id: constructionPlaneAxis(feature.id),
+      name: feature.name,
+      featureId: feature.id,
+      origin: frame.origin,
+      x: frame.x,
+      y: frame.y,
+      normal: frame.normal,
+    }));
+  }
+  fitDatumPlanes();
+  if (keepAxis) selectedPlane = planeMeshByAxis(keepAxis) || selectedPlane;
+  if (selectedFeature && isPlaneFeature(selectedFeature)) {
+    selectedPlane = planeMeshByAxis(constructionPlaneAxis(selectedFeature.id)) || selectedPlane;
+  }
+  paintPlanes();
+}
+
+function extrudePlaneSpecs(part) {
+  if (!part || !part.plane || !part.id) return [];
+  const origin = new THREE.Vector3().fromArray(part.plane.origin);
+  const x = new THREE.Vector3().fromArray(part.plane.x).normalize();
+  const y = new THREE.Vector3().fromArray(part.plane.y).normalize();
+  const normal = new THREE.Vector3().fromArray(part.plane.normal).normalize();
+  const thickness = Number(part.thickness) || 0;
+  const bounds = loopUvBounds(part);
+  const width = Math.max(bounds.maxU - bounds.minU, 8);
+  const height = Math.max(bounds.maxV - bounds.minV, 8);
+  const midU = (bounds.minU + bounds.maxU) / 2;
+  const midV = (bounds.minV + bounds.maxV) / 2;
+  const capCenter = (capOrigin) => capOrigin.clone().addScaledVector(x, midU).addScaledVector(y, midV);
+  const name = part.name || "Part";
+  const specs = [
+    {
+      id: `face:${part.id}:start`,
+      name: `${name} · start`,
+      partId: part.id,
+      featureId: part.featureId || "",
+      origin: origin.clone(),
+      x, y, normal,
+      center: capCenter(origin),
+      width,
+      height,
+    },
+    {
+      id: `face:${part.id}:end`,
+      name: `${name} · end`,
+      partId: part.id,
+      featureId: part.featureId || "",
+      origin: origin.clone().addScaledVector(normal, thickness),
+      x, y, normal,
+      center: capCenter(origin.clone().addScaledVector(normal, thickness)),
+      width,
+      height,
+    },
+  ];
+  const feature = part.featureId ? featureById(part.featureId) : null;
+  const sketch = feature ? sketches.find((item) => item.id === feature.sketchId) : null;
+  (part.loops || []).forEach((loopRecord, loopIndex) => {
+    const loop = uniqueLoopPoints(loopRecord && loopRecord.points);
+    if (loop.length < 2) return;
+    const corners = namedLoopCorners(loop, sketch);
+    if (corners.length < 2) return;
+    for (let i = 0; i < corners.length; i++) {
+      const from = corners[i];
+      const to = corners[(i + 1) % corners.length];
+      const samples = loopRun(loop, from.index, to.index);
+      if (runIsCurve(samples)) continue;
+      const a = partCapWorld(part, from.uv, "start");
+      const b = partCapWorld(part, to.uv, "start");
+      const along = b.clone().sub(a);
+      const length = along.length();
+      if (length < 1e-6) continue;
+      along.normalize();
+      const sideNormal = new THREE.Vector3().crossVectors(along, normal).normalize();
+      if (sideNormal.lengthSq() < 1e-8) continue;
+      specs.push({
+        id: `face:${part.id}:side:${loopIndex}:${from.key}:${to.key}`,
+        name: `${name} · side`,
+        partId: part.id,
+        featureId: part.featureId || "",
+        origin: a,
+        x: along,
+        y: normal.clone(),
+        normal: sideNormal,
+        center: a.clone().addScaledVector(along, length / 2).addScaledVector(normal, thickness / 2),
+        width: length,
+        height: Math.max(thickness, 8),
+      });
+    }
+  });
+  return specs;
+}
+
+function meshSolidPlaneSpecs(mesh) {
+  const part = mesh && mesh.userData.part;
+  const geometry = mesh && mesh.geometry;
+  const position = geometry && geometry.getAttribute("position");
+  if (!part || !position) return [];
+  mesh.updateMatrixWorld(true);
+  const index = geometry.index;
+  const triCount = Math.floor((index ? index.count : position.count) / 3);
+  const triangles = [];
+  const worldOf = (vertexIndex) => new THREE.Vector3(
+    position.getX(vertexIndex),
+    position.getY(vertexIndex),
+    position.getZ(vertexIndex)
+  ).applyMatrix4(mesh.matrixWorld);
+  for (let t = 0; t < triCount; t++) {
+    const ia = index ? index.getX(t * 3) : t * 3;
+    const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const a = worldOf(ia);
+    const b = worldOf(ib);
+    const c = worldOf(ic);
+    const normal = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    if (normal.lengthSq() < 1e-12) continue;
+    normal.normalize();
+    triangles.push({ a, b, c, normal, offset: normal.dot(a) });
+  }
+  const clusters = [];
+  for (const triangle of triangles) {
+    let cluster = clusters.find((item) => (
+      item.normal.dot(triangle.normal) > 0.98
+      && Math.abs(item.offset - triangle.offset) <= TOPOLOGY_PLANE_MM
+    ));
+    if (!cluster) {
+      cluster = { normal: triangle.normal.clone(), offset: triangle.offset, points: [] };
+      clusters.push(cluster);
+    }
+    cluster.points.push(triangle.a, triangle.b, triangle.c);
+  }
+  const specs = [];
+  const name = part.name || "Part";
+  clusters.forEach((cluster, clusterIndex) => {
+    if (cluster.points.length < 3) return;
+    const normal = cluster.normal.clone().normalize();
+    const centroid = new THREE.Vector3();
+    for (const point of cluster.points) centroid.add(point);
+    centroid.multiplyScalar(1 / cluster.points.length);
+    let x = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(x.dot(normal)) > 0.9) x.set(0, 1, 0);
+    x.addScaledVector(normal, -x.dot(normal)).normalize();
+    const y = new THREE.Vector3().crossVectors(normal, x).normalize();
+    let minU = Infinity;
+    let minV = Infinity;
+    let maxU = -Infinity;
+    let maxV = -Infinity;
+    for (const point of cluster.points) {
+      const local = point.clone().sub(centroid);
+      const u = local.dot(x);
+      const v = local.dot(y);
+      minU = Math.min(minU, u);
+      minV = Math.min(minV, v);
+      maxU = Math.max(maxU, u);
+      maxV = Math.max(maxV, v);
+    }
+    const width = Math.max(maxU - minU, 8);
+    const height = Math.max(maxV - minV, 8);
+    if (width * height < 4) return;
+    const nx = normal.x.toFixed(3);
+    const ny = normal.y.toFixed(3);
+    const nz = normal.z.toFixed(3);
+    const dist = centroid.dot(normal).toFixed(2);
+    specs.push({
+      id: `face:${part.id}:mesh:${nx}:${ny}:${nz}:${dist}:${clusterIndex}`,
+      name: `${name} · face`,
+      partId: part.id,
+      featureId: part.featureId || mesh.userData.featureId || "",
+      origin: centroid.clone(),
+      x, y, normal,
+      center: centroid.clone().addScaledVector(x, (minU + maxU) / 2).addScaledVector(y, (minV + maxV) / 2),
+      width,
+      height,
+    });
+  });
+  return specs;
+}
+
+function refreshSketchPlaneFrames() {
+  for (const sketch of sketches) {
+    if (!sketch || !storesPlaneFrame(sketch.plane)) continue;
+    let live = planeMeshByAxis(sketch.plane);
+    if (!live && isFeaturePlaneId(sketch.plane)) {
+      const partId = featurePlanePartId(sketch.plane);
+      const stored = sketch.planeFrame ? readPlaneAxes(sketch.planeFrame) : null;
+      let best = null;
+      let bestScore = Infinity;
+      for (const plane of featurePlanes) {
+        if (partId && plane.userData.partId !== partId) continue;
+        if (!stored) {
+          best = plane;
+          break;
+        }
+        const align = Math.abs(plane.userData.normal.dot(stored.normal));
+        if (align < 0.98) continue;
+        const dist = Math.abs(planeFrame(plane.userData.axis).plane.distanceToPoint(stored.origin));
+        if (dist < bestScore) {
+          bestScore = dist;
+          best = plane;
+        }
+      }
+      if (best && bestScore <= 1.5) {
+        sketch.plane = best.userData.axis;
+        live = best;
+      }
+    }
+    if (live) sketch.planeFrame = packPlaneAxes(livePlaneAxes(live.userData.axis));
+  }
+  splineFrames.clear();
+}
+
+function rebuildFeaturePlanes() {
+  const keepAxis = selectedPlane && (selectedPlane.userData.featurePlane || selectedPlane.userData.constructionPlane)
+    ? selectedPlane.userData.axis
+    : "";
+  clearFeaturePlanes();
+  splineFrames.clear();
+  for (const mesh of meshes) {
+    if (!mesh.userData.featureId) continue;
+    const part = mesh.userData.part;
+    if (!part) continue;
+    const specs = mesh.userData.meshSolid ? meshSolidPlaneSpecs(mesh) : extrudePlaneSpecs(part);
+    for (const spec of specs) featurePlanes.push(makeFeaturePlaneMesh(spec));
+  }
+  rebuildConstructionPlanes();
+  refreshSketchPlaneFrames();
+  if (keepAxis) selectedPlane = planeMeshByAxis(keepAxis) || null;
+  else if (selectedPlane && (selectedPlane.userData.featurePlane || selectedPlane.userData.constructionPlane)) {
+    selectedPlane = planeMeshByAxis(selectedPlane.userData.axis) || null;
+  }
+  paintPlanes();
+}
+
+function featurePlaneFromHit(hit) {
+  if (!hit || hit.kind !== "part" || !hit.mesh || !hit.mesh.userData.featureId || !hit.point) return null;
+  const partId = hit.mesh.userData.part && hit.mesh.userData.part.id;
+  const normal = hit.faceNormal
+    ? hit.faceNormal.clone().transformDirection(hit.mesh.matrixWorld).normalize()
+    : null;
+  let best = null;
+  let bestDist = 0.6;
+  for (const plane of featurePlanes) {
+    if (partId && plane.userData.partId !== partId) continue;
+    const frame = planeFrame(plane.userData.axis);
+    const dist = Math.abs(frame.plane.distanceToPoint(hit.point));
+    if (dist > bestDist) continue;
+    if (normal && Math.abs(normal.dot(frame.normal)) < 0.9) continue;
+    bestDist = dist;
+    best = plane;
+  }
+  return best;
+}
+
+function pickFeaturePlane(event) {
+  if (!event || mode !== "3d") return null;
+  const hit = pickHit(event, { images: false, planes: false });
+  return featurePlaneFromHit(hit);
+}
+
+function rebuildTopology() {
+  rebuildFeaturePlanes();
+  topology.vertices.clear();
+  topology.edges.clear();
+  for (const mesh of meshes) {
+    if (!mesh.visible && !mesh.userData.featureId) continue;
+    const part = mesh.userData.part;
+    if (!part) continue;
+    if (mesh.userData.meshSolid) {
+      emitMeshTopology(mesh);
+      continue;
+    }
+    const feature = part.featureId ? featureById(part.featureId) : null;
+    const sketch = feature ? sketches.find((item) => item.id === feature.sketchId) : null;
+    emitPartTopology(part, sketch);
+  }
+  topology.ready = true;
+  remapTopologyReferences();
+  if (selectedTopology && !topologyItem(selectedTopology)) selectedTopology = null;
+  if (hoverTopology && !topologyItem(hoverTopology)) hoverTopology = null;
+  designSketchSignature = "";
+  pruneUnresolvedSketchRelations();
+  paintTopology();
+}
+
+function topologyItem(item) {
+  if (!item || !item.id) return null;
+  return item.kind === "edge" ? topologyEdge(item.id) : topologyVertex(item.id);
+}
+
+function parseTopologyId(id) {
+  if (!isTopologyRef(id)) return null;
+  const parts = id.split(":");
+  if (parts[0] === "tv" && parts.length === 4) {
+    const corner = parts[2];
+    return {
+      kind: "vertex",
+      partId: parts[1],
+      corner,
+      cap: parts[3],
+      pointId: corner.startsWith("p-") ? corner.slice(2) : "",
+    };
+  }
+  if (parts[0] === "te" && parts.length >= 3) {
+    return { kind: "edge", partId: parts[1], key: parts.slice(2).join(":") };
+  }
+  return null;
+}
+
+function recipeFromTopologyId(id) {
+  const parsed = parseTopologyId(id);
+  if (!parsed) return null;
+  if (parsed.kind === "vertex") {
+    return parsed.pointId
+      ? { kind: "extrudeVertex", partId: parsed.partId, pointId: parsed.pointId, cap: parsed.cap }
+      : { kind: "partVertex", partId: parsed.partId, corner: parsed.corner, cap: parsed.cap };
+  }
+  return { kind: "partEdge", partId: parsed.partId, key: parsed.key };
+}
+
+function topologyFromRecipe(recipe) {
+  if (!recipe || typeof recipe !== "object") return null;
+  if (recipe.kind === "extrudeVertex" || (recipe.pointId && recipe.cap && recipe.kind !== "partVertex")) {
+    for (const vertex of topology.vertices.values()) {
+      if (recipe.featureId && vertex.featureId && vertex.featureId !== recipe.featureId) continue;
+      if (vertex.pointId === recipe.pointId && vertex.cap === recipe.cap) return vertex;
+    }
+  }
+  if (recipe.kind === "partVertex" || (recipe.partId && recipe.corner && recipe.cap)) {
+    const exact = topologyVertex(topologyVertexId(recipe.partId, recipe.corner, recipe.cap));
+    if (exact) return exact;
+  }
+  if (recipe.kind === "extrudeEdge" || (recipe.a && recipe.b && recipe.cap && recipe.kind !== "partEdge")) {
+    for (const edge of topology.edges.values()) {
+      if (recipe.featureId && edge.featureId && edge.featureId !== recipe.featureId) continue;
+      if (edge.cap !== recipe.cap) continue;
+      const ends = [topologyVertex(edge.a), topologyVertex(edge.b)];
+      const ids = ends.map((vertex) => vertex && vertex.pointId).filter(Boolean);
+      if (ids.includes(recipe.a) && ids.includes(recipe.b)) return edge;
+    }
+  }
+  if (recipe.kind === "extrudeVertical" && recipe.pointId) {
+    for (const edge of topology.edges.values()) {
+      if (recipe.featureId && edge.featureId && edge.featureId !== recipe.featureId) continue;
+      if (edge.cap !== "vert") continue;
+      const a = topologyVertex(edge.a);
+      if (a && a.pointId === recipe.pointId) return edge;
+    }
+  }
+  if (recipe.partId && recipe.key) {
+    const exact = topologyEdge(topologyEdgeId(recipe.partId, recipe.key));
+    if (exact) return exact;
+  }
+  if (recipe.kind === "loopCurve" && recipe.partId != null && recipe.loop != null && recipe.cap) {
+    for (const edge of topology.edges.values()) {
+      if (edge.partId === recipe.partId && edge.cap === recipe.cap && edge.curve && edge.recipe && edge.recipe.loop === recipe.loop) {
+        return edge;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveTopologyRef(id, sketch) {
+  if (!isTopologyRef(id)) return null;
+  const live = topologyVertex(id) || topologyEdge(id);
+  if (live) return live;
+  const stored = sketch && sketch.topologyRefs && sketch.topologyRefs[id];
+  return topologyFromRecipe(stored) || topologyFromRecipe(recipeFromTopologyId(id));
+}
+
+function topologyRecipeSourceLive(recipe) {
+  if (!recipe || typeof recipe !== "object") return false;
+  if (recipe.pointId) {
+    return sketches.some((sketch) => (sketch.points || []).some((point) => point && point.id === recipe.pointId));
+  }
+  if (recipe.a || recipe.b) {
+    const ids = [recipe.a, recipe.b].filter(Boolean);
+    return ids.every((id) => sketches.some((sketch) => (sketch.points || []).some((point) => point && point.id === id)));
+  }
+  if (recipe.featureId && featureById(recipe.featureId)) return true;
+  if (recipe.partId) {
+    return meshes.some((mesh) => mesh.userData.part && mesh.userData.part.id === recipe.partId);
+  }
+  return false;
+}
+
+function topologyRefLive(sketch, ref) {
+  if (sketchEndpoint(sketch, ref)) return true;
+  if (!isTopologyRef(ref)) return false;
+  if (!topology.ready) return true;
+  if (resolveTopologyRef(ref, sketch)) return true;
+  const recipe = (sketch && sketch.topologyRefs && sketch.topologyRefs[ref]) || recipeFromTopologyId(ref);
+  return topologyRecipeSourceLive(recipe);
+}
+
+function readTopologyRefs(record) {
+  const refs = {};
+  if (!record || typeof record !== "object") return refs;
+  for (const [id, recipe] of Object.entries(record)) {
+    if (!isTopologyRef(id) || !recipe || typeof recipe !== "object") continue;
+    refs[id] = structuredClone(recipe);
+  }
+  return refs;
+}
+
+function packTopologyRefs(sketch) {
+  rememberSketchTopologyRefs(sketch);
+  const refs = sketch && sketch.topologyRefs;
+  if (!refs) return null;
+  const packed = {};
+  for (const [id, recipe] of Object.entries(refs)) {
+    if (!isTopologyRef(id) || !recipe) continue;
+    packed[id] = structuredClone(recipe);
+  }
+  return Object.keys(packed).length ? packed : null;
+}
+
+function rememberSketchTopologyRefs(sketch) {
+  if (!sketch) return;
+  if (!sketch.topologyRefs) sketch.topologyRefs = {};
+  const live = new Set();
+  for (const relation of sketch.relations || []) {
+    for (const ref of relationPointRefs(relation)) {
+      if (!isTopologyRef(ref)) continue;
+      live.add(ref);
+      const item = topologyVertex(ref) || topologyEdge(ref) || resolveTopologyRef(ref, sketch);
+      if (item && item.recipe) sketch.topologyRefs[ref] = structuredClone(item.recipe);
+      else if (!sketch.topologyRefs[ref]) {
+        const parsed = recipeFromTopologyId(ref);
+        if (parsed) sketch.topologyRefs[ref] = parsed;
+      }
+    }
+  }
+  for (const id of Object.keys(sketch.topologyRefs)) {
+    if (!live.has(id)) delete sketch.topologyRefs[id];
+  }
+}
+
+function rewriteSketchTopologyRefs(sketch) {
+  if (!sketch) return;
+  rememberSketchTopologyRefs(sketch);
+  const rename = (id) => {
+    if (!isTopologyRef(id)) return id;
+    const item = resolveTopologyRef(id, sketch);
+    return item ? item.id : id;
+  };
+  for (const relation of sketch.relations || []) {
+    if (!relation) continue;
+    if (typeof relation.a === "string") relation.a = rename(relation.a);
+    if (typeof relation.b === "string") relation.b = rename(relation.b);
+    if (typeof relation.c === "string") relation.c = rename(relation.c);
+    if (typeof relation.d === "string") relation.d = rename(relation.d);
+    if (typeof relation.point === "string") relation.point = rename(relation.point);
+    if (typeof relation.through === "string") relation.through = rename(relation.through);
+    if (typeof relation.toward === "string") relation.toward = rename(relation.toward);
+    if (typeof relation.center === "string") relation.center = rename(relation.center);
+    if (typeof relation.start === "string") relation.start = rename(relation.start);
+    if (typeof relation.end === "string") relation.end = rename(relation.end);
+  }
+  rememberSketchTopologyRefs(sketch);
+}
+
+function rewriteFeatureTopologyTargets() {
+  for (const feature of features) {
+    const target = feature && feature.target;
+    if (!target || target.kind !== "solidVertex") continue;
+    const item = topologyVertex(target.id) || topologyFromRecipe(target.recipe) || topologyFromRecipe(recipeFromTopologyId(target.id));
+    if (!item) continue;
+    feature.target = topologyTarget(item);
+  }
+}
+
+function remapTopologyReferences() {
+  for (const sketch of sketches) rewriteSketchTopologyRefs(sketch);
+  rewriteFeatureTopologyTargets();
+  if (selectedTopology) {
+    const item = resolveTopologyRef(selectedTopology.id) || topologyItem(selectedTopology);
+    selectedTopology = item ? { kind: item.kind, id: item.id } : null;
+  }
+}
+
+function partCapOnSketch(part, cap, sketch) {
+  if (part && part.id) {
+    const mesh = meshes.find((entry) => entry.userData.part && entry.userData.part.id === part.id);
+    if (mesh && mesh.userData.meshSolid) return meshSolidOnSketch(mesh, sketch);
+  }
+  if (!part || !part.plane || !sketch) return false;
+  const frame = planeFrame(sketch.plane);
+  const normal = new THREE.Vector3(part.plane.normal[0], part.plane.normal[1], part.plane.normal[2]);
+  if (Math.abs(normal.dot(frame.normal)) < 0.98) return false;
+  const origin = partCapWorld(part, [0, 0], cap);
+  return Math.abs(frame.plane.distanceToPoint(origin)) <= TOPOLOGY_PLANE_MM;
+}
+
+function topologyShownInSketch(item, sketch) {
+  if (!item || !sketch) return false;
+  return !!item.featureId;
+}
+
+function topologySketchPoint(sketch, id) {
+  const vertex = topologyVertex(id) || (resolveTopologyRef(id, sketch) && resolveTopologyRef(id, sketch).kind === "vertex" ? resolveTopologyRef(id, sketch) : null);
+  if (!vertex || !sketch) return null;
+  return worldOnSketchPlane(vertex.world, sketch.plane);
+}
+
+function topologySketchEdgeEnds(sketch, id) {
+  const resolved = topologyEdge(id) || resolveTopologyRef(id, sketch);
+  const edge = resolved && resolved.kind === "edge" ? resolved : null;
+  if (!edge || !sketch || !edge.line) return null;
+  const a = topologySketchPoint(sketch, edge.a);
+  const b = topologySketchPoint(sketch, edge.b);
+  if (!a || !b) return null;
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6) return null;
+  return [a, b];
+}
+
+function topologySketchCurve(sketch, id) {
+  const resolved = topologyEdge(id) || resolveTopologyRef(id, sketch);
+  const edge = resolved && resolved.kind === "edge" ? resolved : null;
+  if (!edge || !sketch || !edge.curve || !edge.worldSamples) return null;
+  return edge.worldSamples.map((world) => worldOnSketchPlane(world, sketch.plane)).filter(Boolean);
+}
+
+function clearTopologyGroup() {
+  for (const child of [...topologyGroup.children]) {
+    topologyGroup.remove(child);
+    if (child.geometry) child.geometry.dispose();
+  }
+}
+
+function addTopologyLine(points, material) {
+  if (!points || points.length < 2) return;
+  const geometry = new THREE.BufferGeometry().setFromPoints(points);
+  const line = new THREE.Line(geometry, material);
+  line.raycast = () => {};
+  line.renderOrder = 4;
+  topologyGroup.add(line);
+}
+
+function addTopologyDot(world, selected) {
+  const geometry = new THREE.BufferGeometry().setFromPoints([world]);
+  const material = topologyVertexMaterial.clone();
+  material.color.set(selected ? "#ffb020" : "#d7b56d");
+  material.userData.owned = true;
+  const points = new THREE.Points(geometry, material);
+  points.raycast = () => {};
+  points.renderOrder = 5;
+  topologyGroup.add(points);
+}
+
+function paintTopology() {
+  clearTopologyGroup();
+  topologyGroup.visible = mode === "3d";
+  const showSketch = sketchEditActive();
+  const drawn = new Set();
+  const drawEdge = (edge, material) => {
+    if (!edge || drawn.has(edge.id)) return;
+    drawn.add(edge.id);
+    addTopologyLine(edge.worldSamples && edge.worldSamples.length > 1 ? edge.worldSamples : [edge.worldA, edge.worldB], material);
+  };
+  if (showSketch) {
+    for (const edge of topology.edges.values()) {
+      if (!topologyShownInSketch(edge, selectedSketch)) continue;
+      drawEdge(edge, topologyEdgeMaterial);
+    }
+  }
+  if (hoverTopology) {
+    const item = topologyItem(hoverTopology);
+    if (item && item.kind === "edge") drawEdge(item, topologyHoverMaterial);
+    if (item && item.kind === "vertex") addTopologyDot(item.world, false);
+  }
+  if (selectedTopology) {
+    const item = topologyItem(selectedTopology);
+    if (item && item.kind === "edge") drawEdge(item, topologySelectedMaterial);
+    if (item && item.kind === "vertex") addTopologyDot(item.world, true);
+  }
+  if (extrudeSession && extrudeSession.target && extrudeSession.target.kind === "solidVertex") {
+    const vertex = topologyVertex(extrudeSession.target.id);
+    if (vertex) addTopologyDot(vertex.world, true);
+  }
+}
+
+function screenOfWorld(world, event) {
+  const projected = world.clone().project(viewCamera());
+  if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) || projected.z > 1) return null;
+  const host = renderer.domElement.getBoundingClientRect();
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  return {
+    x: host.left + (projected.x * 0.5 + 0.5) * width,
+    y: host.top + (-projected.y * 0.5 + 0.5) * height,
+  };
+}
+
+function pickTopology(event, { sketchOnly = false } = {}) {
+  if (!event || mode !== "3d") return null;
+  let bestVertex = null;
+  let bestVertexDist = VERTEX_PICK_PX;
+  for (const vertex of topology.vertices.values()) {
+    if (sketchOnly && selectedSketch && !topologyShownInSketch(vertex, selectedSketch)) continue;
+    const mesh = meshes.find((entry) => entry.userData.part && entry.userData.part.id === vertex.partId);
+    if (mesh && !mesh.visible) continue;
+    const at = screenOfWorld(vertex.world, event);
+    if (!at) continue;
+    const dist = Math.hypot(event.clientX - at.x, event.clientY - at.y);
+    if (dist <= bestVertexDist) {
+      bestVertexDist = dist;
+      bestVertex = vertex;
+    }
+  }
+  if (bestVertex) return { kind: "vertex", id: bestVertex.id, item: bestVertex };
+  let bestEdge = null;
+  let bestEdgeDist = 8;
+  for (const edge of topology.edges.values()) {
+    if (sketchOnly && selectedSketch && !topologyShownInSketch(edge, selectedSketch)) continue;
+    const mesh = meshes.find((entry) => entry.userData.part && entry.userData.part.id === edge.partId);
+    if (mesh && !mesh.visible) continue;
+    const samples = edge.worldSamples && edge.worldSamples.length > 1 ? edge.worldSamples : [edge.worldA, edge.worldB];
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = screenOfWorld(samples[i], event);
+      const b = screenOfWorld(samples[i + 1], event);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - a.x) * dx + (event.clientY - a.y) * dy) / len2));
+      const dist = Math.hypot(event.clientX - (a.x + dx * t), event.clientY - (a.y + dy * t));
+      if (dist <= bestEdgeDist) {
+        bestEdgeDist = dist;
+        bestEdge = edge;
+      }
+    }
+  }
+  return bestEdge ? { kind: "edge", id: bestEdge.id, item: bestEdge } : null;
+}
+
+function selectTopology(item, { reveal = true } = {}) {
+  if (selectedImage) {
+    dropHandleDrag();
+    selectedImage = null;
+    layoutHandles();
+  }
+  if (selected) {
+    selected.material.color.copy(selected.userData.baseColor);
+    selected.material.emissive.setHex(0x000000);
+    selected = null;
+  }
+  if (!selectedSketch) {
+    selectedFeature = null;
+    selectedPlane = null;
+    selectedOrigin = false;
+  }
+  selectedTopology = item ? { kind: item.kind, id: item.id } : null;
+  paintPlanes();
+  paintOrigin();
+  paintTopology();
+  rememberExclusiveSelection();
+  syncTreeSelection(selectionKey(), { reveal });
+  syncNameplate();
+  paintObjectSelection();
+}
+
+function topologyTarget(vertex) {
+  if (!vertex) return null;
+  return {
+    kind: "solidVertex",
+    id: vertex.id,
+    featureId: vertex.featureId || "",
+    partId: vertex.partId,
+    key: vertex.partId,
+    recipe: vertex.recipe,
+    label: vertex.label,
+  };
+}
+
+let topologyFollowLock = 0;
+
+function sketchUsesTopology(sketch) {
+  return (sketch && sketch.relations || []).some((relation) => (
+    relationPointRefs(relation).some(isTopologyRef)
+  ));
+}
+
+function sketchPointStamp(sketch) {
+  return (sketch.points || []).map((point) => (
+    point && point.at ? `${point.id}:${point.at[0]}:${point.at[1]}` : ""
+  )).join("|");
+}
+
+function resolveDependentSketches() {
+  if (topologyFollowLock) return;
+  topologyFollowLock += 1;
+  try {
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      for (const sketch of sketches) {
+        if (!sketchUsesTopology(sketch)) continue;
+        const before = sketchPointStamp(sketch);
+        solveSketchDistances(sketch);
+        if (sketchPointStamp(sketch) !== before) moved = true;
+      }
+      if (!moved) break;
+      rebuildSketchLines();
+      rebuildTopology();
+      if (selectedSketch) {
+        syncDesignSketchModel();
+        layoutDesignSketch();
+      }
+    }
+  } finally {
+    topologyFollowLock -= 1;
+  }
+}
+
+function topologySummary() {
+  return {
+    vertices: [...topology.vertices.values()].map((vertex) => ({
+      id: vertex.id,
+      partId: vertex.partId,
+      featureId: vertex.featureId,
+      pointId: vertex.pointId,
+      cap: vertex.cap,
+      world: vertex.world.toArray(),
+    })),
+    edges: [...topology.edges.values()].map((edge) => ({
+      id: edge.id,
+      partId: edge.partId,
+      featureId: edge.featureId,
+      a: edge.a,
+      b: edge.b,
+      curve: edge.curve,
+      cap: edge.cap,
+    })),
+  };
+}
+
+const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds", "hidden", "operation", "startOffset", "startReverse", "offset", "offsetReverse", "method", "planeRef", "planeRefB", "lineRef", "pointRef", "angle", "offsetReverse", "depthVariable", "startOffsetVariable", "offsetVariable", "angleVariable"]);
+const PLANE_METHODS = new Set(["offset", "angle", "planePoint", "pointNormal", "mid"]);
 const EXTRUDE_ENDS = new Set(["blind", "midPlane", "upTo", "upToNext", "throughAll"]);
+const SOLID_OPERATIONS = new Set(["new", "add", "remove", "intersect"]);
 const MIN_EXTRUDE_MM = 0.01;
 const VERTEX_PICK_PX = 12;
+const MESH_EDGE_DOT = Math.cos(18 * Math.PI / 180);
+let solidEvaluator = null;
+
+function solidOperation(feature) {
+  return feature && SOLID_OPERATIONS.has(feature.operation) ? feature.operation : "new";
+}
+
+function booleanReplayNeeded() {
+  if (features.some((feature) => !itemIsRolled("feature", feature.id) && solidOperation(feature) !== "new")) return true;
+  return meshes.some((mesh) => mesh.userData.booleaned || mesh.userData.meshSolid);
+}
+
+function solidCsgEvaluator() {
+  if (solidEvaluator) return solidEvaluator;
+  solidEvaluator = new Evaluator();
+  solidEvaluator.attributes = ["position", "normal"];
+  solidEvaluator.useGroups = false;
+  return solidEvaluator;
+}
+
+function csgOperation(operation) {
+  if (operation === "add") return ADDITION;
+  if (operation === "intersect") return INTERSECTION;
+  return SUBTRACTION;
+}
+
+function prepareSolidGeometry(geometry, matrixWorld) {
+  let next = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  if (matrixWorld) next.applyMatrix4(matrixWorld);
+  if (next.getAttribute("uv")) next.deleteAttribute("uv");
+  if (next.getAttribute("skinIndex")) next.deleteAttribute("skinIndex");
+  next = mergeVertices(next, 1e-4);
+  next.computeVertexNormals();
+  next.clearGroups();
+  next.computeBoundingBox();
+  next.computeBoundingSphere();
+  return next;
+}
+
+function brushFromMesh(mesh) {
+  mesh.updateMatrixWorld(true);
+  const geometry = prepareSolidGeometry(mesh.geometry, mesh.matrixWorld);
+  const brush = new Brush(geometry);
+  brush.updateMatrixWorld(true);
+  return brush;
+}
+
+function brushFromPart(part, index) {
+  const mesh = meshFromPart(part, index);
+  if (!mesh) return null;
+  const brush = brushFromMesh(mesh);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+  if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
+  return brush;
+}
+
+function geometryIsEmpty(geometry) {
+  const position = geometry && geometry.getAttribute("position");
+  return !position || position.count < 3;
+}
+
+function meshWorldBox(mesh) {
+  mesh.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(mesh);
+}
+
+function meshesOverlap(a, b) {
+  return meshWorldBox(a).intersectsBox(meshWorldBox(b));
+}
+
+function unionBrushes(brushes) {
+  if (!brushes.length) return null;
+  const evaluator = solidCsgEvaluator();
+  let result = brushes[0];
+  for (let i = 1; i < brushes.length; i++) {
+    result = evaluator.evaluate(result, brushes[i], ADDITION);
+  }
+  return result;
+}
+
+function adoptSolidGeometry(mesh, geometry) {
+  const previous = mesh.geometry;
+  mesh.geometry = geometry;
+  if (previous && previous !== geometry) previous.dispose();
+  const identity = new THREE.Matrix4();
+  mesh.matrix.copy(identity);
+  mesh.matrixAutoUpdate = false;
+  mesh.userData.assemblyMatrix = identity.clone();
+  mesh.userData.meshSolid = true;
+  mesh.userData.booleaned = true;
+  attachPartEdges(mesh);
+}
+
+function restoreImportedMesh(mesh, part, index) {
+  const next = meshFromPart(part, index);
+  if (!next) return;
+  const previous = mesh.geometry;
+  mesh.geometry = next.geometry;
+  if (previous && previous !== next.geometry) previous.dispose();
+  mesh.matrix.copy(next.matrix);
+  mesh.userData.assemblyMatrix = next.matrix.clone();
+  mesh.userData.part = part;
+  delete mesh.userData.meshSolid;
+  delete mesh.userData.booleaned;
+  if (part.featureId) mesh.userData.featureId = part.featureId;
+  else delete mesh.userData.featureId;
+  attachPartEdges(mesh);
+  next.material.dispose();
+  if (next.userData.edges && next.userData.edges.geometry) next.userData.edges.geometry.dispose();
+}
+
+function restoreImportedSolids() {
+  const wanted = [];
+  (partsDocument.parts || []).forEach((part, index) => {
+    if (!part || typeof part !== "object" || !part.plane || part.featureId) return;
+    wanted.push({ part, index, key: String(part.id || `part-${index}`) });
+  });
+  const wantedKeys = new Set(wanted.map((entry) => entry.key));
+  for (const mesh of [...meshes]) {
+    if (mesh.userData.featureId) continue;
+    if (!wantedKeys.has(mesh.userData.treeKey)) disposePartMesh(mesh);
+  }
+  for (const entry of wanted) {
+    let mesh = meshes.find((item) => item.userData.treeKey === entry.key && !item.userData.featureId);
+    if (!mesh) {
+      try {
+        mesh = meshFromPart(entry.part, entry.index);
+      } catch (error) {
+        console.error(error);
+      }
+      if (!mesh) continue;
+      partsGroup.add(mesh);
+      meshes.push(mesh);
+    } else if (mesh.userData.booleaned || mesh.userData.meshSolid) {
+      restoreImportedMesh(mesh, entry.part, entry.index);
+    } else {
+      mesh.userData.part = entry.part;
+    }
+    if (entry.part.visible === false) setPartVisible(mesh, false);
+    if (entry.part.seeThrough) setPartTransparent(mesh, true);
+  }
+}
+
+function clearFeatureSolids() {
+  for (const mesh of [...meshes]) {
+    if (mesh.userData.featureId) disposePartMesh(mesh);
+  }
+  const listed = partsDocument.parts || [];
+  for (let i = listed.length - 1; i >= 0; i--) {
+    if (listed[i] && listed[i].featureId) listed.splice(i, 1);
+  }
+}
+
+function toolPartsFromFeature(feature, sketch, profiles, depth) {
+  const partIds = assignStablePartIds(feature, sketch, profiles);
+  return profiles.map((profile, index) => partFromProfile(sketch, profile, depth, feature.reverse, feature, index, partIds[index]));
+}
+
+function overlappingSolidMeshes(toolMeshes) {
+  return meshes.filter((mesh) => {
+    if (!mesh.visible && !mesh.userData.featureId) return false;
+    if (!mesh.userData.part) return false;
+    return toolMeshes.some((tool) => meshesOverlap(mesh, tool));
+  });
+}
+
+function applyBooleanOperation(feature, toolParts) {
+  const toolMeshes = [];
+  toolParts.forEach((part, index) => {
+    const mesh = meshFromPart(part, index);
+    if (mesh) toolMeshes.push(mesh);
+  });
+  if (!toolMeshes.length) {
+    feature.error = "Could not build that solid.";
+    feature.partIds = [];
+    return;
+  }
+  const targets = overlappingSolidMeshes(toolMeshes);
+  if (!targets.length) {
+    feature.error = "This extrude does not meet a solid.";
+    feature.partIds = [];
+    for (const mesh of toolMeshes) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    return;
+  }
+  try {
+    const toolBrush = unionBrushes(toolMeshes.map((mesh) => brushFromMesh(mesh)));
+    const targetBrushes = targets.map((mesh) => brushFromMesh(mesh));
+    const evaluator = solidCsgEvaluator();
+    const operation = solidOperation(feature);
+    if (operation === "remove") {
+      const kept = [];
+      targets.forEach((mesh, index) => {
+        const result = evaluator.evaluate(targetBrushes[index], toolBrush, SUBTRACTION);
+        if (geometryIsEmpty(result.geometry)) {
+          disposePartMesh(mesh);
+          const listed = partsDocument.parts || [];
+          const partId = mesh.userData.part && mesh.userData.part.id;
+          for (let i = listed.length - 1; i >= 0; i--) {
+            if (listed[i] && listed[i].id === partId) listed.splice(i, 1);
+          }
+          return;
+        }
+        adoptSolidGeometry(mesh, result.geometry);
+        kept.push(mesh.userData.part.id);
+      });
+      feature.partIds = kept;
+    } else {
+      let body = targetBrushes[0];
+      for (let i = 1; i < targetBrushes.length; i++) {
+        body = evaluator.evaluate(body, targetBrushes[i], ADDITION);
+      }
+      const result = evaluator.evaluate(body, toolBrush, csgOperation(operation));
+      if (geometryIsEmpty(result.geometry)) {
+        feature.error = operation === "intersect"
+          ? "The intersect left no solid."
+          : "The add left no solid.";
+        feature.partIds = [];
+      } else {
+        const keep = targets[0];
+        adoptSolidGeometry(keep, result.geometry);
+        for (let i = 1; i < targets.length; i++) {
+          const extra = targets[i];
+          const partId = extra.userData.part && extra.userData.part.id;
+          disposePartMesh(extra);
+          const listed = partsDocument.parts || [];
+          for (let j = listed.length - 1; j >= 0; j--) {
+            if (listed[j] && listed[j].id === partId) listed.splice(j, 1);
+          }
+        }
+        feature.partIds = [keep.userData.part.id];
+      }
+    }
+    if (!feature.error) feature.error = "";
+  } catch (error) {
+    console.error(error);
+    feature.error = "Could not combine that solid.";
+    feature.partIds = [];
+  }
+  for (const mesh of toolMeshes) {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
+  }
+}
+
+function meshSolidOnSketch(mesh, sketch) {
+  if (!mesh || !sketch || !mesh.geometry) return false;
+  const frame = planeFrame(sketch.plane);
+  const position = mesh.geometry.getAttribute("position");
+  if (!position) return false;
+  mesh.updateMatrixWorld(true);
+  const point = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    point.set(position.getX(i), position.getY(i), position.getZ(i)).applyMatrix4(mesh.matrixWorld);
+    if (Math.abs(frame.plane.distanceToPoint(point)) <= TOPOLOGY_PLANE_MM) return true;
+  }
+  return false;
+}
+
+function emitMeshTopology(mesh) {
+  const part = mesh.userData.part;
+  const geometry = mesh && mesh.geometry;
+  const position = geometry && geometry.getAttribute("position");
+  if (!part || !position) return;
+  mesh.updateMatrixWorld(true);
+  const index = geometry.index;
+  const triCount = Math.floor((index ? index.count : position.count) / 3);
+  const world = [];
+  const weld = [];
+  const keyToIndex = new Map();
+  const worldOf = (vertexIndex) => new THREE.Vector3(
+    position.getX(vertexIndex),
+    position.getY(vertexIndex),
+    position.getZ(vertexIndex)
+  ).applyMatrix4(mesh.matrixWorld);
+  const weldedIndex = (vertexIndex) => {
+    const point = worldOf(vertexIndex);
+    const key = `${point.x.toFixed(4)}:${point.y.toFixed(4)}:${point.z.toFixed(4)}`;
+    if (keyToIndex.has(key)) return keyToIndex.get(key);
+    const next = world.length;
+    keyToIndex.set(key, next);
+    world.push(point);
+    weld.push(key);
+    return next;
+  };
+  const faces = [];
+  for (let t = 0; t < triCount; t++) {
+    const ia = index ? index.getX(t * 3) : t * 3;
+    const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const a = weldedIndex(ia);
+    const b = weldedIndex(ib);
+    const c = weldedIndex(ic);
+    if (a === b || b === c || c === a) continue;
+    const normal = new THREE.Vector3().subVectors(world[b], world[a]).cross(new THREE.Vector3().subVectors(world[c], world[a]));
+    if (normal.lengthSq() < 1e-16) continue;
+    normal.normalize();
+    faces.push({ a, b, c, normal });
+  }
+  const edgeFaces = new Map();
+  const addEdgeFace = (i, j, face) => {
+    const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+    const list = edgeFaces.get(key) || [];
+    list.push(face);
+    edgeFaces.set(key, list);
+  };
+  for (const face of faces) {
+    addEdgeFace(face.a, face.b, face);
+    addEdgeFace(face.b, face.c, face);
+    addEdgeFace(face.c, face.a, face);
+  }
+  const featureEdges = [];
+  for (const [key, list] of edgeFaces) {
+    const [a, b] = key.split(":").map(Number);
+    let keep = list.length !== 2;
+    if (list.length === 2) keep = Math.abs(list[0].normal.dot(list[1].normal)) < MESH_EDGE_DOT;
+    if (!keep) continue;
+    featureEdges.push({ a, b });
+  }
+  const adjacency = new Map();
+  featureEdges.forEach((edge, edgeIndex) => {
+    for (const end of [edge.a, edge.b]) {
+      const list = adjacency.get(end) || [];
+      list.push(edgeIndex);
+      adjacency.set(end, list);
+    }
+  });
+  const used = new Set();
+  const chains = [];
+  const walk = (start, firstEdge) => {
+    const chain = [start];
+    let current = start;
+    let edgeIndex = firstEdge;
+    while (edgeIndex != null && !used.has(edgeIndex)) {
+      used.add(edgeIndex);
+      const edge = featureEdges[edgeIndex];
+      const next = edge.a === current ? edge.b : edge.a;
+      chain.push(next);
+      current = next;
+      const options = (adjacency.get(current) || []).filter((item) => !used.has(item));
+      edgeIndex = options.length === 1 && (adjacency.get(current) || []).length === 2 ? options[0] : null;
+    }
+    return chain;
+  };
+  for (let i = 0; i < featureEdges.length; i++) {
+    if (used.has(i)) continue;
+    const edge = featureEdges[i];
+    const aEnds = adjacency.get(edge.a) || [];
+    const bEnds = adjacency.get(edge.b) || [];
+    if (aEnds.length !== 2) chains.push(walk(edge.a, i));
+    else if (bEnds.length !== 2) chains.push(walk(edge.b, i));
+  }
+  for (let i = 0; i < featureEdges.length; i++) {
+    if (used.has(i)) continue;
+    chains.push(walk(featureEdges[i].a, i));
+  }
+  const vertexIds = new Map();
+  const vertexIdFor = (index) => {
+    if (vertexIds.has(index)) return vertexIds.get(index);
+    const corner = { key: `m-${weld[index]}`, pointId: "", sketchId: "" };
+    const id = addTopologyVertex(part, corner, "mesh", world[index].clone());
+    vertexIds.set(index, id);
+    return id;
+  };
+  const emitChain = (chain, chainIndex) => {
+    if (chain.length < 2) return;
+    const closed = chain[0] === chain[chain.length - 1];
+    const corners = [0];
+    for (let i = 1; i < chain.length - 1; i++) {
+      const prev = world[chain[i - 1]];
+      const curr = world[chain[i]];
+      const next = world[chain[i + 1]];
+      const incoming = curr.clone().sub(prev);
+      const outgoing = next.clone().sub(curr);
+      if (incoming.lengthSq() < 1e-12 || outgoing.lengthSq() < 1e-12) continue;
+      incoming.normalize();
+      outgoing.normalize();
+      if (incoming.dot(outgoing) < MESH_EDGE_DOT) corners.push(i);
+    }
+    corners.push(chain.length - 1);
+    if (closed && corners.length === 2) {
+      const samples = chain.map((item) => world[item].clone());
+      addTopologyEdge(part, `c-mesh-${chainIndex}`, {
+        a: vertexIdFor(chain[0]),
+        b: vertexIdFor(chain[0]),
+        cap: "mesh",
+        curve: true,
+        worldA: samples[0],
+        worldB: samples[0],
+        worldSamples: samples,
+        recipe: { kind: "partEdge", partId: part.id, key: `mesh-${chainIndex}`, cap: "mesh" },
+      });
+      return;
+    }
+    for (let c = 0; c < corners.length - 1; c++) {
+      const from = corners[c];
+      const to = corners[c + 1];
+      const slice = chain.slice(from, to + 1);
+      if (slice.length < 2) continue;
+      const samples = slice.map((item) => world[item].clone());
+      const curve = slice.length > 2 && runIsCurveWorld(samples);
+      addTopologyEdge(part, `${curve ? "c" : "e"}-mesh-${chainIndex}-${c}`, {
+        a: vertexIdFor(slice[0]),
+        b: vertexIdFor(slice[slice.length - 1]),
+        cap: "mesh",
+        curve,
+        worldA: samples[0],
+        worldB: samples[samples.length - 1],
+        worldSamples: samples,
+        recipe: { kind: "partEdge", partId: part.id, key: `mesh-${chainIndex}-${c}`, cap: "mesh" },
+      });
+    }
+  };
+  chains.forEach((chain, chainIndex) => emitChain(chain, chainIndex));
+}
+
+function runIsCurveWorld(samples) {
+  if (!samples || samples.length < 3) return false;
+  const a = samples[0];
+  const b = samples[samples.length - 1];
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  if (len < 1e-8) return true;
+  dir.multiplyScalar(1 / len);
+  for (let i = 1; i < samples.length - 1; i++) {
+    const offset = samples[i].clone().sub(a);
+    const dist = offset.cross(dir).length();
+    if (dist > TOPOLOGY_MATCH_MM) return true;
+  }
+  return false;
+}
 
 function rememberDesignItem(kind, id) {
   if (!kind || !id) return;
   if (designOrder.some((item) => item.kind === kind && item.id === id)) return;
-  designOrder.push({ kind, id });
+  const record = designInstall ? null : rollbackRecord();
+  if (record && record.kind === "start") designOrder.unshift({ kind, id });
+  else if (record) {
+    const index = rollbackIndex();
+    if (index >= 0) designOrder.splice(index + 1, 0, { kind, id });
+    else designOrder.push({ kind, id });
+  } else designOrder.push({ kind, id });
+  if (record) setRollback({ kind, id });
 }
 
 function forgetDesignItem(kind, id) {
   const index = designOrder.findIndex((item) => item.kind === kind && item.id === id);
   if (index >= 0) designOrder.splice(index, 1);
+  const record = rollbackRecord();
+  if (record && record.kind === kind && record.id === id) {
+    if (index > 0) setRollback(designOrder[index - 1]);
+    else if (designOrder.length) setRollback({ kind: "start", id: "" });
+    else setRollback(null);
+  } else normalizeRollback();
 }
 
 function ensureDesignOrder() {
@@ -17660,6 +21106,105 @@ function ensureDesignOrder() {
   designOrder.push(...live);
 }
 
+function rollbackRecord() {
+  if (!projectParameters || typeof projectParameters !== "object" || Array.isArray(projectParameters)) return null;
+  const record = projectParameters.rollback;
+  if (!record || typeof record !== "object") return null;
+  if (record.kind === "start") return { kind: "start", id: "" };
+  if ((record.kind === "sketch" || record.kind === "feature") && typeof record.id === "string" && record.id) {
+    return { kind: record.kind, id: record.id };
+  }
+  return null;
+}
+
+function rollbackIndex() {
+  const record = rollbackRecord();
+  if (!record) return designOrder.length - 1;
+  if (record.kind === "start") return -1;
+  return designOrder.findIndex((item) => item.kind === record.kind && item.id === record.id);
+}
+
+function itemIsRolled(kind, id) {
+  if (!rollbackRecord()) return false;
+  if (kind !== "sketch" && kind !== "feature") return false;
+  const index = designOrder.findIndex((item) => item.kind === kind && item.id === id);
+  if (index < 0) return false;
+  return index > rollbackIndex();
+}
+
+function normalizeRollback() {
+  if (!projectParameters || typeof projectParameters !== "object" || Array.isArray(projectParameters)) return;
+  const record = rollbackRecord();
+  if (!record) {
+    delete projectParameters.rollback;
+    return;
+  }
+  if (record.kind === "start") {
+    if (!designOrder.length) delete projectParameters.rollback;
+    return;
+  }
+  const index = rollbackIndex();
+  if (index < 0 || index >= designOrder.length - 1) delete projectParameters.rollback;
+}
+
+function setRollback(record) {
+  if (!projectParameters || typeof projectParameters !== "object" || Array.isArray(projectParameters)) {
+    projectParameters = {};
+  }
+  if (!record) delete projectParameters.rollback;
+  else projectParameters.rollback = record.kind === "start" ? { kind: "start" } : { kind: record.kind, id: record.id };
+  normalizeRollback();
+}
+
+function rollTargetFromNode(kind, key, axis) {
+  if (kind === "sketch") return { kind: "sketch", id: key };
+  if (kind === "feature") return { kind: "feature", id: key };
+  if (kind === "part") {
+    const mesh = meshes.find((item) => item.userData.treeKey === key);
+    const featureId = mesh && mesh.userData.featureId;
+    if (featureId) return { kind: "feature", id: featureId };
+    return designOrder.length ? { kind: designOrder[designOrder.length - 1].kind, id: designOrder[designOrder.length - 1].id } : null;
+  }
+  if (kind === "plane" && axis) {
+    const plane = planeMeshByAxis(axis);
+    if (plane && plane.userData.planeFeatureId) return { kind: "feature", id: plane.userData.planeFeatureId };
+  }
+  return { kind: "start", id: "" };
+}
+
+function rollTreeTo(kind, key, axis) {
+  const target = rollTargetFromNode(kind, key, axis);
+  historyNote();
+  if (!target || (target.kind !== "start" && designOrder.length && target.kind === designOrder[designOrder.length - 1].kind && target.id === designOrder[designOrder.length - 1].id)) {
+    setRollback(null);
+  } else {
+    setRollback(target);
+  }
+  rebuildFeatures();
+  rebuildConstructionPlanes();
+  refreshRolledSketches();
+  applyConsumedSketchVisibility();
+  rebuildSketchLines();
+  rebuildTree();
+  syncNameplate();
+}
+
+function refreshRolledSketches() {
+  for (const sketch of sketches) {
+    const consumed = sketchUsedByFeature(sketch.id);
+    const consumedByRolled = features.some((feature) => feature.sketchId === sketch.id && itemIsRolled("feature", feature.id));
+    if (!consumed && consumedByRolled) sketch.hidden = false;
+  }
+}
+
+function treeRollItem(kind, key, axis) {
+  return menuItem("Roll to here", () => rollTreeTo(kind, key, axis));
+}
+
+function isPlaneFeature(feature) {
+  return !!(feature && feature.type === "plane");
+}
+
 function nextFeatureName() {
   const used = new Set(features.map((feature) => feature.name));
   let n = 1;
@@ -17667,11 +21212,34 @@ function nextFeatureName() {
   return `Extrude ${n}`;
 }
 
+function nextPlaneName() {
+  const used = new Set(features.map((feature) => feature.name));
+  let n = 1;
+  while (used.has(`Plane ${n}`)) n += 1;
+  return `Plane ${n}`;
+}
+
 function featureById(id) {
   return features.find((feature) => feature.id === id) || null;
 }
 
 function featureTitle(feature) {
+  if (isPlaneFeature(feature)) {
+    const method = PLANE_METHODS.has(feature.method) ? feature.method : "offset";
+    const detail = method === "offset"
+      ? `plane and offset ${formatSketchDistance(feature.offset || 0)} mm`
+      : method === "angle"
+        ? `line and angle ${formatSketchDistance(feature.angle || 0)}°`
+        : method === "planePoint"
+          ? "plane and point"
+          : method === "pointNormal"
+            ? "point and normal"
+            : method === "mid"
+              ? "midpoint"
+              : method;
+    const error = feature.error ? ` · ${feature.error}` : "";
+    return `${feature.name}, ${detail}${error}`;
+  }
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   const end = feature.end === "upTo" ? "up to selected"
     : feature.end === "upToNext" ? "up to next"
@@ -17679,17 +21247,36 @@ function featureTitle(feature) {
     : feature.end === "midPlane" ? "mid plane"
     : "blind";
   const host = sketch ? sketch.name : "missing sketch";
-  return `${feature.name} from ${host}, ${end}`;
+  const operation = solidOperation(feature);
+  const result = operation === "new" ? "" : `, ${operation}`;
+  return `${feature.name} from ${host}, ${end}${result}`;
+}
+
+function planeRefDependsOn(ref, kind, id) {
+  if (!ref || !id) return false;
+  if (kind === "plane" && ref.kind === "plane" && (ref.axis === id || ref.key === id || planeKey(ref.axis) === id)) return true;
+  if (kind === "feature" && ref.kind === "plane" && constructionPlaneFeatureId(ref.axis) === id) return true;
+  if (kind === "feature" && ref.featureId === id) return true;
+  if (kind === "part" && (ref.kind === "face" || ref.kind === "edge") && (ref.key === id || ref.partId === id)) return true;
+  if (kind === "sketch" && (ref.sketchId === id || (ref.kind === "sketchLine" && ref.sketchId === id))) return true;
+  return false;
 }
 
 function featureDependsOn(feature, kind, id) {
   if (!feature || !id) return false;
+  if (isPlaneFeature(feature)) {
+    return planeRefDependsOn(feature.planeRef, kind, id)
+      || planeRefDependsOn(feature.planeRefB, kind, id)
+      || planeRefDependsOn(feature.lineRef, kind, id)
+      || planeRefDependsOn(feature.pointRef, kind, id);
+  }
   if (kind === "sketch" && feature.sketchId === id) return true;
   const target = feature.target;
   if (!target) return false;
   if (kind === "plane" && target.kind === "plane" && target.key === id) return true;
   if (kind === "origin" && target.kind === "origin") return true;
-  if (kind === "part" && (target.kind === "face" || target.kind === "vertex") && target.key === id) return true;
+  if (kind === "part" && (target.kind === "face" || target.kind === "vertex" || target.kind === "solidVertex") && target.key === id) return true;
+  if (kind === "part" && target.kind === "solidVertex" && target.partId === id) return true;
   if (kind === "feature" && target.featureId === id) return true;
   if (kind === "sketch" && target.kind === "point" && target.sketchId === id) return true;
   return false;
@@ -17778,7 +21365,7 @@ function sketchExtrudeProfiles(sketch) {
 function sketchPlaneBasis(sketch) {
   const frame = planeFrame(sketch.plane);
   return {
-    origin: new THREE.Vector3(0, 0, 0),
+    origin: frame.origin.clone(),
     x: frame.xAxis,
     y: frame.yAxis,
     normal: frame.normal,
@@ -17789,6 +21376,30 @@ function extrudeAxis(sketch, reverse) {
   const axis = planeFrame(sketch.plane).normal.clone();
   if (reverse) axis.negate();
   return axis;
+}
+
+function featureMeasure(feature, field, variableField) {
+  const variable = feature && variableById(feature[variableField]);
+  if (variable) return variable.value;
+  return Number(feature && feature[field]);
+}
+
+function extrudeOffsetMm(value) {
+  const offset = Number(value);
+  return offset > 0 ? offset : 0;
+}
+
+function extrudeStartShift(feature) {
+  const offset = extrudeOffsetMm(featureMeasure(feature, "startOffset", "startOffsetVariable"));
+  if (!offset) return 0;
+  return feature && feature.startReverse ? -offset : offset;
+}
+
+function extrudeEndOffsetShift(feature) {
+  if (!feature || feature.end !== "upTo") return 0;
+  const offset = extrudeOffsetMm(featureMeasure(feature, "offset", "offsetVariable"));
+  if (!offset) return 0;
+  return feature.offsetReverse ? offset : -offset;
 }
 
 function distanceAlongAxis(origin, axis, point) {
@@ -17834,12 +21445,13 @@ function rayHitsDistance(origin, axis, targets) {
   return null;
 }
 
-function upToNextDistance(sketch, reverse, profiles, ignoreFeatureId) {
+function upToNextDistance(sketch, reverse, profiles, ignoreFeatureId, startShift = 0) {
   const axis = extrudeAxis(sketch, reverse);
   const targets = featureMeshes(null, { ignoreFeatureId });
   let best = null;
   for (const point of profileSamplePoints(sketch, profiles)) {
-    const distance = rayHitsDistance(point, axis, targets);
+    const origin = point.clone().addScaledVector(axis, startShift);
+    const distance = rayHitsDistance(origin, axis, targets);
     if (distance == null) continue;
     if (best == null || distance < best) best = distance;
   }
@@ -17848,7 +21460,7 @@ function upToNextDistance(sketch, reverse, profiles, ignoreFeatureId) {
 
 function throughAllDistance(sketch, reverse, ignoreFeatureId) {
   const axis = extrudeAxis(sketch, reverse);
-  const origin = new THREE.Vector3();
+  const origin = sketchPlaneBasis(sketch).origin;
   let best = null;
   for (const mesh of featureMeshes(null, { ignoreFeatureId })) {
     const box = new THREE.Box3().setFromObject(mesh);
@@ -17873,6 +21485,10 @@ function throughAllDistance(sketch, reverse, ignoreFeatureId) {
 
 function targetWorldPoint(target) {
   if (!target) return null;
+  if (target.kind === "solidVertex") {
+    const vertex = topologyVertex(target.id) || topologyFromRecipe(target.recipe) || topologyFromRecipe(recipeFromTopologyId(target.id));
+    return vertex ? vertex.world.clone() : null;
+  }
   if (target.kind === "origin") return new THREE.Vector3(0, 0, 0);
   if (target.kind === "point") {
     const sketch = sketches.find((item) => item.id === target.sketchId);
@@ -17891,13 +21507,13 @@ function targetWorldPoint(target) {
 
 function upToSelectedDistance(sketch, reverse, target) {
   if (!target) return null;
-  const origin = new THREE.Vector3();
+  const origin = sketchPlaneBasis(sketch).origin;
   const axis = extrudeAxis(sketch, reverse);
   if (target.kind === "plane") {
-    const plane = datumPlanes.find((item) => item.userData.axis === target.axis);
+    const plane = planeMeshByAxis(target.axis);
     if (!plane) return null;
-    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(plane.quaternion);
-    return planeDistanceAlongAxis(origin, axis, new THREE.Vector3(), normal);
+    const frame = planeFrame(target.axis);
+    return planeDistanceAlongAxis(origin, axis, frame.origin, frame.normal);
   }
   if (target.kind === "face" && Array.isArray(target.normal) && Array.isArray(target.point)) {
     const planePoint = new THREE.Vector3(target.point[0], target.point[1], target.point[2]);
@@ -17914,45 +21530,136 @@ function upToSelectedDistance(sketch, reverse, target) {
 function resolveExtrudeDepth(feature, sketch, profiles) {
   if (!feature || !sketch) return { depth: null, error: "Choose a sketch." };
   if (!profiles.length) return { depth: null, error: "The sketch needs a closed profile." };
+  const startShift = extrudeStartShift(feature);
   if (feature.end === "blind" || feature.end === "midPlane") {
-    const depth = Number(feature.depth);
+    const depth = Number(featureMeasure(feature, "depth", "depthVariable"));
     if (!(depth > MIN_EXTRUDE_MM)) return { depth: null, error: "Enter a depth greater than zero." };
     return { depth, error: "" };
   }
   if (feature.end === "upTo") {
-    const depth = upToSelectedDistance(sketch, feature.reverse, feature.target);
-    if (depth == null) return { depth: null, error: "Select a face, vertex, plane, or point in the extrude direction." };
+    const targetDistance = upToSelectedDistance(sketch, feature.reverse, feature.target);
+    if (targetDistance == null) return { depth: null, error: "Select a face, vertex, plane, or point in the extrude direction." };
+    const depth = targetDistance + extrudeEndOffsetShift(feature) - startShift;
+    if (!(depth > MIN_EXTRUDE_MM)) return { depth: null, error: "The offset leaves no extrude depth." };
     return { depth, error: "" };
   }
   if (feature.end === "upToNext") {
-    const depth = upToNextDistance(sketch, feature.reverse, profiles, feature.id);
+    const depth = upToNextDistance(sketch, feature.reverse, profiles, feature.id, startShift);
     if (depth == null) return { depth: null, error: "Nothing lies ahead of this sketch in that direction." };
+    if (!(depth > MIN_EXTRUDE_MM)) return { depth: null, error: "The starting offset leaves no extrude depth." };
     return { depth, error: "" };
   }
   if (feature.end === "throughAll") {
-    const depth = throughAllDistance(sketch, feature.reverse, feature.id);
-    if (depth == null) return { depth: null, error: "Nothing lies ahead of this sketch in that direction." };
+    const far = throughAllDistance(sketch, feature.reverse, feature.id);
+    if (far == null) return { depth: null, error: "Nothing lies ahead of this sketch in that direction." };
+    const depth = far - startShift;
+    if (!(depth > MIN_EXTRUDE_MM)) return { depth: null, error: "The starting offset leaves no extrude depth." };
     return { depth, error: "" };
   }
   return { depth: null, error: "Choose an end condition." };
 }
 
-function partFromProfile(sketch, profile, depth, reverse, feature, index) {
+function profilePointIds(sketch, profile) {
+  const ids = new Set();
+  const consider = (loop) => {
+    for (const uv of loop || []) {
+      const point = matchSketchPoint(sketch, uv);
+      if (point) ids.add(point.id);
+    }
+  };
+  consider(profile && profile.outer);
+  for (const hole of (profile && profile.holes) || []) consider(hole);
+  return ids;
+}
+
+function featurePartIdentity(feature) {
+  const parts = [];
+  for (const mesh of meshes) {
+    if (!mesh.userData.part || mesh.userData.featureId !== feature.id) continue;
+    const part = mesh.userData.part;
+    const pointIds = new Set(part.profilePointIds || []);
+    if (!pointIds.size) {
+      for (const vertex of topology.vertices.values()) {
+        if (vertex.partId === part.id && vertex.pointId) pointIds.add(vertex.pointId);
+      }
+    }
+    parts.push({ id: part.id, pointIds });
+  }
+  return parts;
+}
+
+function takenPartIds(exceptFeatureId) {
+  const taken = new Set();
+  for (const mesh of meshes) {
+    const part = mesh.userData.part;
+    if (!part || !part.id) continue;
+    if (exceptFeatureId && mesh.userData.featureId === exceptFeatureId) continue;
+    taken.add(part.id);
+  }
+  for (const part of partsDocument.parts || []) {
+    if (!part || !part.id) continue;
+    if (exceptFeatureId && part.featureId === exceptFeatureId) continue;
+    taken.add(part.id);
+  }
+  return taken;
+}
+
+function assignStablePartIds(feature, sketch, profiles) {
+  const previous = featurePartIdentity(feature);
+  const taken = takenPartIds(feature && feature.id);
+  const used = new Set();
+  const assigned = profiles.map(() => "");
+  const scores = [];
+  profiles.forEach((profile, profileIndex) => {
+    const ids = profilePointIds(sketch, profile);
+    previous.forEach((part) => {
+      let score = 0;
+      for (const id of ids) if (part.pointIds.has(id)) score += 1;
+      if (score > 0) scores.push({ profileIndex, partId: part.id, score });
+    });
+  });
+  scores.sort((a, b) => b.score - a.score);
+  for (const item of scores) {
+    if (assigned[item.profileIndex] || used.has(item.partId) || taken.has(item.partId)) continue;
+    assigned[item.profileIndex] = item.partId;
+    used.add(item.partId);
+  }
+  const leftover = [];
+  for (const part of previous) {
+    if (part.id && !used.has(part.id) && !taken.has(part.id)) leftover.push(part.id);
+  }
+  for (const id of feature.partIds || []) {
+    if (id && !used.has(id) && !taken.has(id) && !leftover.includes(id)) leftover.push(id);
+  }
+  for (let i = 0; i < assigned.length; i++) {
+    if (assigned[i]) continue;
+    let id = leftover.shift() || "";
+    while (id && (used.has(id) || taken.has(id))) id = leftover.shift() || "";
+    assigned[i] = id || newId();
+    used.add(assigned[i]);
+  }
+  return assigned;
+}
+
+function partFromProfile(sketch, profile, depth, reverse, feature, index, partId) {
   const basis = sketchPlaneBasis(sketch);
   const origin = basis.origin.clone();
-  if (feature && feature.end === "midPlane") origin.addScaledVector(basis.normal, -depth / 2);
-  else if (reverse) origin.addScaledVector(basis.normal, -depth);
+  const startShift = extrudeStartShift(feature);
+  if (feature && feature.end === "midPlane") origin.addScaledVector(basis.normal, startShift - depth / 2);
+  else if (reverse) origin.addScaledVector(basis.normal, -(startShift + depth));
+  else origin.addScaledVector(basis.normal, startShift);
   const loops = [{ kind: "outer", locked: true, points: profile.outer.map((point) => [point[0], point[1]]) }];
   for (const hole of profile.holes) {
     loops.push({ kind: "hole", locked: true, points: hole.map((point) => [point[0], point[1]]) });
   }
-  const partId = feature.partIds && feature.partIds[index] ? feature.partIds[index] : newId();
+  if (!partId) partId = feature.partIds && feature.partIds[index] ? feature.partIds[index] : newId();
   return {
     id: partId,
     name: profileName(feature, index),
     role: "mechanism",
     thickness: depth,
     featureId: feature.id,
+    profilePointIds: [...profilePointIds(sketch, profile)],
     plane: {
       origin: origin.toArray(),
       x: basis.x.toArray(),
@@ -17968,10 +21675,12 @@ function profileName(feature, index) {
 }
 
 function clearExtrudePreview() {
+  restoreBooleanPreviewVisibility();
   for (const child of [...extrudePreview.children]) {
     extrudePreview.remove(child);
     if (child.geometry) child.geometry.dispose();
     if (child.material) child.material.dispose();
+    if (child.userData.edges && child.userData.edges.geometry) child.userData.edges.geometry.dispose();
   }
 }
 
@@ -17986,6 +21695,104 @@ function paintExtrudePreview(parts) {
     mesh.raycast = () => {};
     extrudePreview.add(mesh);
   });
+}
+
+function paintWorldPreview(geometry, part) {
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    color: objectColorFor(part, 0),
+    roughness: 0.78,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  }));
+  attachPartEdges(mesh);
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.identity();
+  mesh.raycast = () => {};
+  mesh.userData.part = part;
+  extrudePreview.add(mesh);
+}
+
+function restoreBooleanPreviewVisibility() {
+  for (const mesh of meshes) {
+    if (mesh.userData.previewHidden == null) continue;
+    mesh.visible = mesh.userData.previewHidden;
+    delete mesh.userData.previewHidden;
+  }
+}
+
+function hideBooleanPreviewTargets(targets) {
+  restoreBooleanPreviewVisibility();
+  for (const mesh of targets) {
+    mesh.userData.previewHidden = mesh.visible;
+    mesh.visible = false;
+  }
+}
+
+function previewBooleanOperation(draft, toolParts) {
+  const toolMeshes = [];
+  toolParts.forEach((part, index) => {
+    const mesh = meshFromPart(part, index);
+    if (mesh) toolMeshes.push(mesh);
+  });
+  const disposeTools = () => {
+    for (const mesh of toolMeshes) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+      if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
+    }
+  };
+  if (!toolMeshes.length) {
+    disposeTools();
+    return { error: "Could not build that solid." };
+  }
+  const targets = overlappingSolidMeshes(toolMeshes);
+  if (!targets.length) {
+    disposeTools();
+    return { error: "This extrude does not meet a solid." };
+  }
+  try {
+    const toolBrush = unionBrushes(toolMeshes.map((mesh) => brushFromMesh(mesh)));
+    const targetBrushes = targets.map((mesh) => brushFromMesh(mesh));
+    const evaluator = solidCsgEvaluator();
+    const operation = solidOperation(draft);
+    const results = [];
+    if (operation === "remove") {
+      targets.forEach((mesh, index) => {
+        const result = evaluator.evaluate(targetBrushes[index], toolBrush, SUBTRACTION);
+        if (!geometryIsEmpty(result.geometry)) results.push({ geometry: result.geometry, part: mesh.userData.part });
+      });
+      if (!results.length) {
+        disposeTools();
+        return { error: "The remove left no solid." };
+      }
+    } else {
+      let body = targetBrushes[0];
+      for (let i = 1; i < targetBrushes.length; i++) {
+        body = evaluator.evaluate(body, targetBrushes[i], ADDITION);
+      }
+      const result = evaluator.evaluate(body, toolBrush, csgOperation(operation));
+      if (geometryIsEmpty(result.geometry)) {
+        disposeTools();
+        return { error: operation === "intersect" ? "The intersect left no solid." : "The add left no solid." };
+      }
+      results.push({ geometry: result.geometry, part: targets[0].userData.part });
+    }
+    clearExtrudePreview();
+    hideBooleanPreviewTargets(targets);
+    for (const item of results) paintWorldPreview(item.geometry, item.part);
+    disposeTools();
+    return { error: "" };
+  } catch (error) {
+    console.error(error);
+    disposeTools();
+    return { error: "Could not combine that solid." };
+  }
 }
 
 function removeFeatureMeshes(featureId) {
@@ -18007,6 +21814,7 @@ function installFeatureParts(feature, parts) {
     if (!mesh) return;
     partsGroup.add(mesh);
     meshes.push(mesh);
+    if (feature.hidden) mesh.visible = false;
     if (extrudeSession && extrudeSession.featureId === feature.id) {
       mesh.userData.wasVisible = true;
       mesh.visible = false;
@@ -18019,7 +21827,30 @@ function installFeatureParts(feature, parts) {
   listed.push(...parts);
 }
 
+function dropFeatureGeometry(feature) {
+  if (!feature) return;
+  removeFeatureMeshes(feature.id);
+  const listed = partsDocument.parts || [];
+  for (let i = listed.length - 1; i >= 0; i--) {
+    if (listed[i] && listed[i].featureId === feature.id) listed.splice(i, 1);
+  }
+}
+
 function rebuildFeature(feature) {
+  if (itemIsRolled("feature", feature.id)) {
+    dropFeatureGeometry(feature);
+    if (isPlaneFeature(feature)) {
+      rebuildConstructionPlanes();
+      refreshSketchPlaneFrames();
+    }
+    return;
+  }
+  if (isPlaneFeature(feature)) {
+    rebuildConstructionPlanes();
+    refreshSketchPlaneFrames();
+    return;
+  }
+  rebuildTopology();
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   const profiles = sketchExtrudeProfiles(sketch);
   const resolved = resolveExtrudeDepth(feature, sketch, profiles);
@@ -18033,33 +21864,89 @@ function rebuildFeature(feature) {
     }
     return;
   }
-  const parts = profiles.map((profile, index) => partFromProfile(sketch, profile, resolved.depth, feature.reverse, feature, index));
-  installFeatureParts(feature, parts);
+  const parts = toolPartsFromFeature(feature, sketch, profiles, resolved.depth);
+  if (solidOperation(feature) === "new") {
+    installFeatureParts(feature, parts);
+    return;
+  }
+  applyBooleanOperation(feature, parts);
 }
 
-function rebuildFeatures({ fromId = "" } = {}) {
+function orderedFeatures() {
+  ensureDesignOrder();
+  const ordered = [];
+  const seen = new Set();
+  for (const item of designOrder) {
+    if (item.kind !== "feature") continue;
+    const feature = featureById(item.id);
+    if (!feature || seen.has(feature.id)) continue;
+    seen.add(feature.id);
+    ordered.push(feature);
+  }
+  for (const feature of features) {
+    if (seen.has(feature.id)) continue;
+    ordered.push(feature);
+  }
+  return ordered;
+}
+
+function rebuildBooleanFeatures({ skipId = "" } = {}) {
+  restoreImportedSolids();
+  clearFeatureSolids();
+  for (const feature of orderedFeatures()) {
+    if (skipId && feature.id === skipId) continue;
+    if (isPlaneFeature(feature)) {
+      rebuildFeature(feature);
+      continue;
+    }
+    if (itemIsRolled("feature", feature.id)) {
+      dropFeatureGeometry(feature);
+      continue;
+    }
+    if (feature.hidden && solidOperation(feature) !== "new") continue;
+    rebuildFeature(feature);
+  }
+}
+
+function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
   if (featureRebuildLock) return;
   featureRebuildLock += 1;
   try {
+    restoreBooleanPreviewVisibility();
     ensureDesignOrder();
-    let started = !fromId;
-    const keep = new Set();
-    for (const item of designOrder) {
-      if (item.kind === "feature" && item.id === fromId) started = true;
-      if (item.kind === "sketch" && item.id === fromId) {
-        started = true;
-        continue;
-      }
-      if (!started || item.kind !== "feature") continue;
-      const feature = featureById(item.id);
-      if (!feature) continue;
-      rebuildFeature(feature);
-      keep.add(feature.id);
-    }
-    if (!fromId) {
-      for (const feature of features) {
-        if (keep.has(feature.id)) continue;
+    if (booleanReplayNeeded()) {
+      rebuildBooleanFeatures({ skipId });
+    } else {
+      if (skipId) removeFeatureMeshes(skipId);
+      let started = !fromId;
+      const keep = new Set();
+      for (const item of designOrder) {
+        if (item.kind === "feature" && item.id === fromId) started = true;
+        if (item.kind === "sketch" && item.id === fromId) {
+          started = true;
+          continue;
+        }
+        if (!started || item.kind !== "feature") continue;
+        const feature = featureById(item.id);
+        if (!feature) continue;
+        if (skipId && feature.id === skipId) continue;
+        if (itemIsRolled("feature", feature.id)) {
+          dropFeatureGeometry(feature);
+          continue;
+        }
         rebuildFeature(feature);
+        keep.add(feature.id);
+      }
+      if (!fromId) {
+        for (const feature of features) {
+          if (keep.has(feature.id)) continue;
+          if (skipId && feature.id === skipId) continue;
+          if (itemIsRolled("feature", feature.id)) {
+            dropFeatureGeometry(feature);
+            continue;
+          }
+          rebuildFeature(feature);
+        }
       }
     }
     for (const mesh of [...meshes]) {
@@ -18077,6 +21964,8 @@ function rebuildFeatures({ fromId = "" } = {}) {
     layoutSheet();
     fitDatumPlanes();
     if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
+    rebuildTopology();
+    resolveDependentSketches();
     paintObjectSelection();
   } finally {
     featureRebuildLock -= 1;
@@ -18084,6 +21973,31 @@ function rebuildFeatures({ fromId = "" } = {}) {
 }
 
 function packFeature(feature) {
+  if (isPlaneFeature(feature)) {
+    const packed = {
+      ...(feature.extras || {}),
+      id: feature.id,
+      name: feature.name,
+      type: "plane",
+      method: PLANE_METHODS.has(feature.method) ? feature.method : "offset",
+    };
+    if (feature.planeRef) packed.planeRef = structuredClone(feature.planeRef);
+    if (feature.planeRefB) packed.planeRefB = structuredClone(feature.planeRefB);
+    if (feature.lineRef) packed.lineRef = structuredClone(feature.lineRef);
+    if (feature.pointRef) packed.pointRef = structuredClone(feature.pointRef);
+    if (feature.method === "offset") {
+      packed.offset = Number(featureMeasure(feature, "offset", "offsetVariable")) || 0;
+      packed.offsetReverse = !!feature.offsetReverse;
+      if (feature.offsetVariable) packed.offsetVariable = feature.offsetVariable;
+    }
+    if (feature.method === "angle") {
+      packed.angle = Number(featureMeasure(feature, "angle", "angleVariable")) || 0;
+      packed.reverse = !!feature.reverse;
+      if (feature.angleVariable) packed.angleVariable = feature.angleVariable;
+    }
+    if (feature.hidden) packed.hidden = true;
+    return packed;
+  }
   const packed = {
     ...(feature.extras || {}),
     id: feature.id,
@@ -18092,15 +22006,58 @@ function packFeature(feature) {
     sketchId: feature.sketchId,
     end: feature.end,
     reverse: !!feature.reverse,
+    startOffset: extrudeOffsetMm(featureMeasure(feature, "startOffset", "startOffsetVariable")),
+    startReverse: !!feature.startReverse,
+    offset: extrudeOffsetMm(featureMeasure(feature, "offset", "offsetVariable")),
+    offsetReverse: !!feature.offsetReverse,
+    operation: solidOperation(feature),
   };
-  if (feature.end === "blind" || feature.end === "midPlane") packed.depth = Number(feature.depth) || 0;
+  if (feature.startOffsetVariable) packed.startOffsetVariable = feature.startOffsetVariable;
+  if (feature.offsetVariable) packed.offsetVariable = feature.offsetVariable;
+  if (feature.end === "blind" || feature.end === "midPlane") {
+    packed.depth = Number(featureMeasure(feature, "depth", "depthVariable")) || 0;
+    if (feature.depthVariable) packed.depthVariable = feature.depthVariable;
+  }
   if (feature.target) packed.target = structuredClone(feature.target);
   if (feature.partIds && feature.partIds.length) packed.partIds = feature.partIds.slice();
+  if (feature.hidden) packed.hidden = true;
   return packed;
+}
+
+function readPlaneFeature(record) {
+  if (!record || typeof record !== "object") return null;
+  const method = readPlaneMethod(record);
+  return {
+    id: typeof record.id === "string" && record.id ? record.id : newId(),
+    name: typeof record.name === "string" && record.name.trim() ? record.name.trim() : "",
+    type: "plane",
+    method,
+    planeRef: record.planeRef && typeof record.planeRef === "object" ? structuredClone(record.planeRef) : null,
+    planeRefB: record.planeRefB && typeof record.planeRefB === "object" ? structuredClone(record.planeRefB) : null,
+    lineRef: record.lineRef && typeof record.lineRef === "object" ? structuredClone(record.lineRef) : null,
+    pointRef: record.pointRef && typeof record.pointRef === "object" ? structuredClone(record.pointRef) : null,
+    offset: Number.isFinite(Number(record.offset)) ? Number(record.offset) : 0,
+    offsetReverse: !!record.offsetReverse,
+    offsetVariable: typeof record.offsetVariable === "string" ? record.offsetVariable : "",
+    angle: Number.isFinite(Number(record.angle)) ? Number(record.angle) : 45,
+    reverse: !!record.reverse,
+    angleVariable: typeof record.angleVariable === "string" ? record.angleVariable : "",
+    extras: splitRecord(record, FEATURE_KEYS),
+    error: "",
+    hidden: !!record.hidden,
+  };
+}
+
+function readPlaneMethod(record) {
+  if (record && PLANE_METHODS.has(record.method)) return record.method;
+  if (record && record.method === "plane") return "offset";
+  if (record && record.method === "line") return "pointNormal";
+  return "offset";
 }
 
 function readFeature(record) {
   if (!record || typeof record !== "object") return null;
+  if (record.type === "plane") return readPlaneFeature(record);
   const sketchId = typeof record.sketchId === "string" ? record.sketchId : "";
   if (!sketchId) return null;
   const end = EXTRUDE_ENDS.has(record.end) ? record.end : "blind";
@@ -18111,16 +22068,26 @@ function readFeature(record) {
     sketchId,
     end,
     depth: Number(record.depth) > 0 ? Number(record.depth) : 10,
+    depthVariable: typeof record.depthVariable === "string" ? record.depthVariable : "",
     reverse: !!record.reverse,
+    startOffset: extrudeOffsetMm(record.startOffset),
+    startOffsetVariable: typeof record.startOffsetVariable === "string" ? record.startOffsetVariable : "",
+    startReverse: !!record.startReverse,
+    offset: extrudeOffsetMm(record.offset),
+    offsetVariable: typeof record.offsetVariable === "string" ? record.offsetVariable : "",
+    offsetReverse: !!record.offsetReverse,
+    operation: SOLID_OPERATIONS.has(record.operation) ? record.operation : "new",
     target: record.target && typeof record.target === "object" ? structuredClone(record.target) : null,
     partIds: Array.isArray(record.partIds) ? record.partIds.filter((id) => typeof id === "string") : [],
     extras: splitRecord(record, FEATURE_KEYS),
     error: "",
     depthUsed: null,
+    hidden: !!record.hidden,
   };
 }
 
 function installFeatures(list, order) {
+  designInstall += 1;
   features.length = 0;
   designOrder.length = 0;
   selectedFeature = null;
@@ -18129,7 +22096,7 @@ function installFeatures(list, order) {
     const feature = readFeature(record);
     if (!feature || seen.has(feature.id)) continue;
     seen.add(feature.id);
-    if (!feature.name) feature.name = nextFeatureName();
+    if (!feature.name) feature.name = isPlaneFeature(feature) ? nextPlaneName() : nextFeatureName();
     features.push(feature);
   }
   if (Array.isArray(order)) {
@@ -18139,6 +22106,10 @@ function installFeatures(list, order) {
     }
   }
   ensureDesignOrder();
+  pruneVariableBindings();
+  syncBoundDimensions(false);
+  normalizeRollback();
+  designInstall -= 1;
 }
 
 function selectFeature(feature, { reveal = true } = {}) {
@@ -18154,9 +22125,10 @@ function selectFeature(feature, { reveal = true } = {}) {
   }
   if (editingKey) exitSketchEdit();
   selectedSketch = null;
-  selectedPlane = null;
+  sketchEditing = false;
   selectedOrigin = false;
   selectedFeature = feature || null;
+  selectedPlane = isPlaneFeature(feature) ? planeMeshByAxis(constructionPlaneAxis(feature.id)) : null;
   paintPlanes();
   paintOrigin();
   paintSvgSelection(null);
@@ -18178,7 +22150,15 @@ function deleteFeature(feature, { history = true, rebuild = true } = {}) {
   for (let i = listed.length - 1; i >= 0; i--) {
     if (listed[i] && listed[i].featureId === feature.id) listed.splice(i, 1);
   }
+  if (isPlaneFeature(feature)) {
+    const axis = constructionPlaneAxis(feature.id);
+    const hosted = sketches.filter((sketch) => sketch.plane === axis);
+    for (const sketch of hosted) deleteSketch(sketch);
+    const dependents = features.filter((item) => featureDependsOn(item, "feature", feature.id) || featureDependsOn(item, "plane", constructionPlaneAxis(feature.id)));
+    for (const item of dependents) deleteFeature(item, { history: false, rebuild: false });
+  }
   if (selectedFeature === feature) selectedFeature = null;
+  if (selectedPlane && selectedPlane.userData.planeFeatureId === feature.id) selectedPlane = null;
   objectSelection = objectSelection.filter((item) => item.kind !== "feature" || item.key !== feature.id);
   if (rebuild) {
     rebuildFeatures();
@@ -18194,30 +22174,74 @@ function setExtrudeNote(text) {
   extrudeNote.textContent = text || "";
 }
 
+const DEPTH_MEASURE = { kind: "distance", seed: 10, fitError: "Enter a depth greater than zero." };
+const OFFSET_MEASURE = { kind: "offset", seed: 0, fitError: "Enter an offset of zero or more." };
+const PLANE_OFFSET_MEASURE = { kind: "number", seed: 0, fitError: "Enter a number." };
+const PLANE_ANGLE_MEASURE = { kind: "number", seed: 45, fitError: "Enter a number." };
+
 function currentExtrudeDraft() {
   if (!extrudeSession) return null;
+  const end = extrudeEndSelect ? extrudeEndSelect.value : "blind";
+  const depth = readMeasureText(extrudeDepthInput && extrudeDepthInput.value, DEPTH_MEASURE);
+  const start = readMeasureText(extrudeStartOffsetInput && extrudeStartOffsetInput.value, OFFSET_MEASURE);
+  const offset = readMeasureText(extrudeOffsetInput && extrudeOffsetInput.value, OFFSET_MEASURE);
+  const usesDepth = end === "blind" || end === "midPlane";
   return {
     id: extrudeSession.featureId || "preview",
     name: extrudeSession.name,
     type: "extrude",
     sketchId: extrudeSession.sketchId,
-    end: extrudeEndSelect ? extrudeEndSelect.value : "blind",
-    depth: Number(extrudeDepthInput && extrudeDepthInput.value),
-    reverse: extrudeEndSelect && extrudeEndSelect.value === "midPlane"
+    end,
+    depth: depth.ok ? depth.value : NaN,
+    depthVariable: depth.variable || "",
+    reverse: end === "midPlane"
       ? false
       : !!(extrudeReverseInput && extrudeReverseInput.checked),
+    startOffset: start.ok ? start.value : NaN,
+    startOffsetVariable: start.variable || "",
+    startReverse: !!(extrudeStartReverseInput && extrudeStartReverseInput.checked),
+    offset: offset.ok ? offset.value : NaN,
+    offsetVariable: offset.variable || "",
+    offsetReverse: !!(extrudeOffsetReverseInput && extrudeOffsetReverseInput.checked),
     target: extrudeSession.target,
     partIds: extrudeSession.partIds || [],
+    operation: extrudeOperationSelect && SOLID_OPERATIONS.has(extrudeOperationSelect.value)
+      ? extrudeOperationSelect.value
+      : "new",
+    measureError: usesDepth && !depth.ok ? depth.error
+      : !start.ok ? start.error
+      : end === "upTo" && !offset.ok ? offset.error
+      : "",
   };
+}
+
+function settleExtrudeMeasures() {
+  const end = extrudeEndSelect ? extrudeEndSelect.value : "blind";
+  if (extrudeStartOffsetInput) {
+    const start = settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
+    if (!start.ok) return start;
+  }
+  if (end === "blind" || end === "midPlane") {
+    const depth = settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
+    if (!depth.ok) return depth;
+  }
+  if (end === "upTo" && extrudeOffsetInput) {
+    const offset = settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
+    if (!offset.ok) return offset;
+  }
+  return { ok: true };
 }
 
 function syncExtrudePrompt() {
   if (!extrudeSession || !extrudePrompt) return;
+  restoreBooleanPreviewVisibility();
   const end = extrudeEndSelect.value;
   const usesDepth = end === "blind" || end === "midPlane";
   extrudeDepthLabel.hidden = !usesDepth;
   if (extrudeReverseLabel) extrudeReverseLabel.hidden = end === "midPlane";
   extrudeTargetNote.hidden = end !== "upTo";
+  if (extrudeOffsetLabel) extrudeOffsetLabel.hidden = end !== "upTo";
+  if (extrudeOffsetReverseLabel) extrudeOffsetReverseLabel.hidden = end !== "upTo";
   if (end === "upTo") {
     extrudeTargetNote.textContent = extrudeSession.target
       ? `Target: ${extrudeSession.target.label || extrudeSession.target.kind}`
@@ -18226,14 +22250,29 @@ function syncExtrudePrompt() {
   const sketch = sketches.find((item) => item.id === extrudeSession.sketchId);
   const draft = currentExtrudeDraft();
   const profiles = sketchExtrudeProfiles(sketch);
-  const resolved = resolveExtrudeDepth(draft, sketch, profiles);
+  const resolved = draft.measureError ? { depth: null, error: draft.measureError } : resolveExtrudeDepth(draft, sketch, profiles);
   if (resolved.depth != null) {
     const parts = profiles.map((profile, index) => partFromProfile(sketch, profile, resolved.depth, draft.reverse, draft, index));
-    paintExtrudePreview(parts);
-    setExtrudeNote(end === "blind" ? ""
-      : end === "midPlane" ? `${formatSketchDistance(resolved.depth / 2)} mm each side`
-      : `Distance ${formatSketchDistance(resolved.depth)} mm`);
-    extrudeGoButton.disabled = false;
+    if (solidOperation(draft) === "new") {
+      restoreBooleanPreviewVisibility();
+      paintExtrudePreview(parts);
+      setExtrudeNote(end === "blind" ? ""
+        : end === "midPlane" ? `${formatSketchDistance(resolved.depth / 2)} mm each side`
+        : `Distance ${formatSketchDistance(resolved.depth)} mm`);
+      extrudeGoButton.disabled = false;
+    } else {
+      const preview = previewBooleanOperation(draft, parts);
+      if (preview.error) {
+        clearExtrudePreview();
+        setExtrudeNote(preview.error);
+        extrudeGoButton.disabled = true;
+      } else {
+        setExtrudeNote(end === "blind" ? ""
+          : end === "midPlane" ? `${formatSketchDistance(resolved.depth / 2)} mm each side`
+          : `Distance ${formatSketchDistance(resolved.depth)} mm`);
+        extrudeGoButton.disabled = false;
+      }
+    }
   } else {
     clearExtrudePreview();
     setExtrudeNote(resolved.error);
@@ -18261,6 +22300,7 @@ function restoreEditedFeatureVisibility() {
 function cancelExtrude() {
   restoreEditedFeatureVisibility();
   hideExtrudePrompt();
+  if (features.length) rebuildFeatures();
 }
 
 function beginExtrude(sketch) {
@@ -18269,6 +22309,7 @@ function beginExtrude(sketch) {
     return;
   }
   cancelSketchArm();
+  cancelPlane();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   extrudeSession = {
@@ -18279,8 +22320,13 @@ function beginExtrude(sketch) {
     partIds: [],
   };
   extrudePromptText.textContent = `Extrude ${sketch.name}.`;
+  if (extrudeOperationSelect) extrudeOperationSelect.value = "new";
   extrudeEndSelect.value = "blind";
   extrudeDepthInput.value = "10";
+  if (extrudeStartOffsetInput) extrudeStartOffsetInput.value = "0";
+  if (extrudeStartReverseInput) extrudeStartReverseInput.checked = false;
+  if (extrudeOffsetInput) extrudeOffsetInput.value = "0";
+  if (extrudeOffsetReverseInput) extrudeOffsetReverseInput.checked = false;
   extrudeReverseInput.checked = false;
   extrudePrompt.hidden = false;
   if (extrudeButton) extrudeButton.setAttribute("aria-pressed", "true");
@@ -18303,22 +22349,28 @@ function beginExtrudeEdit(feature) {
     partIds: (feature.partIds || []).slice(),
   };
   extrudePromptText.textContent = `Edit ${feature.name}.`;
+  if (extrudeOperationSelect) extrudeOperationSelect.value = solidOperation(feature);
   extrudeEndSelect.value = feature.end;
-  extrudeDepthInput.value = formatSketchDistance(feature.depth || feature.depthUsed || 10);
+  extrudeDepthInput.value = shownMeasure(feature.depth || feature.depthUsed || 10, feature.depthVariable);
+  if (extrudeStartOffsetInput) extrudeStartOffsetInput.value = shownMeasure(feature.startOffset || 0, feature.startOffsetVariable);
+  if (extrudeStartReverseInput) extrudeStartReverseInput.checked = !!feature.startReverse;
+  if (extrudeOffsetInput) extrudeOffsetInput.value = shownMeasure(feature.offset || 0, feature.offsetVariable);
+  if (extrudeOffsetReverseInput) extrudeOffsetReverseInput.checked = !!feature.offsetReverse;
   extrudeReverseInput.checked = !!feature.reverse;
   extrudePrompt.hidden = false;
   if (extrudeButton) extrudeButton.setAttribute("aria-pressed", "true");
-  for (const mesh of meshes) {
-    if (mesh.userData.featureId !== feature.id) continue;
-    mesh.userData.wasVisible = mesh.visible;
-    mesh.visible = false;
-  }
+  rebuildFeatures({ skipId: feature.id });
   selectFeature(feature);
   syncExtrudePrompt();
 }
 
 function commitExtrude() {
   if (!extrudeSession) return;
+  const settled = settleExtrudeMeasures();
+  if (!settled.ok) {
+    setExtrudeNote(settled.error || "Could not extrude that sketch.");
+    return;
+  }
   const sketch = sketches.find((item) => item.id === extrudeSession.sketchId);
   const draft = currentExtrudeDraft();
   const profiles = sketchExtrudeProfiles(sketch);
@@ -18326,6 +22378,14 @@ function commitExtrude() {
   if (!sketch || resolved.depth == null) {
     setExtrudeNote(resolved.error || "Could not extrude that sketch.");
     return;
+  }
+  if (solidOperation(draft) !== "new") {
+    const parts = profiles.map((profile, index) => partFromProfile(sketch, profile, resolved.depth, draft.reverse, draft, index));
+    const preview = previewBooleanOperation(draft, parts);
+    if (preview.error) {
+      setExtrudeNote(preview.error);
+      return;
+    }
   }
   historyNote();
   let feature = extrudeSession.featureId ? featureById(extrudeSession.featureId) : null;
@@ -18337,23 +22397,42 @@ function commitExtrude() {
       sketchId: sketch.id,
       end: draft.end,
       depth: draft.depth,
+      depthVariable: draft.depthVariable || "",
       reverse: draft.reverse,
+      startOffset: draft.startOffset,
+      startOffsetVariable: draft.startOffsetVariable || "",
+      startReverse: draft.startReverse,
+      offset: draft.offset,
+      offsetVariable: draft.offsetVariable || "",
+      offsetReverse: draft.offsetReverse,
       target: draft.target,
+      operation: solidOperation(draft),
       partIds: [],
       extras: {},
       error: "",
       depthUsed: resolved.depth,
+      hidden: false,
     };
     features.push(feature);
     rememberDesignItem("feature", feature.id);
   } else {
     feature.end = draft.end;
     feature.depth = draft.depth;
+    feature.depthVariable = draft.depthVariable || "";
     feature.reverse = draft.reverse;
+    feature.startOffset = draft.startOffset;
+    feature.startOffsetVariable = draft.startOffsetVariable || "";
+    feature.startReverse = draft.startReverse;
+    feature.offset = draft.offset;
+    feature.offsetVariable = draft.offsetVariable || "";
+    feature.offsetReverse = draft.offsetReverse;
     feature.target = draft.target;
+    feature.operation = solidOperation(draft);
   }
   restoreEditedFeatureVisibility();
   hideExtrudePrompt();
+  sketch.hidden = true;
+  if (selectedSketch === sketch) sketchEditing = false;
   rebuildFeatures({ fromId: feature.id });
   rebuildTree();
   selectFeature(feature);
@@ -18380,6 +22459,8 @@ function nearestScreenPoint(event, points, limit) {
 }
 
 function pickExtrudeTarget(event) {
+  const solid = pickTopology(event);
+  if (solid && solid.kind === "vertex") return topologyTarget(solid.item);
   const sketchPoints = [];
   for (const sketch of sketches) {
     for (const point of sketch.points || []) {
@@ -18411,8 +22492,17 @@ function pickExtrudeTarget(event) {
     return {
       kind: "plane",
       axis: hit.mesh.userData.axis,
-      key: `plane:${hit.mesh.userData.axis}`,
+      key: planeKey(hit.mesh.userData.axis),
       label: hit.mesh.userData.name,
+    };
+  }
+  const face = featurePlaneFromHit(hit);
+  if (face) {
+    return {
+      kind: "plane",
+      axis: face.userData.axis,
+      key: planeKey(face.userData.axis),
+      label: face.userData.name,
     };
   }
   if (hit.kind !== "part" || !hit.mesh) return null;
@@ -18460,37 +22550,680 @@ function bindExtrudePrompt() {
     commitExtrude();
   });
   document.getElementById("extrude-cancel").addEventListener("click", () => cancelExtrude());
+  if (extrudeOperationSelect) extrudeOperationSelect.addEventListener("change", () => syncExtrudePrompt());
   extrudeEndSelect.addEventListener("change", () => syncExtrudePrompt());
   extrudeDepthInput.addEventListener("input", () => syncExtrudePrompt());
+  extrudeDepthInput.addEventListener("change", () => {
+    settleMeasureInput(extrudeDepthInput, DEPTH_MEASURE);
+    syncExtrudePrompt();
+  });
   extrudeReverseInput.addEventListener("change", () => syncExtrudePrompt());
+  if (extrudeStartOffsetInput) {
+    extrudeStartOffsetInput.addEventListener("input", () => syncExtrudePrompt());
+    extrudeStartOffsetInput.addEventListener("change", () => {
+      settleMeasureInput(extrudeStartOffsetInput, OFFSET_MEASURE);
+      syncExtrudePrompt();
+    });
+  }
+  if (extrudeStartReverseInput) extrudeStartReverseInput.addEventListener("change", () => syncExtrudePrompt());
+  if (extrudeOffsetInput) {
+    extrudeOffsetInput.addEventListener("input", () => syncExtrudePrompt());
+    extrudeOffsetInput.addEventListener("change", () => {
+      settleMeasureInput(extrudeOffsetInput, OFFSET_MEASURE);
+      syncExtrudePrompt();
+    });
+  }
+  if (extrudeOffsetReverseInput) extrudeOffsetReverseInput.addEventListener("change", () => syncExtrudePrompt());
 }
 
 bindExtrudePrompt();
 
+function toggleExtrude() {
+  if (extrudeSession) {
+    cancelExtrude();
+    return;
+  }
+  if (selectedSketch) {
+    beginExtrude(selectedSketch);
+    return;
+  }
+  const picked = objectSelection.find((item) => item.kind === "sketch");
+  const sketch = picked && sketches.find((item) => item.id === picked.key);
+  if (sketch) {
+    beginExtrude(sketch);
+    return;
+  }
+  status.textContent = "Select a sketch to extrude.";
+}
+
 if (extrudeButton) {
   extrudeButton.addEventListener("click", () => {
     closeMenu();
-    if (extrudeSession) {
-      cancelExtrude();
-      return;
-    }
-    if (selectedSketch) {
-      beginExtrude(selectedSketch);
-      return;
-    }
-    const picked = objectSelection.find((item) => item.kind === "sketch");
-    const sketch = picked && sketches.find((item) => item.id === picked.key);
-    if (sketch) {
-      beginExtrude(sketch);
-      return;
-    }
-    status.textContent = "Select a sketch to extrude.";
+    toggleExtrude();
   });
 }
 
 function planeDisplayName(axis) {
-  const plane = datumPlanes.find((item) => item.userData.axis === axis);
+  const plane = planeMeshByAxis(axis);
   return plane ? plane.userData.name : (axis || "");
+}
+
+function beginFeatureEdit(feature) {
+  if (!feature) return;
+  if (isPlaneFeature(feature)) beginPlaneEdit(feature);
+  else beginExtrudeEdit(feature);
+}
+
+function setPlaneNote(text) {
+  if (!planeNote) return;
+  planeNote.hidden = !text;
+  planeNote.textContent = text || "";
+}
+
+function currentPlaneDraft() {
+  if (!planeSession) return null;
+  const method = planeMethodSelect && PLANE_METHODS.has(planeMethodSelect.value) ? planeMethodSelect.value : "offset";
+  return {
+    id: planeSession.featureId || "preview",
+    name: planeSession.name,
+    type: "plane",
+    method,
+    planeRef: planeSession.planeRef,
+    planeRefB: planeSession.planeRefB,
+    lineRef: planeSession.lineRef,
+    pointRef: planeSession.pointRef,
+    offset: (() => {
+      const parsed = readMeasureText(planeOffsetInput && planeOffsetInput.value, PLANE_OFFSET_MEASURE);
+      return parsed.ok ? parsed.value : NaN;
+    })(),
+    offsetVariable: (() => {
+      const parsed = readMeasureText(planeOffsetInput && planeOffsetInput.value, PLANE_OFFSET_MEASURE);
+      return parsed.variable || "";
+    })(),
+    offsetReverse: !!(planeOffsetReverseInput && planeOffsetReverseInput.checked),
+    angle: (() => {
+      const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
+      return parsed.ok ? parsed.value : NaN;
+    })(),
+    angleVariable: (() => {
+      const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
+      return parsed.variable || "";
+    })(),
+    reverse: !!(planeAngleReverseInput && planeAngleReverseInput.checked),
+  };
+}
+
+function planeSessionPrompt(method) {
+  if (method === "offset") return "Select a plane or a face, then set the offset.";
+  if (method === "angle") return "Select a line, then a plane or a face, then set the angle.";
+  if (method === "planePoint") return "Select a plane or a face, then a point.";
+  if (method === "pointNormal") return "Select a point, then a line for the normal.";
+  if (method === "mid") return "Select two planes or faces.";
+  return "Select a plane or a face.";
+}
+
+function planeSessionTargetText(draft) {
+  if (!draft) return "";
+  const bits = [];
+  if ((draft.method === "offset" || draft.method === "angle" || draft.method === "planePoint" || draft.method === "mid") && draft.planeRef && draft.planeRef.label) {
+    bits.push(draft.planeRef.label);
+  }
+  if (draft.method === "mid" && draft.planeRefB && draft.planeRefB.label) bits.push(draft.planeRefB.label);
+  if ((draft.method === "angle" || draft.method === "pointNormal") && draft.lineRef && draft.lineRef.label) {
+    bits.push(draft.lineRef.label);
+  }
+  if ((draft.method === "planePoint" || draft.method === "pointNormal") && draft.pointRef && draft.pointRef.label) {
+    bits.push(draft.pointRef.label);
+  }
+  return bits.length ? bits.join(" · ") : planeSessionPrompt(draft.method);
+}
+
+function planeMeasureError(draft) {
+  if (!draft) return "";
+  if (draft.method === "offset") {
+    const parsed = readMeasureText(planeOffsetInput && planeOffsetInput.value, PLANE_OFFSET_MEASURE);
+    if (!parsed.ok) return parsed.error;
+  }
+  if (draft.method === "angle") {
+    const parsed = readMeasureText(planeAngleInput && planeAngleInput.value, PLANE_ANGLE_MEASURE);
+    if (!parsed.ok) return parsed.error;
+  }
+  return "";
+}
+
+function syncPlanePrompt() {
+  if (!planeSession || !planePrompt) return;
+  const draft = currentPlaneDraft();
+  const method = draft.method;
+  if (planeOffsetLabel) planeOffsetLabel.hidden = method !== "offset";
+  if (planeOffsetReverseLabel) planeOffsetReverseLabel.hidden = method !== "offset";
+  if (planeAngleLabel) planeAngleLabel.hidden = method !== "angle";
+  if (planeAngleReverseLabel) planeAngleReverseLabel.hidden = method !== "angle";
+  if (planeTargetNote) planeTargetNote.textContent = planeSessionTargetText(draft);
+  const measureError = planeMeasureError(draft);
+  const resolved = measureError ? null : resolvePlaneFeature(draft);
+  clearPlanePreview();
+  if (resolved) {
+    planePreview = makeConstructionPlaneMesh({
+      id: "cplane:preview",
+      name: draft.name || "Plane",
+      origin: resolved.origin,
+      x: resolved.x,
+      y: resolved.y,
+      normal: resolved.normal,
+      preview: true,
+      color: "#e0b15a",
+    });
+    planePreview.raycast = () => {};
+    fitDatumPlanes();
+    setPlaneNote("");
+    if (planeGoButton) planeGoButton.disabled = false;
+  } else {
+    setPlaneNote(measureError || draft.error || planeSessionPrompt(method));
+    if (planeGoButton) planeGoButton.disabled = true;
+  }
+  paintPlanes();
+}
+
+function hidePlanePrompt() {
+  if (planePrompt) planePrompt.hidden = true;
+  planeSession = null;
+  clearPlanePreview();
+  if (planeButton) planeButton.setAttribute("aria-pressed", "false");
+  rebuildConstructionPlanes();
+}
+
+function cancelPlane() {
+  if (!planeSession && (!planePrompt || planePrompt.hidden)) return;
+  hidePlanePrompt();
+}
+
+function fillPlanePrompt(feature) {
+  if (planeMethodSelect) planeMethodSelect.value = feature && PLANE_METHODS.has(feature.method) ? feature.method : "offset";
+  if (planeOffsetInput) planeOffsetInput.value = shownMeasure(feature && feature.offset != null ? feature.offset : 0, feature && feature.offsetVariable);
+  if (planeOffsetReverseInput) planeOffsetReverseInput.checked = !!(feature && feature.offsetReverse);
+  if (planeAngleInput) planeAngleInput.value = shownMeasure(feature && feature.angle != null ? feature.angle : 45, feature && feature.angleVariable);
+  if (planeAngleReverseInput) planeAngleReverseInput.checked = !!(feature && feature.reverse);
+}
+
+function seedPlaneSessionFromSelection() {
+  if (!planeSession) return;
+  if (selectedPlane) {
+    planeSession.planeRef = planeRefFromMesh(selectedPlane);
+  }
+  if (selectedTopology && selectedTopology.kind === "edge") {
+    const edge = topologyEdge(selectedTopology.id);
+    if (edge && !edge.curve) planeSession.lineRef = lineRefFromEdge(edge);
+  }
+}
+
+function beginPlane() {
+  cancelSketchArm();
+  cancelExtrude();
+  closeMenu();
+  if (sketchEditActive()) exitDesignSketchEdit();
+  if (mode !== "3d") setMode("3d");
+  planeSession = {
+    featureId: "",
+    name: nextPlaneName(),
+    planeRef: null,
+    planeRefB: null,
+    lineRef: null,
+    pointRef: null,
+  };
+  if (planePromptText) planePromptText.textContent = "Add a plane.";
+  fillPlanePrompt(null);
+  seedPlaneSessionFromSelection();
+  if (planePrompt) planePrompt.hidden = false;
+  if (planeButton) planeButton.setAttribute("aria-pressed", "true");
+  rebuildConstructionPlanes();
+  syncPlanePrompt();
+}
+
+function beginPlaneEdit(feature) {
+  if (!isPlaneFeature(feature)) return;
+  cancelSketchArm();
+  cancelExtrude();
+  closeMenu();
+  if (mode !== "3d") setMode("3d");
+  planeSession = {
+    featureId: feature.id,
+    name: feature.name,
+    planeRef: feature.planeRef ? structuredClone(feature.planeRef) : null,
+    planeRefB: feature.planeRefB ? structuredClone(feature.planeRefB) : null,
+    lineRef: feature.lineRef ? structuredClone(feature.lineRef) : null,
+    pointRef: feature.pointRef ? structuredClone(feature.pointRef) : null,
+  };
+  if (planePromptText) planePromptText.textContent = `Edit ${feature.name}.`;
+  fillPlanePrompt(feature);
+  if (planePrompt) planePrompt.hidden = false;
+  if (planeButton) planeButton.setAttribute("aria-pressed", "true");
+  rebuildConstructionPlanes();
+  selectFeature(feature);
+  syncPlanePrompt();
+}
+
+function settlePlaneMeasures() {
+  const method = planeMethodSelect && PLANE_METHODS.has(planeMethodSelect.value) ? planeMethodSelect.value : "offset";
+  if (method === "offset" && planeOffsetInput) {
+    const offset = settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
+    if (!offset.ok) return offset;
+  }
+  if (method === "angle" && planeAngleInput) {
+    const angle = settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
+    if (!angle.ok) return angle;
+  }
+  return { ok: true };
+}
+
+function commitPlane() {
+  if (!planeSession) return;
+  const settled = settlePlaneMeasures();
+  if (!settled.ok) {
+    setPlaneNote(settled.error || "Could not make that plane.");
+    return;
+  }
+  const draft = currentPlaneDraft();
+  const resolved = resolvePlaneFeature(draft);
+  if (!resolved) {
+    setPlaneNote(draft.error || "Could not make that plane.");
+    return;
+  }
+  historyNote();
+  let feature = planeSession.featureId ? featureById(planeSession.featureId) : null;
+  if (!feature) {
+    feature = {
+      id: newId(),
+      name: nextPlaneName(),
+      type: "plane",
+      extras: {},
+      error: "",
+      hidden: false,
+    };
+    features.push(feature);
+    rememberDesignItem("feature", feature.id);
+  }
+  feature.method = draft.method;
+  feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
+  feature.planeRefB = draft.planeRefB ? structuredClone(draft.planeRefB) : null;
+  feature.lineRef = draft.lineRef ? structuredClone(draft.lineRef) : null;
+  feature.pointRef = draft.pointRef ? structuredClone(draft.pointRef) : null;
+  feature.offset = Number.isFinite(draft.offset) ? draft.offset : 0;
+  feature.offsetVariable = draft.offsetVariable || "";
+  feature.offsetReverse = !!draft.offsetReverse;
+  feature.angle = Number.isFinite(draft.angle) ? draft.angle : 45;
+  feature.angleVariable = draft.angleVariable || "";
+  feature.reverse = !!draft.reverse;
+  hidePlanePrompt();
+  rebuildFeatures({ fromId: feature.id });
+  rebuildTree();
+  selectFeature(feature);
+}
+
+function planeRefFromMesh(plane) {
+  if (!plane) return null;
+  const frame = livePlaneAxes(plane.userData.axis);
+  return {
+    kind: "plane",
+    axis: plane.userData.axis,
+    key: planeKey(plane.userData.axis),
+    partId: plane.userData.partId || "",
+    featureId: plane.userData.featureId || plane.userData.planeFeatureId || "",
+    label: plane.userData.name,
+    frame: packPlaneAxes(frame),
+  };
+}
+
+function planeRefFromFaceHit(hit) {
+  const face = featurePlaneFromHit(hit);
+  if (face) return planeRefFromMesh(face);
+  if (!hit || hit.kind !== "part" || !hit.mesh || !hit.point || !hit.faceNormal) return null;
+  const normal = hit.faceNormal.clone().transformDirection(hit.mesh.matrixWorld).normalize();
+  const basis = planeBasisFromNormal(normal);
+  return {
+    kind: "face",
+    key: hit.mesh.userData.treeKey,
+    partId: hit.mesh.userData.part && hit.mesh.userData.part.id,
+    featureId: hit.mesh.userData.featureId || "",
+    label: `${hit.mesh.userData.part.name} face`,
+    frame: packPlaneAxes({
+      origin: hit.point.clone(),
+      x: basis.x,
+      y: basis.y,
+      normal: basis.normal,
+    }),
+  };
+}
+
+function lineRefFromEdge(edge) {
+  if (!edge) return null;
+  return {
+    kind: "edge",
+    id: edge.id,
+    partId: edge.partId,
+    featureId: edge.featureId || "",
+    recipe: edge.recipe ? structuredClone(edge.recipe) : null,
+    label: edge.label || "Edge",
+    a: edge.worldA ? edge.worldA.toArray() : null,
+    b: edge.worldB ? edge.worldB.toArray() : null,
+  };
+}
+
+function lineRefFromSketchLine(sketch, line) {
+  return {
+    kind: "sketchLine",
+    sketchId: sketch.id,
+    lineId: line.id,
+    label: `${sketch.name} line`,
+  };
+}
+
+function pickSketchLine(event) {
+  if (!event || mode !== "3d") return null;
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const host = viewport.getBoundingClientRect();
+  let best = null;
+  let bestDist = 8;
+  for (const sketch of sketches) {
+    if (!sketchIsVisible(sketch)) continue;
+    for (const line of sketch.lines || []) {
+      const segment = sketchLineClientSegment(sketch, line, width, height, host);
+      if (!segment) continue;
+      const dx = segment[2] - segment[0];
+      const dy = segment[3] - segment[1];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - segment[0]) * dx + (event.clientY - segment[1]) * dy) / len2));
+      const dist = Math.hypot(event.clientX - (segment[0] + dx * t), event.clientY - (segment[1] + dy * t));
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { sketch, line };
+      }
+    }
+  }
+  return best;
+}
+
+function pickOriginAxis(event) {
+  if (!event || mode !== "3d" || !originGroup.visible) return null;
+  let reach = 80;
+  const size = datumPlanes[0] ? datumPlanes[0].scale.x / 2.2 : 80;
+  if (Number.isFinite(size) && size > 0) reach = size;
+  const axes = [
+    { axis: "x", a: new THREE.Vector3(-reach, 0, 0), b: new THREE.Vector3(reach, 0, 0), label: "X axis" },
+    { axis: "y", a: new THREE.Vector3(0, -reach, 0), b: new THREE.Vector3(0, reach, 0), label: "Y axis" },
+    { axis: "z", a: new THREE.Vector3(0, 0, -reach), b: new THREE.Vector3(0, 0, reach), label: "Z axis" },
+  ];
+  let best = null;
+  let bestDist = 10;
+  for (const item of axes) {
+    const a = screenOfWorld(item.a, event);
+    const b = screenOfWorld(item.b, event);
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - a.x) * dx + (event.clientY - a.y) * dy) / len2));
+    const dist = Math.hypot(event.clientX - (a.x + dx * t), event.clientY - (a.y + dy * t));
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = { kind: "axis", axis: item.axis, label: item.label };
+    }
+  }
+  return best;
+}
+
+function pickPlaneEdge(event) {
+  if (!event || mode !== "3d") return null;
+  let bestEdge = null;
+  let bestEdgeDist = 8;
+  for (const edge of topology.edges.values()) {
+    if (edge.curve) continue;
+    const mesh = meshes.find((entry) => entry.userData.part && entry.userData.part.id === edge.partId);
+    if (mesh && !mesh.visible) continue;
+    const samples = edge.worldSamples && edge.worldSamples.length > 1 ? edge.worldSamples : [edge.worldA, edge.worldB];
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = screenOfWorld(samples[i], event);
+      const b = screenOfWorld(samples[i + 1], event);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - a.x) * dx + (event.clientY - a.y) * dy) / len2));
+      const dist = Math.hypot(event.clientX - (a.x + dx * t), event.clientY - (a.y + dy * t));
+      if (dist <= bestEdgeDist) {
+        bestEdgeDist = dist;
+        bestEdge = edge;
+      }
+    }
+  }
+  return bestEdge;
+}
+
+function pickPlaneLine(event) {
+  const sketchHit = pickSketchLine(event);
+  const edge = pickPlaneEdge(event);
+  const axis = pickOriginAxis(event);
+  if (edge) return lineRefFromEdge(edge);
+  if (sketchHit) return lineRefFromSketchLine(sketchHit.sketch, sketchHit.line);
+  return axis;
+}
+
+function pickPlanePoint(event) {
+  const solid = pickTopology(event);
+  if (solid && solid.kind === "vertex") {
+    return {
+      kind: "solidVertex",
+      id: solid.item.id,
+      point: solid.item.world.toArray(),
+      label: solid.item.label || "Vertex",
+    };
+  }
+  const sketchPoints = [];
+  for (const sketch of sketches) {
+    if (!sketchIsVisible(sketch)) continue;
+    for (const point of sketch.points || []) {
+      if (!point || !point.at) continue;
+      const world = new THREE.Vector3();
+      splineWorldAt(sketch.plane, point.at[0], point.at[1], world);
+      const frame = planeFrame(sketch.plane);
+      world.addScaledVector(frame.normal, -0.9);
+      sketchPoints.push({
+        world,
+        target: {
+          kind: "point",
+          sketchId: sketch.id,
+          pointId: point.id,
+          point: world.toArray(),
+          label: `${sketch.name} point`,
+        },
+      });
+    }
+  }
+  const sketchHit = nearestScreenPoint(event, sketchPoints, VERTEX_PICK_PX);
+  if (sketchHit) return sketchHit.target;
+  if (originNearPointer(event)) {
+    return { kind: "origin", key: ORIGIN_KEY, point: [0, 0, 0], label: "Origin" };
+  }
+  return null;
+}
+
+function pickPlaneSessionPlane(event) {
+  const hit = pickHit(event, { images: false, planes: true });
+  if (hit && hit.kind === "plane") {
+    if (hit.mesh.userData.preview) return null;
+    if (planeSession && planeSession.featureId && hit.mesh.userData.planeFeatureId === planeSession.featureId) return null;
+    return planeRefFromMesh(hit.mesh);
+  }
+  return hit && hit.kind === "part" ? planeRefFromFaceHit(hit) : null;
+}
+
+function samePlaneRef(a, b) {
+  if (!a || !b) return false;
+  if (a.axis && b.axis && a.axis === b.axis) return true;
+  if (a.kind === "face" && b.kind === "face" && a.partId && a.partId === b.partId && a.frame && b.frame) {
+    const fa = readPlaneAxes(a.frame);
+    const fb = readPlaneAxes(b.frame);
+    return !!(fa && fb && fa.normal.dot(fb.normal) > 0.999 && Math.abs(fa.origin.clone().sub(fb.origin).dot(fa.normal)) < 0.2);
+  }
+  return false;
+}
+
+function takePlaneSessionTreePick(node) {
+  if (!planeSession || !node) return false;
+  const method = planeMethodSelect && PLANE_METHODS.has(planeMethodSelect.value) ? planeMethodSelect.value : "offset";
+  if (node.dataset.kind === "origin" && (method === "planePoint" || method === "pointNormal")) {
+    planeSession.pointRef = { kind: "origin", key: ORIGIN_KEY, point: [0, 0, 0], label: "Origin" };
+    syncPlanePrompt();
+    return true;
+  }
+  let plane = null;
+  if (node.dataset.kind === "plane") plane = planeMeshByAxis(node.dataset.axis);
+  if (node.dataset.kind === "feature") {
+    const feature = featureById(node.dataset.partId);
+    if (isPlaneFeature(feature)) plane = planeMeshByAxis(constructionPlaneAxis(feature.id));
+  }
+  if (!plane) return false;
+  if (planeSession.featureId && plane.userData.planeFeatureId === planeSession.featureId) return true;
+  const ref = planeRefFromMesh(plane);
+  if (method === "mid") {
+    if (!planeSession.planeRef || samePlaneRef(planeSession.planeRef, ref)) {
+      planeSession.planeRef = ref;
+      if (samePlaneRef(planeSession.planeRefB, ref)) planeSession.planeRefB = null;
+    } else {
+      planeSession.planeRefB = ref;
+    }
+    syncPlanePrompt();
+    return true;
+  }
+  if (method === "offset" || method === "angle" || method === "planePoint") {
+    planeSession.planeRef = ref;
+    syncPlanePrompt();
+    return true;
+  }
+  return false;
+}
+
+function pickPlaneSession(event) {
+  if (!planeSession) return;
+  const method = planeMethodSelect && PLANE_METHODS.has(planeMethodSelect.value) ? planeMethodSelect.value : "offset";
+  if (method === "pointNormal") {
+    const line = pickPlaneLine(event);
+    const point = pickPlanePoint(event);
+    if (planeSession.pointRef && line) {
+      planeSession.lineRef = line;
+      syncPlanePrompt();
+      return;
+    }
+    if (planeSession.lineRef && point) {
+      planeSession.pointRef = point;
+      syncPlanePrompt();
+      return;
+    }
+    if (point) {
+      planeSession.pointRef = point;
+      syncPlanePrompt();
+      return;
+    }
+    if (line) {
+      planeSession.lineRef = line;
+      syncPlanePrompt();
+    }
+    return;
+  }
+  if (method === "planePoint") {
+    const point = pickPlanePoint(event);
+    if (point) {
+      planeSession.pointRef = point;
+      syncPlanePrompt();
+      return;
+    }
+    const plane = pickPlaneSessionPlane(event);
+    if (plane) {
+      planeSession.planeRef = plane;
+      syncPlanePrompt();
+    }
+    return;
+  }
+  if (method === "angle") {
+    const line = pickPlaneLine(event);
+    if (line) {
+      planeSession.lineRef = line;
+      syncPlanePrompt();
+      return;
+    }
+    const plane = pickPlaneSessionPlane(event);
+    if (plane) {
+      planeSession.planeRef = plane;
+      syncPlanePrompt();
+    }
+    return;
+  }
+  if (method === "mid") {
+    const plane = pickPlaneSessionPlane(event);
+    if (!plane) return;
+    if (!planeSession.planeRef || samePlaneRef(planeSession.planeRef, plane)) {
+      planeSession.planeRef = plane;
+      if (samePlaneRef(planeSession.planeRefB, plane)) planeSession.planeRefB = null;
+    } else {
+      planeSession.planeRefB = plane;
+    }
+    syncPlanePrompt();
+    return;
+  }
+  const plane = pickPlaneSessionPlane(event);
+  if (plane) {
+    planeSession.planeRef = plane;
+    syncPlanePrompt();
+  }
+}
+
+function bindPlanePrompt() {
+  if (!planePrompt) return;
+  planePrompt.addEventListener("submit", (event) => {
+    event.preventDefault();
+    commitPlane();
+  });
+  const cancel = document.getElementById("plane-cancel");
+  if (cancel) cancel.addEventListener("click", () => cancelPlane());
+  if (planeMethodSelect) planeMethodSelect.addEventListener("change", () => {
+    if (!planeSession) return;
+    planeSession.planeRef = planeSession.planeRef;
+    syncPlanePrompt();
+  });
+  if (planeOffsetInput) {
+    planeOffsetInput.addEventListener("input", () => syncPlanePrompt());
+    planeOffsetInput.addEventListener("change", () => {
+      settleMeasureInput(planeOffsetInput, PLANE_OFFSET_MEASURE);
+      syncPlanePrompt();
+    });
+  }
+  if (planeOffsetReverseInput) planeOffsetReverseInput.addEventListener("change", () => syncPlanePrompt());
+  if (planeAngleInput) {
+    planeAngleInput.addEventListener("input", () => syncPlanePrompt());
+    planeAngleInput.addEventListener("change", () => {
+      settleMeasureInput(planeAngleInput, PLANE_ANGLE_MEASURE);
+      syncPlanePrompt();
+    });
+  }
+  if (planeAngleReverseInput) planeAngleReverseInput.addEventListener("change", () => syncPlanePrompt());
+}
+
+bindPlanePrompt();
+
+function togglePlane() {
+  if (planeSession) {
+    cancelPlane();
+    return;
+  }
+  beginPlane();
+}
+
+if (planeButton) {
+  planeButton.addEventListener("click", () => {
+    closeMenu();
+    togglePlane();
+  });
 }
 
 function pushUnique(list, id) {
@@ -18743,6 +23476,9 @@ window.talkingHead = {
   },
   redo() {
     redoHistory();
+  },
+  topology() {
+    return topologySummary();
   },
 };
 

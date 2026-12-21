@@ -1,8 +1,9 @@
 """Serve this folder and write project JSON back into it.
 
-The viewer loads a workspace path with ``?project=projects/santaFace.json``
-and saves with PUT ``/__project``. Only ``.json`` files inside this folder
-can be written. Bind to localhost so that write stays on this machine.
+The viewer starts a new project, or loads a workspace path with
+``?project=projects/santaFace.json``, and saves with PUT ``/__project``.
+Only ``.json`` files inside this folder can be written. Bind to localhost
+so that write stays on this machine.
 
     python serve.py
 """
@@ -128,7 +129,7 @@ class Server(ThreadingHTTPServer):
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     server = Server((HOST, port), Handler)
-    print(f"Talking head at http://{HOST}:{port}/?project=projects/santaFace.json", flush=True)
+    print(f"Talking head at http://{HOST}:{port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

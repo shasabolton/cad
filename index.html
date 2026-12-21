@@ -4,11 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Talking head</title>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("talkingHeadTheme") === "dark" ? "dark" : "light";
+  </script>
   <style>
+    :root {
+      color-scheme: light;
+      --bg: #e1e3e5;
+      --bg-bar: #ebedef;
+      --bg-panel: #e7e9eb;
+      --bg-input: #dee1e5;
+      --bg-hover: #c7cbd1;
+      --bg-hover-strong: #b9bec5;
+      --bg-select: #e3cdc5;
+      --bg-select-blue: #ccd8e3;
+      --border: #c9ccd1;
+      --border-input: #bbbfc5;
+      --ink: #110e09;
+      --ink-muted: #555048;
+      --ink-soft: #474137;
+      --ink-idle: #656a72;
+      --ink-leader: #332f28;
+      --ink-origin: #15120b;
+      --status: #4f210f;
+      --marquee-add: #407050;
+      --sketching: #1f4871;
+      --glyph-variable: #95781f;
+      --glyph-feature: #755228;
+      --on-accent: #141618;
+      --shadow: rgba(0, 0, 0, 0.18);
+      --handle-shadow: rgba(0, 0, 0, 0.28);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #1a1c1e;
+      --bg-bar: #101214;
+      --bg-panel: #141618;
+      --bg-input: #1a1d21;
+      --bg-hover: #2e3238;
+      --bg-hover-strong: #3a3f46;
+      --bg-select: #3a241c;
+      --bg-select-blue: #1c2833;
+      --border: #2e3136;
+      --border-input: #3a3e44;
+      --ink: #f6f3ee;
+      --ink-muted: #b7b2aa;
+      --ink-soft: #c8c2b8;
+      --ink-idle: #8d929a;
+      --ink-leader: #d7d3cc;
+      --ink-origin: #f4f1ea;
+      --status: #f0c2b0;
+      --marquee-add: #8fbf9f;
+      --sketching: #8eb7e0;
+      --glyph-variable: #e0c36a;
+      --glyph-feature: #d7b48a;
+      --on-accent: #141618;
+      --shadow: rgba(0, 0, 0, 0.35);
+      --handle-shadow: rgba(0, 0, 0, 0.55);
+    }
     html, body {
       margin: 0;
       height: 100%;
-      background: #1a1c1e;
+      background: var(--bg);
       overflow: hidden;
     }
     body {
@@ -22,8 +79,8 @@
       gap: 4px;
       height: 36px;
       padding: 0 8px;
-      background: #101214;
-      border-bottom: 1px solid #2e3136;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border);
     }
     #toolbar button {
       appearance: none;
@@ -35,7 +92,7 @@
       border: 0;
       border-radius: 7px;
       background: transparent;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       cursor: pointer;
     }
     #toolbar button.text {
@@ -50,13 +107,13 @@
       width: 1px;
       height: 16px;
       margin: 0 4px;
-      background: #2e3136;
+      background: var(--border);
     }
     #project-path {
       min-width: 0;
       margin-left: 8px;
       overflow: hidden;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -66,18 +123,18 @@
     }
     #toolbar button:hover,
     #toolbar button[aria-pressed="true"] {
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
     }
     #toolbar button:disabled,
     #toolbar button:disabled:hover {
       background: transparent;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       opacity: 0.38;
       cursor: default;
     }
     #toolbar button:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #toolbar svg {
@@ -92,8 +149,8 @@
       gap: 4px;
       height: 36px;
       padding: 0 8px;
-      background: #101214;
-      border-bottom: 1px solid #2e3136;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border);
     }
     #sketch-toolbar[hidden] {
       display: none;
@@ -108,16 +165,16 @@
       border: 0;
       border-radius: 7px;
       background: transparent;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       cursor: pointer;
     }
     #sketch-toolbar button:hover,
     #sketch-toolbar button[aria-pressed="true"] {
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
     }
     #sketch-toolbar button:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #sketch-toolbar svg {
@@ -125,16 +182,19 @@
       width: 16px;
       height: 16px;
     }
+    #sketch-toolbar svg[hidden] {
+      display: none;
+    }
     #sketch-toolbar .sep {
       width: 1px;
       height: 16px;
       margin: 0 4px;
-      background: #2e3136;
+      background: var(--border);
     }
     #sketch-toolbar-name {
       min-width: 0;
       overflow: hidden;
-      color: #f6f3ee;
+      color: var(--ink);
       font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -149,7 +209,7 @@
       min-width: 0;
       margin-left: 8px;
       overflow: hidden;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -163,28 +223,75 @@
     #edge-fit[hidden] {
       display: none;
     }
-    #rect-mode {
+    #rect-tool-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
       flex: none;
-      height: 22px;
-      max-width: 15rem;
-      margin-left: 2px;
-      padding: 0 4px;
-      border: 1px solid #3a3e44;
-      border-radius: 6px;
-      background: #1a1d21;
-      color: #f6f3ee;
+    }
+    #sketch-toolbar #rect-tool-more {
+      width: 16px;
+      margin-left: -2px;
+      border-radius: 0 7px 7px 0;
+    }
+    #sketch-toolbar #rect-tool {
+      border-radius: 7px 0 0 7px;
+    }
+    #sketch-toolbar #rect-tool-more[aria-expanded="true"],
+    #sketch-toolbar #rect-tool[aria-pressed="true"] + #rect-tool-more {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #rect-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      z-index: 6;
+      min-width: 13.5rem;
+      margin: 0;
+      padding: 4px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+    }
+    #rect-menu[hidden] {
+      display: none;
+    }
+    #sketch-toolbar #rect-menu button {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      width: 100%;
+      height: auto;
+      margin: 0;
+      padding: 7px 8px;
+      border-radius: 7px;
+      color: var(--ink);
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+      text-align: left;
+      white-space: nowrap;
+    }
+    #sketch-toolbar #rect-menu button[aria-checked="true"] {
+      background: var(--bg-hover);
+    }
+    #rect-menu kbd {
+      margin-left: auto;
+      color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
-    #rect-mode:focus-visible {
-      outline: 2px solid #f6f3ee;
-      outline-offset: 1px;
+    #rect-menu svg {
+      flex: none;
+      width: 18px;
+      height: 18px;
     }
     #edge-fit {
       display: flex;
       align-items: center;
       gap: 6px;
       margin-left: 4px;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
       white-space: nowrap;
     }
@@ -192,14 +299,14 @@
       width: 58px;
       height: 22px;
       padding: 0 6px;
-      border: 1px solid #3a3e44;
+      border: 1px solid var(--border-input);
       border-radius: 6px;
-      background: #1a1d21;
-      color: #f6f3ee;
+      background: var(--bg-input);
+      color: var(--ink);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
     #edge-fit input:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #tabs {
@@ -209,28 +316,28 @@
       gap: 4px 8px;
       align-items: center;
       padding: 8px 12px;
-      background: #141618;
-      border-bottom: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
     }
     #tabs button {
       appearance: none;
       border: 0;
       background: transparent;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 600 14px/1 "Segoe UI", system-ui, sans-serif;
       padding: 8px 12px;
       border-radius: 8px;
       cursor: pointer;
     }
     #tabs button:hover {
-      color: #f6f3ee;
+      color: var(--ink);
     }
     #tabs button[aria-pressed="true"] {
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
     }
     #tabs button:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #view {
@@ -264,7 +371,7 @@
       left: 20px;
       bottom: 18px;
       margin: 0;
-      color: #f6f3ee;
+      color: var(--ink);
       font: 600 20px/1.2 "Segoe UI", system-ui, sans-serif;
       pointer-events: none;
     }
@@ -274,7 +381,7 @@
     #hint {
       flex: 1 1 16rem;
       margin: 0 0 0 auto;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
       text-align: right;
       pointer-events: none;
@@ -288,11 +395,83 @@
       top: 16px;
       margin: 0;
       max-width: 36rem;
-      color: #f0c2b0;
+      color: var(--status);
       font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
     }
     #status:empty {
       display: none;
+    }
+    #sketch-confirm {
+      position: absolute;
+      z-index: 4;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: calc(100% - 140px);
+      margin: 0;
+      padding: 4px 4px 4px 10px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      user-select: none;
+    }
+    #sketch-confirm[hidden] {
+      display: none;
+    }
+    #view:has(#sketch-confirm:not([hidden])) #status {
+      top: 52px;
+    }
+    #sketch-confirm-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #sketch-confirm button {
+      appearance: none;
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+    #sketch-confirm button:hover,
+    #sketch-confirm button:focus-visible {
+      background: var(--bg-hover);
+      color: var(--ink);
+      outline: none;
+    }
+    #sketch-confirm button:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #sketch-confirm svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+    #sketch-save {
+      color: #2f7a45;
+    }
+    #sketch-cancel {
+      color: #a33b32;
+    }
+    html[data-theme="dark"] #sketch-save {
+      color: #8fbf9f;
+    }
+    html[data-theme="dark"] #sketch-cancel {
+      color: #f0c2b0;
     }
     #menu {
       position: fixed;
@@ -300,10 +479,10 @@
       min-width: 13.5rem;
       margin: 0;
       padding: 4px;
-      background: #141618;
-      border: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
       border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 12px 32px var(--shadow);
     }
     #menu[hidden] {
       display: none;
@@ -319,19 +498,19 @@
       border: 0;
       border-radius: 7px;
       background: transparent;
-      color: #f6f3ee;
+      color: var(--ink);
       font: 14px/1.2 "Segoe UI", system-ui, sans-serif;
       text-align: left;
       white-space: nowrap;
       cursor: pointer;
     }
     #menu kbd {
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
     #menu button:hover,
     #menu button:focus-visible {
-      background: #2e3238;
+      background: var(--bg-hover);
       outline: none;
     }
     #menu button:disabled {
@@ -343,12 +522,12 @@
       background: transparent;
     }
     #menu button.danger {
-      color: #f0c2b0;
+      color: var(--status);
     }
     #menu hr {
       margin: 4px 6px;
       border: 0;
-      border-top: 1px solid #2e3136;
+      border-top: 1px solid var(--border);
     }
     #view.placing canvas,
     #view.spline-tool canvas,
@@ -395,7 +574,7 @@
     #view.arc-tool.arc-snap canvas,
     #view.arc-tool.arc-snap .spline-node,
     #view.arc-tool.arc-snap .sketch-point {
-      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e7e9eb' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23110e09' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #view.edge-tool.edge-corner canvas,
     #view.edge-tool.edge-corner .spline-node {
@@ -412,7 +591,7 @@
     #svg-view {
       position: absolute;
       inset: 0;
-      background: #1a1c1e;
+      background: var(--bg);
       overflow: hidden;
       touch-action: none;
       cursor: grab;
@@ -452,7 +631,7 @@
     }
     #sheet-svg .anchor {
       fill: #ff4d2e;
-      stroke: #141618;
+      stroke: var(--bg-panel);
       pointer-events: none;
     }
     #place-prompt {
@@ -467,11 +646,11 @@
       max-width: calc(100% - 32px);
       margin: 0;
       padding: 6px 6px 6px 14px;
-      background: #141618;
-      border: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
       border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-      color: #f6f3ee;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
       font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
       user-select: none;
     }
@@ -486,15 +665,15 @@
       flex: none;
       border: 0;
       border-radius: 7px;
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
       font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
       padding: 7px 10px;
       cursor: pointer;
     }
     #place-prompt button:hover,
     #place-prompt button:focus-visible {
-      background: #3a3f46;
+      background: var(--bg-hover-strong);
       outline: none;
     }
     #pdf-prompt {
@@ -509,11 +688,11 @@
       width: min(22rem, calc(100% - 32px));
       margin: 0;
       padding: 12px;
-      background: #141618;
-      border: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
       border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-      color: #f6f3ee;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
       font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
     }
     #pdf-prompt[hidden] {
@@ -526,19 +705,19 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
     }
     #pdf-prompt select {
       height: 28px;
-      border: 1px solid #3a3e44;
+      border: 1px solid var(--border-input);
       border-radius: 6px;
-      background: #1a1d21;
-      color: #f6f3ee;
+      background: var(--bg-input);
+      color: var(--ink);
       font: 13px/1 "Segoe UI", system-ui, sans-serif;
     }
     #pdf-prompt select:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #pdf-prompt .actions {
@@ -551,20 +730,20 @@
       flex: none;
       border: 0;
       border-radius: 7px;
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
       font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
       padding: 7px 10px;
       cursor: pointer;
     }
     #pdf-prompt button:hover,
     #pdf-prompt button:focus-visible {
-      background: #3a3f46;
+      background: var(--bg-hover-strong);
       outline: none;
     }
     #pdf-prompt button.primary {
       background: #ff4d2e;
-      color: #141618;
+      color: var(--on-accent);
     }
     #pdf-prompt button.primary:hover,
     #pdf-prompt button.primary:focus-visible {
@@ -574,16 +753,16 @@
     #pdf-prompt button:disabled:hover {
       opacity: 0.4;
       cursor: default;
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
     }
     #pdf-prompt button.primary:disabled,
     #pdf-prompt button.primary:disabled:hover {
       background: #ff4d2e;
-      color: #141618;
+      color: var(--on-accent);
     }
     #pdf-note {
-      color: #f0c2b0;
+      color: var(--status);
     }
     #extrude-prompt {
       position: absolute;
@@ -595,13 +774,15 @@
       flex-direction: column;
       gap: 8px;
       width: min(22rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
       margin: 0;
       padding: 12px;
-      background: #141618;
-      border: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
       border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
-      color: #f6f3ee;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
       font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
     }
     #extrude-prompt[hidden],
@@ -615,31 +796,33 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
     }
     #extrude-prompt label.check {
       flex-direction: row;
       align-items: center;
       gap: 8px;
-      color: #f6f3ee;
+      color: var(--ink);
       font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
     }
     #extrude-prompt select,
-    #extrude-prompt input[type="number"] {
+    #extrude-prompt input[type="number"],
+    #extrude-prompt input[type="text"] {
       height: 28px;
-      border: 1px solid #3a3e44;
+      border: 1px solid var(--border-input);
       border-radius: 6px;
-      background: #1a1d21;
-      color: #f6f3ee;
+      background: var(--bg-input);
+      color: var(--ink);
       font: 13px/1 "Segoe UI", system-ui, sans-serif;
     }
-    #extrude-prompt input[type="number"] {
+    #extrude-prompt input[type="number"],
+    #extrude-prompt input[type="text"] {
       padding: 0 8px;
     }
     #extrude-prompt select:focus-visible,
     #extrude-prompt input:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #extrude-prompt .actions {
@@ -652,20 +835,20 @@
       flex: none;
       border: 0;
       border-radius: 7px;
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
       font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
       padding: 7px 10px;
       cursor: pointer;
     }
     #extrude-prompt button:hover,
     #extrude-prompt button:focus-visible {
-      background: #3a3f46;
+      background: var(--bg-hover-strong);
       outline: none;
     }
     #extrude-prompt button.primary {
       background: #ff4d2e;
-      color: #141618;
+      color: var(--on-accent);
     }
     #extrude-prompt button.primary:hover,
     #extrude-prompt button.primary:focus-visible {
@@ -675,19 +858,128 @@
     #extrude-prompt button:disabled:hover {
       opacity: 0.4;
       cursor: default;
-      background: #2e3238;
-      color: #f6f3ee;
+      background: var(--bg-hover);
+      color: var(--ink);
     }
     #extrude-prompt button.primary:disabled,
     #extrude-prompt button.primary:disabled:hover {
       background: #ff4d2e;
-      color: #141618;
+      color: var(--on-accent);
     }
     #extrude-note {
-      color: #f0c2b0;
+      color: var(--status);
     }
     #extrude-target {
-      color: #b7b2aa;
+      color: var(--ink-muted);
+      font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
+    #plane-prompt {
+      position: absolute;
+      z-index: 6;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(22rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #plane-prompt[hidden],
+    #plane-prompt [hidden] {
+      display: none;
+    }
+    #plane-prompt p {
+      margin: 0;
+    }
+    #plane-prompt label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-muted);
+      font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #plane-prompt label.check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #plane-prompt select,
+    #plane-prompt input[type="number"],
+    #plane-prompt input[type="text"] {
+      height: 28px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #plane-prompt input[type="number"],
+    #plane-prompt input[type="text"] {
+      padding: 0 8px;
+    }
+    #plane-prompt select:focus-visible,
+    #plane-prompt input:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #plane-prompt .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #plane-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: var(--bg-hover);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #plane-prompt button:hover,
+    #plane-prompt button:focus-visible {
+      background: var(--bg-hover-strong);
+      outline: none;
+    }
+    #plane-prompt button.primary {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #plane-prompt button.primary:hover,
+    #plane-prompt button.primary:focus-visible {
+      background: #ff6a50;
+    }
+    #plane-prompt button:disabled,
+    #plane-prompt button:disabled:hover {
+      opacity: 0.4;
+      cursor: default;
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #plane-prompt button.primary:disabled,
+    #plane-prompt button.primary:disabled:hover {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #plane-note {
+      color: var(--status);
+    }
+    #plane-target {
+      color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
     }
     #handles {
@@ -723,9 +1015,9 @@
       padding: 0;
       border: 2px solid #ff4d2e;
       border-radius: 3px;
-      background: #141618;
-      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
-      color: #1a1c1e;
+      background: var(--bg-panel);
+      box-shadow: 0 0 0 1px var(--handle-shadow);
+      color: var(--bg);
       pointer-events: auto;
       touch-action: none;
       transform: translate(-50%, -50%);
@@ -747,7 +1039,7 @@
       width: 18px;
       height: 18px;
       border-radius: 50%;
-      border-color: #1a1c1e;
+      border-color: var(--bg);
       background: #ff4d2e;
       cursor: move;
     }
@@ -756,14 +1048,14 @@
       width: 18px;
       height: 18px;
       border-radius: 50%;
-      color: #f6f3ee;
+      color: var(--ink);
       cursor: grab;
     }
     #handles button[data-handle="rotate"][data-dragging="true"] {
       cursor: grabbing;
     }
     #handles button[data-state="full"] {
-      border-color: #f6f3ee;
+      border-color: var(--ink);
     }
     #handles button[data-state="over"] {
       border-color: #ff3b30;
@@ -799,13 +1091,13 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
-      background: #141618;
-      border-right: 1px solid #2e3136;
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
     }
     #tree-head {
       flex: none;
       padding: 10px 14px 8px;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
       letter-spacing: 0.08em;
       text-transform: uppercase;
@@ -815,15 +1107,30 @@
       min-height: 0;
       overflow: auto;
       padding: 0 6px 12px;
-      scrollbar-color: #3a3f46 transparent;
+      scrollbar-color: var(--bg-hover-strong) transparent;
     }
     #tree .empty {
       margin: 8px 8px 0;
-      color: #b7b2aa;
+      color: var(--ink-muted);
       font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
     }
+    #tree .heading {
+      margin: 10px 8px 4px;
+      color: var(--ink-muted);
+      font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    #tree .rollback {
+      height: 0;
+      margin: 4px 8px;
+      border-top: 2px solid #4da3ff;
+    }
+    #tree .node.rolled > .row {
+      opacity: 0.45;
+    }
     #tree .node {
-      color: #f6f3ee;
+      color: var(--ink);
     }
     #tree .row {
       display: flex;
@@ -832,11 +1139,11 @@
       border-radius: 7px;
     }
     #tree .row:hover {
-      background: #2e3238;
+      background: var(--bg-hover);
     }
     #tree .node[aria-selected="true"] > .row,
     #tree .node[aria-selected="true"] > .row:hover {
-      background: #3a241c;
+      background: var(--bg-select);
       color: #ff4d2e;
     }
     #tree .twist,
@@ -857,7 +1164,7 @@
       height: 28px;
       padding: 0;
       border-radius: 6px;
-      color: #b7b2aa;
+      color: var(--ink-muted);
     }
     #tree .node[aria-selected="true"] > .row .twist {
       color: #ff4d2e;
@@ -898,18 +1205,18 @@
     #tree .glyph.axis-x { color: #e07a6a; }
     #tree .glyph.axis-y { color: #6aaf78; }
     #tree .glyph.axis-z { color: #6aa0e0; }
-    #tree .glyph.origin { color: #f4f1ea; }
-    #tree .glyph.variable { color: #e0c36a; }
-    #tree .glyph.feature { color: #d7b48a; }
+    #tree .glyph.origin { color: var(--ink-origin); }
+    #tree .glyph.variable { color: var(--glyph-variable); }
+    #tree .glyph.feature { color: var(--glyph-feature); }
     #tree .node.feature[aria-selected="true"] > .row,
     #tree .node.feature[aria-selected="true"] > .row:hover {
-      background: #3a241c;
+      background: var(--bg-select);
       color: #ff4d2e;
     }
     #tree .label .value {
       flex: none;
       margin-left: 2px;
-      color: #8d929a;
+      color: var(--ink-idle);
       font-variant-numeric: tabular-nums;
     }
     #tree .node[aria-selected="true"] > .row .glyph.axis-x,
@@ -920,13 +1227,18 @@
     }
     #tree .node.bare[aria-selected="true"] > .row,
     #tree .node.bare[aria-selected="true"] > .row:hover {
-      background: #1c2833;
+      background: var(--bg-select-blue);
+      color: #4da3ff;
+    }
+    #tree .node.sketching[data-kind="sketch"] > .row,
+    #tree .node.sketching[data-kind="sketch"] > .row:hover {
+      background: var(--bg-select-blue);
       color: #4da3ff;
     }
     #tree .twist:focus-visible,
     #tree .label:focus-visible,
     #tree .sketch:focus-visible {
-      outline: 2px solid #f6f3ee;
+      outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
     #tree .node.is-hidden > .row {
@@ -943,15 +1255,15 @@
       width: calc(100% - 6px);
       margin: 2px 0 0;
       padding: 8px;
-      border: 1px solid #2e3136;
+      border: 1px solid var(--border);
       border-radius: 8px;
-      background: #1a1c1e;
-      color: #c8c2b8;
+      background: var(--bg);
+      color: var(--ink-soft);
       text-align: left;
     }
     #tree .sketch:hover {
-      border-color: #3a3f46;
-      color: #f6f3ee;
+      border-color: var(--bg-hover-strong);
+      color: var(--ink);
     }
     #tree .node[aria-selected="true"] .sketch,
     #tree .node[aria-selected="true"] .sketch:hover {
@@ -960,11 +1272,11 @@
     }
     #tree .node.sketching[aria-selected="true"] > .row,
     #tree .node.sketching[aria-selected="true"] > .row:hover {
-      background: #1c2833;
-      color: #f6f3ee;
+      background: var(--bg-select-blue);
+      color: var(--ink);
     }
     #tree .node.sketching[aria-selected="true"] > .row .twist {
-      color: #8eb7e0;
+      color: var(--sketching);
     }
     #tree .node.sketching .sketch,
     #tree .node.sketching .sketch:hover,
@@ -1023,14 +1335,14 @@
     #sketch-overlay .sketch-control {
       pointer-events: all;
       cursor: grab;
-      stroke: #141618;
+      stroke: var(--bg-panel);
       stroke-width: 1.5;
     }
     #sketch-overlay .sketch-node {
       fill: #4da3ff;
     }
     #sketch-overlay .sketch-control {
-      fill: #141618;
+      fill: var(--bg-panel);
       stroke: #4da3ff;
     }
     #sketch-overlay .sketch-node.selected {
@@ -1053,11 +1365,11 @@
       display: none;
     }
     #marquee.add {
-      border-color: #8fbf9f;
+      border-color: var(--marquee-add);
       background: rgba(143, 191, 159, 0.16);
     }
     #marquee.remove {
-      border-color: #f0c2b0;
+      border-color: var(--status);
       background: rgba(240, 194, 176, 0.16);
     }
     #design-sketch {
@@ -1075,6 +1387,7 @@
     }
     #design-sketch .curves,
     #design-sketch .draft,
+    #design-sketch .draft-diagonal,
     #design-sketch .edge {
       fill: none;
       stroke: #4da3ff;
@@ -1086,6 +1399,11 @@
     #design-sketch .edge {
       stroke-dasharray: 6 5;
     }
+    #design-sketch .draft.construction,
+    #design-sketch .draft-diagonal {
+      stroke-dasharray: 7 4;
+      stroke-linecap: butt;
+    }
     #design-sketch .snap-guide {
       fill: none;
       stroke: #4da3ff;
@@ -1094,23 +1412,23 @@
       pointer-events: none;
     }
     #design-sketch .snap-dot {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #4da3ff;
       stroke-width: 1.5;
       pointer-events: none;
     }
     #design-sketch .edge-end {
       fill: #4da3ff;
-      stroke: #141618;
+      stroke: var(--bg-panel);
       stroke-width: 1.5;
       pointer-events: none;
     }
     #design-sketch .edge-end.snap {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #4da3ff;
     }
     #design-sketch .edge-end.corner {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #ffb020;
     }
     #design-sketch .edge-corner {
@@ -1120,19 +1438,19 @@
       pointer-events: none;
     }
     #design-sketch .edge-anchor {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #ffb020;
       stroke-width: 2;
       pointer-events: none;
     }
     #design-sketch .leader {
-      stroke: #d7d3cc;
+      stroke: var(--ink-leader);
       stroke-width: 1;
       pointer-events: none;
     }
     #design-sketch .relation-label {
-      fill: #f6f3ee;
-      stroke: #141618;
+      fill: var(--ink);
+      stroke: var(--bg-panel);
       stroke-width: 3px;
       paint-order: stroke;
       font-size: 12px;
@@ -1149,7 +1467,7 @@
     }
     #design-sketch .dot {
       pointer-events: none;
-      stroke: #141618;
+      stroke: var(--bg-panel);
       stroke-width: 1.5;
     }
     #design-sketch .spline-node.dot,
@@ -1162,17 +1480,17 @@
       fill: #4da3ff;
     }
     #design-sketch .sketch-point.dot.defined {
-      fill: #f6f3ee;
+      fill: var(--ink);
     }
     #design-sketch .sketch-point.dot.over {
       fill: #ff3b30;
     }
     #design-sketch .spline-node.dot.unlocked {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #4da3ff;
     }
     #design-sketch .spline-node.dot.defined {
-      fill: #f6f3ee;
+      fill: var(--ink);
     }
     #design-sketch .spline-node.dot.over {
       fill: #ff3b30;
@@ -1182,7 +1500,7 @@
     #design-sketch .line-anchor,
     #design-sketch .arc-anchor,
     #design-sketch .arc-start {
-      stroke: #141618;
+      stroke: var(--bg-panel);
       stroke-width: 1.5;
       pointer-events: none;
     }
@@ -1205,7 +1523,7 @@
     }
     #design-sketch .sketch-line.defined:not(.hit):not(.casing):not(.selected),
     #design-sketch .sketch-arc.defined:not(.hit):not(.casing):not(.selected) {
-      stroke: #f6f3ee;
+      stroke: var(--ink);
     }
     #design-sketch .sketch-line.over:not(.hit):not(.casing):not(.selected),
     #design-sketch .sketch-arc.over:not(.hit):not(.casing):not(.selected) {
@@ -1230,15 +1548,19 @@
     }
     #design-sketch .sketch-line.snap:not(.hit):not(.casing),
     #design-sketch .sketch-arc.snap:not(.hit):not(.casing) {
-      stroke: #f6f3ee;
+      stroke: var(--ink);
       stroke-width: 3.5;
+    }
+    #design-sketch .sketch-line.construction:not(.hit):not(.casing) {
+      stroke-dasharray: 7 4;
+      stroke-linecap: butt;
     }
     #design-sketch .sketch-line.hit[data-dragging="true"],
     #design-sketch .sketch-arc.hit[data-dragging="true"] {
       cursor: grabbing;
     }
     #design-sketch .sketch-reference.dot {
-      fill: #8d929a;
+      fill: var(--ink-idle);
     }
     #design-sketch .sketch-reference.dot.selected {
       stroke: #ffb020;
@@ -1246,18 +1568,22 @@
     }
     #design-sketch .sketch-reference.visible {
       fill: none;
-      stroke: #8d929a;
+      stroke: var(--ink-idle);
       stroke-width: 2;
       stroke-linecap: round;
       pointer-events: none;
     }
     #design-sketch .sketch-reference.visible.snap {
-      stroke: #f6f3ee;
+      stroke: var(--ink);
       stroke-width: 3.5;
     }
     #design-sketch .sketch-reference.visible.selected {
       stroke: #ffb020;
       stroke-width: 2.5;
+    }
+    #design-sketch .sketch-reference.visible.construction {
+      stroke-dasharray: 7 4;
+      stroke-linecap: butt;
     }
     #design-sketch .sketch-reference.hit {
       fill: transparent;
@@ -1291,7 +1617,7 @@
     #view.line-tool.line-snap #design-sketch .sketch-reference.hit,
     #view.circle-tool.circle-snap #design-sketch .sketch-reference.hit,
     #view.arc-tool.arc-snap #design-sketch .sketch-reference.hit {
-      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e7e9eb' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23110e09' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #view.spline-tool #design-sketch .sketch-line.hit,
     #view.point-tool #design-sketch .sketch-line.hit,
@@ -1323,15 +1649,15 @@
     #view.line-tool.line-snap #design-sketch .sketch-arc.hit,
     #view.circle-tool.circle-snap #design-sketch .sketch-arc.hit,
     #view.arc-tool.arc-snap #design-sketch .sketch-arc.hit {
-      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e7e9eb' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23110e09' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #design-sketch .spline-handle.dot {
-      fill: #f6f3ee;
+      fill: var(--ink);
     }
     #design-sketch .draft-node.snap,
     #design-sketch .merge-node.snap,
     #design-sketch .spline-node.dot.snap {
-      fill: #f6f3ee;
+      fill: var(--ink);
       stroke: #4da3ff;
     }
     #design-sketch .spline-node.dot.selected,
@@ -1341,7 +1667,7 @@
     }
     #design-sketch .merge-node {
       fill: #4da3ff;
-      stroke: #141618;
+      stroke: var(--bg-panel);
       stroke-width: 1.5;
       pointer-events: none;
     }
@@ -1350,12 +1676,59 @@
     #design-sketch .sketch-point[data-dragging="true"] {
       cursor: grabbing;
     }
-  </style>
+
+    html[data-theme="dark"] #view.spline-tool.spline-merge canvas,
+    html[data-theme="dark"] #view.spline-tool.spline-merge .spline-node,
+    html[data-theme="dark"] #view.spline-tool.spline-merge .sketch-point,
+    html[data-theme="dark"] #view.point-tool.point-snap canvas,
+    html[data-theme="dark"] #view.point-tool.point-snap .spline-node,
+    html[data-theme="dark"] #view.point-tool.point-snap .sketch-point,
+    html[data-theme="dark"] #view.edge-tool.edge-snap canvas,
+    html[data-theme="dark"] #view.edge-tool.edge-snap .spline-node,
+    html[data-theme="dark"] #view.edge-tool.edge-snap .sketch-point,
+    html[data-theme="dark"] #view.rect-tool.rect-snap canvas,
+    html[data-theme="dark"] #view.rect-tool.rect-snap .spline-node,
+    html[data-theme="dark"] #view.rect-tool.rect-snap .sketch-point,
+    html[data-theme="dark"] #view.line-tool.line-snap canvas,
+    html[data-theme="dark"] #view.line-tool.line-snap .spline-node,
+    html[data-theme="dark"] #view.line-tool.line-snap .sketch-point,
+    html[data-theme="dark"] #view.circle-tool.circle-snap canvas,
+    html[data-theme="dark"] #view.circle-tool.circle-snap .spline-node,
+    html[data-theme="dark"] #view.circle-tool.circle-snap .sketch-point,
+    html[data-theme="dark"] #view.arc-tool.arc-snap canvas,
+    html[data-theme="dark"] #view.arc-tool.arc-snap .spline-node,
+    html[data-theme="dark"] #view.arc-tool.arc-snap .sketch-point,
+    html[data-theme="dark"] #view.spline-tool.spline-merge #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.point-tool.point-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.edge-tool.edge-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.rect-tool.rect-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.line-tool.line-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.circle-tool.circle-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.arc-tool.arc-snap #design-sketch .sketch-reference.hit,
+    html[data-theme="dark"] #view.spline-tool.spline-merge #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.point-tool.point-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.edge-tool.edge-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.rect-tool.rect-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.line-tool.line-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.circle-tool.circle-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.arc-tool.arc-snap #design-sketch .sketch-line.hit,
+    html[data-theme="dark"] #view.spline-tool.spline-merge #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.point-tool.point-snap #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.edge-tool.edge-snap #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.rect-tool.rect-snap #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.line-tool.line-snap #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.circle-tool.circle-snap #design-sketch .sketch-arc.hit,
+    html[data-theme="dark"] #view.arc-tool.arc-snap #design-sketch .sketch-arc.hit {
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23141618' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23f6f3ee' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
+    }
+</style>
   <script type="importmap">
   {
     "imports": {
       "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/",
+      "three-mesh-bvh": "https://unpkg.com/three-mesh-bvh@0.7.8/build/index.module.js",
+      "three-bvh-csg": "https://unpkg.com/three-bvh-csg@0.0.17/build/index.module.js"
     }
   }
   </script>
@@ -1390,6 +1763,11 @@
         <path d="M8 2.2v2.2M6.4 3.4 8 2.2l1.6 1.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </button>
+    <button type="button" id="plane-tool" aria-label="Plane" title="Plane. Define it by plane and offset, line and angle, plane and point, point and normal, or midpoint" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M1.8 8 8 4.2 14.2 8 8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+      </svg>
+    </button>
     <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type #name in a dimension to use it">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M6.2 2.4 4.6 13.6M11.4 2.4 9.8 13.6M2.6 6.1h11M2.2 10.1h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -1409,7 +1787,7 @@
   <div id="sketch-toolbar" hidden role="toolbar" aria-label="Sketch">
     <span id="sketch-toolbar-name"></span>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" id="point-tool" aria-pressed="false" aria-label="Point" title="Point (P)">
+    <button type="button" id="point-tool" aria-pressed="false" aria-label="Point" title="Point (Shift+S)">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="2.15" fill="currentColor"/>
         <path d="M8 1.7v2.5M8 11.8v2.5M1.7 8h2.5M11.8 8h2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -1420,6 +1798,11 @@
         <path d="M3.2 11.4 12.8 4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
         <circle cx="3.2" cy="11.4" r="1.15" fill="currentColor"/>
         <circle cx="12.8" cy="4.6" r="1.15" fill="currentColor"/>
+      </svg>
+    </button>
+    <button type="button" id="construction-tool" aria-pressed="false" aria-label="Construction" title="Construction (Q)">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2.6 12.2 13.4 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="2.4 1.7"/>
       </svg>
     </button>
     <button type="button" id="circle-tool" aria-pressed="false" aria-label="Circle" title="Circle (C)">
@@ -1444,17 +1827,45 @@
         <circle cx="14.2" cy="11.2" r="1.15" fill="currentColor"/>
       </svg>
     </button>
-    <button type="button" id="rect-tool" aria-pressed="false" aria-label="Rectangle" title="Rectangle: centre and corner (R)">
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2.4" y="3.5" width="11.2" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/>
-        <circle cx="2.4" cy="3.5" r="1.15" fill="currentColor"/>
-        <circle cx="13.6" cy="12.5" r="1.15" fill="currentColor"/>
-      </svg>
-    </button>
-    <select id="rect-mode" aria-label="Rectangle definition" title="R sets centre and corner. G sets corner corner.">
-      <option value="center">Centre and corner (R)</option>
-      <option value="corner">Corner corner (G)</option>
-    </select>
+    <div id="rect-tool-wrap">
+      <button type="button" id="rect-tool" aria-pressed="false" aria-label="Rectangle" title="Rectangle: centre and corner (R)">
+        <svg class="rect-icon-center" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.4" y="3.5" width="11.2" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <circle cx="8" cy="8" r="1.35" fill="currentColor"/>
+          <circle cx="13.6" cy="12.5" r="1.35" fill="currentColor"/>
+        </svg>
+        <svg class="rect-icon-corner" viewBox="0 0 16 16" aria-hidden="true" hidden>
+          <rect x="2.4" y="3.5" width="11.2" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <circle cx="2.4" cy="3.5" r="1.7" fill="currentColor"/>
+          <circle cx="13.6" cy="12.5" r="1.7" fill="currentColor"/>
+        </svg>
+      </button>
+      <button type="button" id="rect-tool-more" aria-haspopup="menu" aria-expanded="false" aria-controls="rect-menu" aria-label="Rectangle tools" title="Rectangle tools">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.4 6.3 8 10.1l3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div id="rect-menu" hidden role="menu" aria-label="Rectangle tools">
+        <button type="button" role="menuitemradio" data-rect-mode="center" aria-checked="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.4" y="3.5" width="11.2" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <circle cx="8" cy="8" r="1.35" fill="currentColor"/>
+            <circle cx="13.6" cy="12.5" r="1.35" fill="currentColor"/>
+          </svg>
+          Centre and corner
+          <kbd>R</kbd>
+        </button>
+        <button type="button" role="menuitemradio" data-rect-mode="corner" aria-checked="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2.4" y="3.5" width="11.2" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <circle cx="2.4" cy="3.5" r="1.7" fill="currentColor"/>
+            <circle cx="13.6" cy="12.5" r="1.7" fill="currentColor"/>
+          </svg>
+          Corner corner
+          <kbd>G</kbd>
+        </button>
+      </div>
+    </div>
     <button type="button" id="image-tool" aria-pressed="false" aria-label="Image" title="Image. Places a picture on this sketch">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -1470,15 +1881,15 @@
     </button>
     <label id="edge-fit" hidden title="Starting allowance for a new section. Drag left or right while holding a corner to change that section.">
       Tolerance
-      <input id="edge-fit-mm" type="number" min="0.05" max="50" step="0.1" value="1" aria-label="Fit tolerance in millimetres">
+      <input id="edge-fit-mm" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres">
       mm
     </label>
     <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Delete removes the line, or the line and any points no other line or spline uses.</span>
+    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
     <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
     <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
     <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock.</span>
-    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
+    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
   </div>
@@ -1503,14 +1914,39 @@
         </g>
       </svg>
     </div>
+    <div id="sketch-confirm" hidden>
+      <span id="sketch-confirm-name"></span>
+      <button type="button" id="sketch-save" aria-label="Keep sketch" title="Keep sketch">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3.2 8.3 6.5 11.6 12.8 4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <button type="button" id="sketch-cancel" aria-label="Cancel sketch" title="Cancel sketch">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
     <p id="status"></p>
     <p id="nameplate" hidden></p>
     <div id="place-prompt" hidden>
-      <p id="place-prompt-text">Select a plane. Click a face.</p>
+      <p id="place-prompt-text">Select a plane or a face.</p>
       <button type="button" id="place-cancel">Cancel</button>
     </div>
     <form id="extrude-prompt" hidden role="dialog" aria-labelledby="extrude-prompt-text">
       <p id="extrude-prompt-text">Extrude the sketch.</p>
+      <label>Result
+        <select id="extrude-operation">
+          <option value="new">New</option>
+          <option value="add">Add</option>
+          <option value="remove">Remove</option>
+          <option value="intersect">Intersect</option>
+        </select>
+      </label>
+      <label id="extrude-start-offset-label">Starting offset
+        <input id="extrude-start-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Starting offset in millimetres">
+      </label>
+      <label class="check" id="extrude-start-reverse-label"><input id="extrude-start-reverse" type="checkbox"> Reverse start offset</label>
       <label>End
         <select id="extrude-end">
           <option value="blind">Blind</option>
@@ -1521,14 +1957,44 @@
         </select>
       </label>
       <label id="extrude-depth-label">Depth
-        <input id="extrude-depth" type="number" min="0.01" step="any" value="10" aria-label="Depth in millimetres">
+        <input id="extrude-depth" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="10" aria-label="Depth in millimetres">
       </label>
       <p id="extrude-target" hidden>Select a face, vertex, plane, or point.</p>
+      <label id="extrude-offset-label" hidden>Offset distance
+        <input id="extrude-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Offset distance in millimetres">
+      </label>
+      <label class="check" id="extrude-offset-reverse-label" hidden><input id="extrude-offset-reverse" type="checkbox"> Reverse offset</label>
       <label class="check" id="extrude-reverse-label"><input id="extrude-reverse" type="checkbox"> Reverse direction</label>
       <p id="extrude-note" hidden></p>
       <div class="actions">
         <button type="button" id="extrude-cancel">Cancel</button>
         <button type="submit" id="extrude-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="plane-prompt" hidden role="dialog" aria-labelledby="plane-prompt-text">
+      <p id="plane-prompt-text">Add a plane.</p>
+      <label>Defined by
+        <select id="plane-method">
+          <option value="offset">Plane and offset</option>
+          <option value="angle">Line and angle</option>
+          <option value="planePoint">Plane and point</option>
+          <option value="pointNormal">Point and normal</option>
+          <option value="mid">Midpoint</option>
+        </select>
+      </label>
+      <p id="plane-target">Select a plane or a face.</p>
+      <label id="plane-offset-label" hidden>Offset
+        <input id="plane-offset" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="0" aria-label="Offset in millimetres">
+      </label>
+      <label class="check" id="plane-offset-reverse-label" hidden><input id="plane-offset-reverse" type="checkbox"> Reverse offset</label>
+      <label id="plane-angle-label" hidden>Angle
+        <input id="plane-angle" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="45" aria-label="Angle in degrees">
+      </label>
+      <label class="check" id="plane-angle-reverse-label" hidden><input id="plane-angle-reverse" type="checkbox"> Reverse angle</label>
+      <p id="plane-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="plane-cancel">Cancel</button>
+        <button type="submit" id="plane-go" class="primary">OK</button>
       </div>
     </form>
     <form id="pdf-prompt" hidden role="dialog" aria-labelledby="pdf-prompt-text">
@@ -1554,6 +2020,7 @@
     <svg id="design-sketch" hidden aria-label="Sketch curves">
       <path class="curves"></path>
       <path class="draft"></path>
+      <path class="draft-diagonal"></path>
       <path class="edge"></path>
       <g class="sketch-references"></g>
       <g class="sketch-lines"></g>
