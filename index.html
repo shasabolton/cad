@@ -204,7 +204,8 @@
     #line-hint,
     #edge-hint,
     #image-hint,
-    #rect-hint {
+    #rect-hint,
+    #trim-hint {
       flex: 1;
       min-width: 0;
       margin-left: 8px;
@@ -220,29 +221,36 @@
     #edge-hint[hidden],
     #image-hint[hidden],
     #rect-hint[hidden],
+    #trim-hint[hidden],
     #edge-fit[hidden] {
       display: none;
     }
-    #rect-tool-wrap {
+    #rect-tool-wrap,
+    #construction-tool-wrap {
       position: relative;
       display: flex;
       align-items: center;
       flex: none;
     }
-    #sketch-toolbar #rect-tool-more {
+    #sketch-toolbar #rect-tool-more,
+    #sketch-toolbar #construction-tool-more {
       width: 16px;
       margin-left: -2px;
       border-radius: 0 7px 7px 0;
     }
-    #sketch-toolbar #rect-tool {
+    #sketch-toolbar #rect-tool,
+    #sketch-toolbar #construction-tool {
       border-radius: 7px 0 0 7px;
     }
     #sketch-toolbar #rect-tool-more[aria-expanded="true"],
-    #sketch-toolbar #rect-tool[aria-pressed="true"] + #rect-tool-more {
+    #sketch-toolbar #rect-tool[aria-pressed="true"] + #rect-tool-more,
+    #sketch-toolbar #construction-tool-more[aria-expanded="true"],
+    #sketch-toolbar #construction-tool[aria-pressed="true"] + #construction-tool-more {
       background: var(--bg-hover);
       color: var(--ink);
     }
-    #rect-menu {
+    #rect-menu,
+    #construction-menu {
       position: absolute;
       top: calc(100% + 4px);
       left: 0;
@@ -255,10 +263,12 @@
       border-radius: 10px;
       box-shadow: 0 12px 32px var(--shadow);
     }
-    #rect-menu[hidden] {
+    #rect-menu[hidden],
+    #construction-menu[hidden] {
       display: none;
     }
-    #sketch-toolbar #rect-menu button {
+    #sketch-toolbar #rect-menu button,
+    #sketch-toolbar #construction-menu button {
       display: flex;
       align-items: center;
       justify-content: flex-start;
@@ -273,15 +283,18 @@
       text-align: left;
       white-space: nowrap;
     }
-    #sketch-toolbar #rect-menu button[aria-checked="true"] {
+    #sketch-toolbar #rect-menu button[aria-checked="true"],
+    #sketch-toolbar #construction-menu button[aria-checked="true"] {
       background: var(--bg-hover);
     }
-    #rect-menu kbd {
+    #rect-menu kbd,
+    #construction-menu kbd {
       margin-left: auto;
       color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
-    #rect-menu svg {
+    #rect-menu svg,
+    #construction-menu svg {
       flex: none;
       width: 18px;
       height: 18px;
@@ -550,8 +563,12 @@
     #view.circle-tool .sketch-point,
     #view.arc-tool canvas,
     #view.arc-tool .spline-node,
-    #view.arc-tool .sketch-point {
+    #view.arc-tool .sketch-point,
+    #view.trim-tool canvas {
       cursor: crosshair;
+    }
+    #view.trim-tool.trim-snap canvas {
+      cursor: pointer;
     }
     #view.spline-tool.spline-merge canvas,
     #view.spline-tool.spline-merge .spline-node,
@@ -977,6 +994,220 @@
     #plane-target {
       color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt,
+    #mirror-prompt {
+      position: absolute;
+      z-index: 6;
+      top: 14px;
+      left: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(22rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt[hidden],
+    #boolean-prompt [hidden],
+    #mirror-prompt[hidden],
+    #mirror-prompt [hidden] {
+      display: none;
+    }
+    #boolean-prompt p,
+    #mirror-prompt p {
+      margin: 0;
+    }
+    #boolean-prompt label,
+    #boolean-prompt .field,
+    #mirror-prompt label,
+    #mirror-prompt .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-muted);
+      font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt label.check,
+    #mirror-prompt label.check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt select {
+      height: 28px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt select:focus-visible,
+    #boolean-prompt input:focus-visible,
+    #boolean-prompt button:focus-visible,
+    #mirror-prompt input:focus-visible,
+    #mirror-prompt button:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #mirror-prompt .picks {
+      display: flex;
+      gap: 8px;
+    }
+    #mirror-prompt .picks button {
+      flex: 1;
+    }
+    #mirror-prompt .picks button[aria-pressed="true"] {
+      background: var(--bg-select);
+      color: var(--ink);
+    }
+    #boolean-prompt .field[hidden] {
+      display: none;
+    }
+    #boolean-prompt .bin {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      height: 6rem;
+      overflow-y: auto;
+      padding: 4px;
+      border: 1px solid var(--border-input);
+      border-radius: 7px;
+      background: var(--bg-input);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    #boolean-prompt .bin:focus-visible {
+      outline: none;
+    }
+    #boolean-prompt .bin.tools.active {
+      border-color: #4da3ff;
+      box-shadow: 0 0 0 1px #4da3ff;
+      background: var(--bg-select-blue);
+    }
+    #boolean-prompt .bin.targets.active {
+      border-color: #ff4d2e;
+      box-shadow: 0 0 0 1px #ff4d2e;
+      background: var(--bg-select);
+    }
+    #boolean-prompt .bin .empty {
+      margin: auto;
+      color: var(--ink-muted);
+      font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt .bin-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 24px;
+      padding: 0 2px 0 6px;
+      border-radius: 5px;
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt .bin-item:hover {
+      background: var(--bg-hover);
+    }
+    #boolean-prompt .bin-item span {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #boolean-prompt .bin-item button {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      font: 16px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt .bin-item button:hover,
+    #boolean-prompt .bin-item button:focus-visible {
+      background: var(--bg-hover-strong);
+      color: var(--ink);
+    }
+    #mirror-parts,
+    #mirror-plane {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 1.2em;
+      color: var(--ink-muted);
+      font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
+    #mirror-parts button {
+      padding: 5px 8px;
+      font-weight: 600;
+    }
+    #boolean-prompt .actions,
+    #mirror-prompt .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #boolean-prompt button,
+    #mirror-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: var(--bg-hover);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #boolean-prompt button:hover,
+    #boolean-prompt button:focus-visible,
+    #mirror-prompt button:hover,
+    #mirror-prompt button:focus-visible {
+      background: var(--bg-hover-strong);
+      outline: none;
+    }
+    #boolean-prompt button.primary,
+    #mirror-prompt button.primary {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #boolean-prompt button.primary:hover,
+    #boolean-prompt button.primary:focus-visible,
+    #mirror-prompt button.primary:hover,
+    #mirror-prompt button.primary:focus-visible {
+      background: #ff6a50;
+    }
+    #boolean-prompt button:disabled,
+    #boolean-prompt button:disabled:hover,
+    #mirror-prompt button:disabled,
+    #mirror-prompt button:disabled:hover {
+      opacity: 0.4;
+      cursor: default;
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #boolean-prompt button.primary:disabled,
+    #boolean-prompt button.primary:disabled:hover,
+    #mirror-prompt button.primary:disabled,
+    #mirror-prompt button.primary:disabled:hover {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #boolean-note,
+    #mirror-note {
+      color: var(--status);
+    }
+    #mirror-plane {
+      color: var(--ink);
     }
     #variable-prompt {
       position: absolute;
@@ -1512,6 +1743,28 @@
     #design-sketch .draft-diagonal {
       stroke-dasharray: 7 4;
       stroke-linecap: butt;
+    }
+    #design-sketch .trim-preview {
+      fill: none;
+      stroke: #ffb020;
+      stroke-width: 3;
+      stroke-dasharray: 7 4;
+      stroke-linecap: butt;
+      pointer-events: none;
+    }
+    #design-sketch .trim-preview.glow {
+      stroke-width: 10;
+      stroke-dasharray: none;
+      stroke-linecap: round;
+      opacity: 0.3;
+    }
+    #view.trim-tool #design-sketch .sketch-line.hit,
+    #view.trim-tool #design-sketch .sketch-arc.hit,
+    #view.trim-tool #design-sketch .sketch-reference.hit,
+    #view.trim-tool #design-sketch .sketch-point,
+    #view.trim-tool #design-sketch .spline-node,
+    #view.trim-tool #design-sketch .spline-handle {
+      pointer-events: none;
     }
     #design-sketch .snap-guide {
       fill: none;
@@ -2056,6 +2309,19 @@
         <path d="M1.8 8 8 4.2 14.2 8 8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </svg>
     </button>
+    <button type="button" id="boolean-tool" aria-label="Boolean" title="Boolean. Add, subtract, or intersect tool parts with target parts" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.1" y="3.4" width="7.4" height="7.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        <rect x="6.5" y="5.2" width="7.4" height="7.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/>
+      </svg>
+    </button>
+    <button type="button" id="mirror-tool" aria-label="Mirror" title="Mirror. Copy parts across a plane, or unite each part with its mirror" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 1.8v12.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="1.6 1.4"/>
+        <path d="M6 4.2 2.2 11.8H6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        <path d="M10 4.2l3.8 7.6H10z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+      </svg>
+    </button>
     <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type $.name in a dimension to use it">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M8 2.1v11.8M11.1 4.7c-.5-.9-1.5-1.4-2.9-1.4-1.7 0-2.9.8-2.9 2.1 0 1.4 1.1 2 2.9 2.5 1.9.5 3.1 1.1 3.1 2.6 0 1.4-1.3 2.3-3.2 2.3-1.5 0-2.6-.6-3.2-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -2088,11 +2354,43 @@
         <circle cx="12.8" cy="4.6" r="1.15" fill="currentColor"/>
       </svg>
     </button>
-    <button type="button" id="construction-tool" aria-pressed="false" aria-label="Construction" title="Construction (Q)">
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M2.6 12.2 13.4 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="2.4 1.7"/>
-      </svg>
-    </button>
+    <div id="construction-tool-wrap">
+      <button type="button" id="construction-tool" aria-pressed="false" aria-label="Construction" title="Construction (Q)">
+        <svg class="construction-icon-line" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.6 12.2 13.4 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="2.4 1.7"/>
+        </svg>
+        <svg class="construction-icon-trim" viewBox="0 0 16 16" aria-hidden="true" hidden>
+          <path d="M1.6 13 5 10.4M11 5.6 14.4 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M5 10.4 11 5.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="1.9 1.5"/>
+          <circle cx="5" cy="10.4" r="1.35" fill="currentColor"/>
+          <circle cx="11" cy="5.6" r="1.35" fill="currentColor"/>
+        </svg>
+      </button>
+      <button type="button" id="construction-tool-more" aria-haspopup="menu" aria-expanded="false" aria-controls="construction-menu" aria-label="Construction tools" title="Construction tools">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.4 6.3 8 10.1l3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div id="construction-menu" hidden role="menu" aria-label="Construction tools">
+        <button type="button" role="menuitemradio" data-construction-mode="line" aria-checked="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.6 12.2 13.4 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="2.4 1.7"/>
+          </svg>
+          Construction
+          <kbd>Q</kbd>
+        </button>
+        <button type="button" role="menuitemradio" data-construction-mode="trim" aria-checked="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1.6 13 5 10.4M11 5.6 14.4 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M5 10.4 11 5.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="1.9 1.5"/>
+            <circle cx="5" cy="10.4" r="1.35" fill="currentColor"/>
+            <circle cx="11" cy="5.6" r="1.35" fill="currentColor"/>
+          </svg>
+          Trim to construction
+          <kbd>T</kbd>
+        </button>
+      </div>
+    </div>
     <button type="button" id="circle-tool" aria-pressed="false" aria-label="Circle" title="Circle (C)">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -2178,6 +2476,7 @@
     <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
     <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.</span>
     <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
+    <span id="trim-hint" hidden>Click a line to turn the part between its two nearest points into a construction line. The points are the line's ends, any sketch point that lies on it, and any place another line, arc or circle crosses it. A crossing gets a new point held on both curves. The solid ends on either side become their own lines and keep every relation, and a split point that was not already on the line is held on it, so the sketch stays as defined as it was. A line with nothing between its ends turns into construction whole. Drag across lines to trim several. The construction line can be deleted like any other. Construction lines are left alone. Q switches back to construction. T or Escape leaves the tool.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
   </div>
@@ -2285,6 +2584,49 @@
         <button type="submit" id="plane-go" class="primary">OK</button>
       </div>
     </form>
+    <form id="boolean-prompt" hidden role="dialog" aria-labelledby="boolean-prompt-text">
+      <p id="boolean-prompt-text">Boolean parts.</p>
+      <label>Result
+        <select id="boolean-operation">
+          <option value="add">Add</option>
+          <option value="subtract">Subtract</option>
+          <option value="intersect">Intersect</option>
+        </select>
+      </label>
+      <p id="boolean-pick-note">Click parts to put them in the highlighted bin.</p>
+      <div class="field">Tools
+        <div id="boolean-tools" class="bin tools" role="group" aria-label="Tools" tabindex="0"></div>
+      </div>
+      <div class="field" id="boolean-targets-field">Targets
+        <div id="boolean-targets" class="bin targets" role="group" aria-label="Targets" tabindex="0"></div>
+      </div>
+      <label class="check" id="boolean-keep-tools-label"><input id="boolean-keep-tools" type="checkbox" checked> Keep tools</label>
+      <p id="boolean-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="boolean-cancel">Cancel</button>
+        <button type="submit" id="boolean-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="mirror-prompt" hidden role="dialog" aria-labelledby="mirror-prompt-text">
+      <p id="mirror-prompt-text">Mirror parts.</p>
+      <div class="picks">
+        <button type="button" id="mirror-pick-parts" aria-pressed="true">Parts</button>
+        <button type="button" id="mirror-pick-plane" aria-pressed="false">Mirror plane</button>
+      </div>
+      <p id="mirror-pick-note">Click parts to mirror them.</p>
+      <div class="field">Parts
+        <div id="mirror-parts">None</div>
+      </div>
+      <div class="field">Mirror plane
+        <div id="mirror-plane">None</div>
+      </div>
+      <label class="check" title="Each part becomes one part with its own mirror. Separate parts stay separate, even where they touch."><input id="mirror-unite" type="checkbox"> Unite each part with its mirror</label>
+      <p id="mirror-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="mirror-cancel">Cancel</button>
+        <button type="submit" id="mirror-go" class="primary">OK</button>
+      </div>
+    </form>
     <form id="variable-prompt" hidden role="dialog" aria-labelledby="variable-prompt-text">
       <p id="variable-prompt-text">Variable</p>
       <div id="variable-assign">
@@ -2333,6 +2675,8 @@
       <g class="sketch-references"></g>
       <g class="sketch-lines"></g>
       <g class="sketch-arcs"></g>
+      <path class="trim-preview glow"></path>
+      <path class="trim-preview"></path>
       <g class="snap-guides">
         <line class="snap-guide" visibility="hidden"></line>
         <line class="snap-guide" visibility="hidden"></line>
