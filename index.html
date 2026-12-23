@@ -6,6 +6,7 @@
   <title>Talking head</title>
   <script>
     document.documentElement.dataset.theme = localStorage.getItem("talkingHeadTheme") === "dark" ? "dark" : "light";
+    document.documentElement.dataset.tree = localStorage.getItem("talkingHeadTree") === "closed" ? "closed" : "open";
   </script>
   <style>
     :root {
@@ -75,10 +76,12 @@
     #toolbar {
       flex: none;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 4px;
-      height: 36px;
-      padding: 0 8px;
+      box-sizing: border-box;
+      min-height: 36px;
+      padding: 4px 8px;
       background: var(--bg-bar);
       border-bottom: 1px solid var(--border);
     }
@@ -110,7 +113,9 @@
       background: var(--border);
     }
     #project-path {
+      flex: 1 1 0;
       min-width: 0;
+      max-width: max-content;
       margin-left: 8px;
       overflow: hidden;
       color: var(--ink-muted);
@@ -142,16 +147,23 @@
       width: 16px;
       height: 16px;
     }
+    #feature-tools,
     #sketch-toolbar {
-      flex: none;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      height: 36px;
-      padding: 0 8px;
-      background: var(--bg-bar);
-      border-bottom: 1px solid var(--border);
+      display: contents;
     }
+    #toolbar > button,
+    #toolbar > .sep,
+    #feature-tools > button,
+    #sketch-toolbar > button,
+    #sketch-toolbar > .sep,
+    #spline-tool-wrap,
+    #rect-tool-wrap,
+    #construction-tool-wrap,
+    #constraint-tool-wrap,
+    #edge-fit {
+      flex: none;
+    }
+    #feature-tools[hidden],
     #sketch-toolbar[hidden] {
       display: none;
     }
@@ -206,7 +218,8 @@
     #image-hint,
     #rect-hint,
     #constraint-hint,
-    #trim-hint {
+    #trim-hint,
+    #sketch-linear-pattern-hint {
       flex: 1;
       min-width: 0;
       margin-left: 8px;
@@ -224,6 +237,7 @@
     #rect-hint[hidden],
     #constraint-hint[hidden],
     #trim-hint[hidden],
+    #sketch-linear-pattern-hint[hidden],
     #edge-fit[hidden] {
       display: none;
     }
@@ -357,21 +371,20 @@
     #tabs {
       flex: none;
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px 8px;
+      gap: 4px;
       align-items: center;
-      padding: 8px 12px;
+      padding: 3px 8px;
       background: var(--bg-panel);
-      border-bottom: 1px solid var(--border);
+      border-top: 1px solid var(--border);
     }
     #tabs button {
       appearance: none;
       border: 0;
       background: transparent;
       color: var(--ink-muted);
-      font: 600 14px/1 "Segoe UI", system-ui, sans-serif;
-      padding: 8px 12px;
-      border-radius: 8px;
+      font: 600 12px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 5px 10px;
+      border-radius: 6px;
       cursor: pointer;
     }
     #tabs button:hover {
@@ -422,17 +435,6 @@
     }
     #nameplate[hidden] {
       display: none;
-    }
-    #hint {
-      flex: 1 1 16rem;
-      margin: 0 0 0 auto;
-      color: var(--ink-muted);
-      font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
-      text-align: right;
-      pointer-events: none;
-    }
-    #hint span {
-      white-space: nowrap;
     }
     #status {
       position: absolute;
@@ -1075,7 +1077,8 @@
     }
     #boolean-prompt,
     #mirror-prompt,
-    #linear-pattern-prompt {
+    #linear-pattern-prompt,
+    #sketch-linear-pattern-prompt {
       position: absolute;
       z-index: 6;
       top: 14px;
@@ -1100,12 +1103,15 @@
     #mirror-prompt[hidden],
     #mirror-prompt [hidden],
     #linear-pattern-prompt[hidden],
-    #linear-pattern-prompt [hidden] {
+    #linear-pattern-prompt [hidden],
+    #sketch-linear-pattern-prompt[hidden],
+    #sketch-linear-pattern-prompt [hidden] {
       display: none;
     }
     #boolean-prompt p,
     #mirror-prompt p,
-    #linear-pattern-prompt p {
+    #linear-pattern-prompt p,
+    #sketch-linear-pattern-prompt p {
       margin: 0;
     }
     #boolean-prompt label,
@@ -1113,7 +1119,9 @@
     #mirror-prompt label,
     #mirror-prompt .field,
     #linear-pattern-prompt label,
-    #linear-pattern-prompt .field {
+    #linear-pattern-prompt .field,
+    #sketch-linear-pattern-prompt label,
+    #sketch-linear-pattern-prompt .field {
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -1122,7 +1130,8 @@
     }
     #boolean-prompt label.check,
     #mirror-prompt label.check,
-    #linear-pattern-prompt label.check {
+    #linear-pattern-prompt label.check,
+    #sketch-linear-pattern-prompt label.check {
       flex-direction: row;
       align-items: center;
       gap: 8px;
@@ -1143,7 +1152,9 @@
     #mirror-prompt input:focus-visible,
     #mirror-prompt button:focus-visible,
     #linear-pattern-prompt input:focus-visible,
-    #linear-pattern-prompt button:focus-visible {
+    #linear-pattern-prompt button:focus-visible,
+    #sketch-linear-pattern-prompt input:focus-visible,
+    #sketch-linear-pattern-prompt button:focus-visible {
       outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
@@ -1161,7 +1172,8 @@
       background: var(--bg-select);
       color: var(--ink);
     }
-    #linear-pattern-prompt input[type="text"] {
+    #linear-pattern-prompt input[type="text"],
+    #sketch-linear-pattern-prompt input[type="text"] {
       height: 28px;
       padding: 0 8px;
       border: 1px solid var(--border-input);
@@ -1172,12 +1184,15 @@
     }
     #boolean-prompt .field[hidden],
     #linear-pattern-prompt .field[hidden],
-    #linear-pattern-prompt label[hidden] {
+    #linear-pattern-prompt label[hidden],
+    #sketch-linear-pattern-prompt .field[hidden],
+    #sketch-linear-pattern-prompt label[hidden] {
       display: none;
     }
     #boolean-prompt .bin,
     #extrude-prompt .bin,
-    #linear-pattern-prompt .bin {
+    #linear-pattern-prompt .bin,
+    #sketch-linear-pattern-prompt .bin {
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -1191,42 +1206,50 @@
       cursor: pointer;
     }
     #linear-pattern-prompt .bin.direction,
-    #linear-pattern-prompt .bin.direction2 {
+    #linear-pattern-prompt .bin.direction2,
+    #sketch-linear-pattern-prompt .bin.direction,
+    #sketch-linear-pattern-prompt .bin.direction2 {
       height: 2.6rem;
     }
     #boolean-prompt .bin:focus-visible,
     #extrude-prompt .bin:focus-visible,
-    #linear-pattern-prompt .bin:focus-visible {
+    #linear-pattern-prompt .bin:focus-visible,
+    #sketch-linear-pattern-prompt .bin:focus-visible {
       outline: none;
     }
     #boolean-prompt .bin.tools.active,
-    #linear-pattern-prompt .bin.entities.active {
+    #linear-pattern-prompt .bin.entities.active,
+    #sketch-linear-pattern-prompt .bin.entities.active {
       border-color: #4da3ff;
       box-shadow: 0 0 0 1px #4da3ff;
       background: var(--bg-select-blue);
     }
     #boolean-prompt .bin.targets.active,
     #extrude-prompt .bin.targets.active,
-    #linear-pattern-prompt .bin.direction.active {
+    #linear-pattern-prompt .bin.direction.active,
+    #sketch-linear-pattern-prompt .bin.direction.active {
       border-color: #ff4d2e;
       box-shadow: 0 0 0 1px #ff4d2e;
       background: var(--bg-select);
     }
-    #linear-pattern-prompt .bin.direction2.active {
+    #linear-pattern-prompt .bin.direction2.active,
+    #sketch-linear-pattern-prompt .bin.direction2.active {
       border-color: #e0b15a;
       box-shadow: 0 0 0 1px #e0b15a;
       background: var(--bg-select);
     }
     #boolean-prompt .bin .empty,
     #extrude-prompt .bin .empty,
-    #linear-pattern-prompt .bin .empty {
+    #linear-pattern-prompt .bin .empty,
+    #sketch-linear-pattern-prompt .bin .empty {
       margin: auto;
       color: var(--ink-muted);
       font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
     }
     #boolean-prompt .bin-item,
     #extrude-prompt .bin-item,
-    #linear-pattern-prompt .bin-item {
+    #linear-pattern-prompt .bin-item,
+    #sketch-linear-pattern-prompt .bin-item {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -1237,12 +1260,14 @@
     }
     #boolean-prompt .bin-item:hover,
     #extrude-prompt .bin-item:hover,
-    #linear-pattern-prompt .bin-item:hover {
+    #linear-pattern-prompt .bin-item:hover,
+    #sketch-linear-pattern-prompt .bin-item:hover {
       background: var(--bg-hover);
     }
     #boolean-prompt .bin-item span,
     #extrude-prompt .bin-item span,
-    #linear-pattern-prompt .bin-item span {
+    #linear-pattern-prompt .bin-item span,
+    #sketch-linear-pattern-prompt .bin-item span {
       flex: 1;
       min-width: 0;
       overflow: hidden;
@@ -1251,7 +1276,8 @@
     }
     #boolean-prompt .bin-item button,
     #extrude-prompt .bin-item button,
-    #linear-pattern-prompt .bin-item button {
+    #linear-pattern-prompt .bin-item button,
+    #sketch-linear-pattern-prompt .bin-item button {
       width: 22px;
       height: 22px;
       padding: 0;
@@ -1264,7 +1290,9 @@
     #extrude-prompt .bin-item button:hover,
     #extrude-prompt .bin-item button:focus-visible,
     #linear-pattern-prompt .bin-item button:hover,
-    #linear-pattern-prompt .bin-item button:focus-visible {
+    #linear-pattern-prompt .bin-item button:focus-visible,
+    #sketch-linear-pattern-prompt .bin-item button:hover,
+    #sketch-linear-pattern-prompt .bin-item button:focus-visible {
       background: var(--bg-hover-strong);
       color: var(--ink);
     }
@@ -1283,14 +1311,16 @@
     }
     #boolean-prompt .actions,
     #mirror-prompt .actions,
-    #linear-pattern-prompt .actions {
+    #linear-pattern-prompt .actions,
+    #sketch-linear-pattern-prompt .actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
     }
     #boolean-prompt button,
     #mirror-prompt button,
-    #linear-pattern-prompt button {
+    #linear-pattern-prompt button,
+    #sketch-linear-pattern-prompt button {
       appearance: none;
       flex: none;
       border: 0;
@@ -1306,13 +1336,16 @@
     #mirror-prompt button:hover,
     #mirror-prompt button:focus-visible,
     #linear-pattern-prompt button:hover,
-    #linear-pattern-prompt button:focus-visible {
+    #linear-pattern-prompt button:focus-visible,
+    #sketch-linear-pattern-prompt button:hover,
+    #sketch-linear-pattern-prompt button:focus-visible {
       background: var(--bg-hover-strong);
       outline: none;
     }
     #boolean-prompt button.primary,
     #mirror-prompt button.primary,
-    #linear-pattern-prompt button.primary {
+    #linear-pattern-prompt button.primary,
+    #sketch-linear-pattern-prompt button.primary {
       background: #ff4d2e;
       color: var(--on-accent);
     }
@@ -1321,7 +1354,9 @@
     #mirror-prompt button.primary:hover,
     #mirror-prompt button.primary:focus-visible,
     #linear-pattern-prompt button.primary:hover,
-    #linear-pattern-prompt button.primary:focus-visible {
+    #linear-pattern-prompt button.primary:focus-visible,
+    #sketch-linear-pattern-prompt button.primary:hover,
+    #sketch-linear-pattern-prompt button.primary:focus-visible {
       background: #ff6a50;
     }
     #boolean-prompt button:disabled,
@@ -1329,7 +1364,9 @@
     #mirror-prompt button:disabled,
     #mirror-prompt button:disabled:hover,
     #linear-pattern-prompt button:disabled,
-    #linear-pattern-prompt button:disabled:hover {
+    #linear-pattern-prompt button:disabled:hover,
+    #sketch-linear-pattern-prompt button:disabled,
+    #sketch-linear-pattern-prompt button:disabled:hover {
       opacity: 0.4;
       cursor: default;
       background: var(--bg-hover);
@@ -1340,13 +1377,16 @@
     #mirror-prompt button.primary:disabled,
     #mirror-prompt button.primary:disabled:hover,
     #linear-pattern-prompt button.primary:disabled,
-    #linear-pattern-prompt button.primary:disabled:hover {
+    #linear-pattern-prompt button.primary:disabled:hover,
+    #sketch-linear-pattern-prompt button.primary:disabled,
+    #sketch-linear-pattern-prompt button.primary:disabled:hover {
       background: #ff4d2e;
       color: var(--on-accent);
     }
     #boolean-note,
     #mirror-note,
-    #linear-pattern-note {
+    #linear-pattern-note,
+    #sketch-linear-pattern-note {
       color: var(--status);
     }
     #mirror-plane {
@@ -1568,17 +1608,68 @@
       display: flex;
       flex-direction: column;
     }
-    #tree {
+    #tree-dock {
       flex: none;
+      position: relative;
+      display: flex;
+      min-height: 0;
+    }
+    #tree {
       width: 260px;
       display: flex;
       flex-direction: column;
       min-height: 0;
+      overflow: hidden;
       background: var(--bg-panel);
       border-right: 1px solid var(--border);
+      transition: width 0.18s ease, visibility 0s;
+    }
+    html[data-tree="closed"] #tree {
+      width: 0;
+      border-right-width: 0;
+      visibility: hidden;
+      transition: width 0.18s ease, visibility 0s 0.18s;
+    }
+    #tree-toggle {
+      appearance: none;
+      position: absolute;
+      z-index: 5;
+      top: 50%;
+      left: 100%;
+      display: grid;
+      place-items: center;
+      width: 14px;
+      height: 44px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-left: 0;
+      border-radius: 0 7px 7px 0;
+      background: var(--bg-panel);
+      color: var(--ink-muted);
+      cursor: pointer;
+      transform: translateY(-50%);
+    }
+    #tree-toggle:hover {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #tree-toggle:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #tree-toggle svg {
+      display: block;
+      width: 12px;
+      height: 12px;
+      transition: transform 0.18s ease;
+    }
+    html[data-tree="closed"] #tree-toggle svg {
+      transform: rotate(180deg);
     }
     #tree-head {
       flex: none;
+      box-sizing: border-box;
+      min-width: 260px;
       padding: 10px 14px 8px;
       color: var(--ink-muted);
       font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
@@ -1587,6 +1678,8 @@
     }
     #tree-body {
       flex: 1;
+      box-sizing: border-box;
+      min-width: 260px;
       min-height: 0;
       overflow: auto;
       padding: 0 6px 12px;
@@ -1869,6 +1962,7 @@
       display: none;
     }
     #design-sketch .curves,
+    #design-sketch .curves-construction,
     #design-sketch .draft,
     #design-sketch .draft-diagonal,
     #design-sketch .edge {
@@ -1883,6 +1977,7 @@
       stroke-dasharray: 6 5;
     }
     #design-sketch .draft.construction,
+    #design-sketch .curves-construction,
     #design-sketch .draft-diagonal {
       stroke-dasharray: 7 4;
       stroke-linecap: butt;
@@ -2074,7 +2169,8 @@
       stroke: #22b04b;
       stroke-width: 3;
     }
-    #design-sketch .sketch-line.construction:not(.hit):not(.casing) {
+    #design-sketch .sketch-line.construction:not(.hit):not(.casing),
+    #design-sketch .sketch-arc.construction:not(.hit):not(.casing) {
       stroke-dasharray: 7 4;
       stroke-linecap: butt;
     }
@@ -2400,6 +2496,7 @@
       </svg>
     </button>
     <span class="sep" aria-hidden="true"></span>
+    <div id="feature-tools" role="group" aria-label="Features">
     <button type="button" id="add-sketch" aria-label="Sketch" title="Sketch on a plane" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M2.2 11.6c2.4-5 4.2-7.4 6.4-7.4 2.5 0 3.1 2.8 5.2 2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -2449,11 +2546,8 @@
         <path d="M5.2 8h5.6M5.2 10.5h5.6M8 6.5v5.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
       </svg>
     </button>
-    <input id="image-file" type="file" accept="image/*" hidden>
-    <input id="project-file" type="file" accept=".json,application/json" hidden>
-    <button type="button" id="perspective" class="text" aria-pressed="false" title="Perspective is off, so a straight-on face hides walls that face sideways">Perspective</button>
-  </div>
-  <div id="sketch-toolbar" hidden role="toolbar" aria-label="Sketch">
+    </div>
+  <div id="sketch-toolbar" hidden role="group" aria-label="Sketch">
     <span id="sketch-toolbar-name"></span>
     <span class="sep" aria-hidden="true"></span>
     <button type="button" id="point-tool" aria-pressed="false" aria-label="Point" title="Point (Shift+S)">
@@ -2636,6 +2730,13 @@
         <path d="M3.2 10.4c1.4-2.6 2.5-3.8 4.1-3.8 1.5 0 2 1.7 3.3 1.7.9 0 1.5-.6 2.2-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
       </svg>
     </button>
+    <button type="button" id="sketch-linear-pattern-tool" aria-pressed="false" aria-label="Linear pattern" title="Linear pattern. Copy sketch entities along a selected line, with an optional second perpendicular direction">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.6" y="5.2" width="3.4" height="5.6" rx="0.6" fill="currentColor"/>
+        <rect x="6.3" y="5.2" width="3.4" height="5.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        <rect x="11" y="5.2" width="3.4" height="5.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+      </svg>
+    </button>
     <label id="edge-fit" hidden title="Starting allowance for a new section. Drag left or right while holding a corner to change that section.">
       Tolerance
       <input id="edge-fit-mm" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
@@ -2651,19 +2752,25 @@
     <span id="trim-hint" hidden>Click a line to turn the part between its two nearest points into a construction line. The points are the line's ends, any sketch point that lies on it, and any place another line, arc or circle crosses it. A crossing gets a new point held on both curves. The solid ends on either side become their own lines and keep every relation, and a split point that was not already on the line is held on it, so the sketch stays as defined as it was. A line with nothing between its ends turns into construction whole. Drag across lines to trim several. The construction line can be deleted like any other. Construction lines are left alone. Q switches back to construction. T or Escape leaves the tool.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
+    <span id="sketch-linear-pattern-hint" hidden>Click a bin, then click sketch entities or a sketch line for the direction. Equal keeps the distances between instances the same. No dimension is added until you set one. A second direction must be a sketch line perpendicular to the first. Escape leaves the tool.</span>
+  </div>
+    <input id="image-file" type="file" accept="image/*" hidden>
+    <input id="project-file" type="file" accept=".json,application/json" hidden>
+    <button type="button" id="perspective" class="text" aria-pressed="false" title="Perspective is off, so a straight-on face hides walls that face sideways">Perspective</button>
   </div>
   <div id="workspace">
-    <aside id="tree" aria-label="Design">
-      <div id="tree-head">Design</div>
-      <div id="tree-body" role="tree"></div>
-    </aside>
+    <div id="tree-dock">
+      <aside id="tree" aria-label="Design">
+        <div id="tree-head">Design</div>
+        <div id="tree-body" role="tree"></div>
+      </aside>
+      <button type="button" id="tree-toggle" aria-controls="tree" aria-expanded="true" aria-label="Hide design tree" title="Hide design tree">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M10.2 3.6 5.8 8l4.4 4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
     <div id="stage">
-  <nav id="tabs" aria-label="View">
-    <button type="button" data-tab="3d" aria-pressed="true">3D</button>
-    <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
-    <button type="button" data-tab="svg" aria-pressed="false">SVG</button>
-    <p id="hint"><span>Right drag rotates</span> · <span>Right-click a part, image, plane, or the origin for options</span> · <span>Scroll zooms</span> · <span>Wheel drag pans</span> · <span>Click a part to name it</span> · <span>Click an image to move, scale, or rotate it. Shift snaps a right angle</span> · <span>Click a plane or the origin to select it</span> · <span>Drag a box to select. Shift adds, Alt removes</span></p>
-  </nav>
   <div id="view">
     <canvas id="orientation" width="216" height="216" aria-hidden="true"></canvas>
     <div id="svg-view" hidden>
@@ -2801,7 +2908,7 @@
       <div class="field">Mirror plane
         <div id="mirror-plane">None</div>
       </div>
-      <label class="check" title="Each part becomes one part with its own mirror. Separate parts stay separate, even where they touch."><input id="mirror-unite" type="checkbox"> Unite each part with its mirror</label>
+      <label class="check" title="Merge each part with its mirror when they meet. Parts that do not meet stay separate, and separate source parts stay separate even where they touch."><input id="mirror-unite" type="checkbox"> Unite each part with its mirror</label>
       <p id="mirror-note" hidden></p>
       <div class="actions">
         <button type="button" id="mirror-cancel">Cancel</button>
@@ -2839,6 +2946,33 @@
       <div class="actions">
         <button type="button" id="linear-pattern-cancel">Cancel</button>
         <button type="submit" id="linear-pattern-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="sketch-linear-pattern-prompt" hidden role="dialog" aria-labelledby="sketch-linear-pattern-prompt-text">
+      <p id="sketch-linear-pattern-prompt-text">Linear pattern.</p>
+      <p id="sketch-linear-pattern-pick-note">Click a bin, then click sketch entities or a direction line.</p>
+      <div class="field">Entities
+        <div id="sketch-linear-pattern-entities" class="bin entities" role="group" aria-label="Entities" tabindex="0"></div>
+      </div>
+      <div class="field">Direction
+        <div id="sketch-linear-pattern-direction" class="bin direction" role="group" aria-label="Direction" tabindex="0"></div>
+      </div>
+      <label>Instance count
+        <input id="sketch-linear-pattern-count" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="2" aria-label="Instance count">
+      </label>
+      <label class="check"><input id="sketch-linear-pattern-reverse" type="checkbox"> Reverse direction</label>
+      <label class="check"><input id="sketch-linear-pattern-second" type="checkbox"> Second direction</label>
+      <div class="field" id="sketch-linear-pattern-direction2-field" hidden>Direction 2
+        <div id="sketch-linear-pattern-direction2" class="bin direction2" role="group" aria-label="Direction 2" tabindex="0"></div>
+      </div>
+      <label id="sketch-linear-pattern-count2-label" hidden>Instance count 2
+        <input id="sketch-linear-pattern-count2" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="2" aria-label="Second instance count">
+      </label>
+      <label class="check" id="sketch-linear-pattern-reverse2-label" hidden><input id="sketch-linear-pattern-reverse2" type="checkbox"> Reverse direction 2</label>
+      <p id="sketch-linear-pattern-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="sketch-linear-pattern-cancel">Cancel</button>
+        <button type="submit" id="sketch-linear-pattern-go" class="primary">OK</button>
       </div>
     </form>
     <form id="variable-prompt" hidden role="dialog" aria-labelledby="variable-prompt-text">
@@ -2883,6 +3017,7 @@
     <div id="marquee" hidden></div>
     <svg id="design-sketch" hidden aria-label="Sketch curves">
       <path class="curves"></path>
+      <path class="curves-construction"></path>
       <path class="draft"></path>
       <path class="draft-diagonal"></path>
       <path class="edge"></path>
@@ -2913,6 +3048,11 @@
     </svg>
     <div id="menu" hidden role="menu"></div>
   </div>
+  <nav id="tabs" aria-label="View">
+    <button type="button" data-tab="3d" aria-pressed="true">3D</button>
+    <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
+    <button type="button" data-tab="svg" aria-pressed="false">SVG</button>
+  </nav>
     </div>
   </div>
   <script type="module" src="viewer.js"></script>
