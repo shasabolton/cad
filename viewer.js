@@ -100,7 +100,7 @@ const sketchLinearPatternReverse2Input = document.getElementById("sketch-linear-
 const sketchLinearPatternNote = document.getElementById("sketch-linear-pattern-note");
 const sketchLinearPatternGoButton = document.getElementById("sketch-linear-pattern-go");
 const designSketch = document.getElementById("design-sketch");
-const perspectiveButton = document.getElementById("perspective");
+const toolbar = document.getElementById("toolbar");
 const exportPdfButton = document.getElementById("export-pdf");
 const pdfPrompt = document.getElementById("pdf-prompt");
 const pdfImageSelect = document.getElementById("pdf-image");
@@ -340,8 +340,32 @@ function addOrientationFace(label, background, ink, normal, up) {
   );
   mesh.position.copy(n).multiplyScalar(0.5);
   mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, u, n));
+  mesh.userData.normal = n;
+  mesh.userData.up = u;
   orientationScene.add(mesh);
+  orientationFaces.push(mesh);
 }
+
+const orientationFaces = [];
+const orientationRay = new THREE.Raycaster();
+const orientationPointer = new THREE.Vector2();
+
+function lookAtOrientationFace(face) {
+  const distance = camera.position.distanceTo(target);
+  camera.up.copy(face.userData.up);
+  placeCamera(face.userData.normal.clone().multiplyScalar(distance));
+}
+
+orientationCanvas.addEventListener("click", (event) => {
+  const rect = orientationCanvas.getBoundingClientRect();
+  orientationPointer.set(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  orientationRay.setFromCamera(orientationPointer, orientationCamera);
+  const hit = orientationRay.intersectObjects(orientationFaces, false)[0];
+  if (hit) lookAtOrientationFace(hit.object);
+});
 
 addOrientationFace("Right", "#e07a6a", "#2a1210", new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
 addOrientationFace("Left", "#7a3e36", "#f8ebe8", new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1));
@@ -9505,7 +9529,10 @@ if (constructionMoreButton) {
     }
     closeMenu();
     paintSplineTool();
-    if (constructionMenu) constructionMenu.hidden = false;
+    if (constructionMenu) {
+      constructionMenu.hidden = false;
+      placeToolMenu(constructionMenu, constructionMoreButton);
+    }
     constructionMoreButton.setAttribute("aria-expanded", "true");
   });
 }
@@ -9553,6 +9580,7 @@ function openSplineMenu() {
   closeMenu();
   paintSplineTool();
   splineMenu.hidden = false;
+  placeToolMenu(splineMenu, splineMoreButton);
   if (splineMoreButton) splineMoreButton.setAttribute("aria-expanded", "true");
 }
 
@@ -9596,6 +9624,7 @@ function openRectMenu() {
   closeMenu();
   paintSplineTool();
   rectMenu.hidden = false;
+  placeToolMenu(rectMenu, rectMoreButton);
   if (rectMoreButton) rectMoreButton.setAttribute("aria-expanded", "true");
 }
 
@@ -13759,6 +13788,7 @@ function openConstraintMenu() {
   closeMenu();
   paintSplineTool();
   constraintMenuEl.hidden = false;
+  placeToolMenu(constraintMenuEl, constraintMoreButton);
   if (constraintMoreButton) constraintMoreButton.setAttribute("aria-expanded", "true");
 }
 
@@ -18626,13 +18656,9 @@ if (sketchDropExternal) {
   });
 }
 
-perspectiveButton.addEventListener("click", () => {
+function togglePerspective() {
   perspectiveOn = !perspectiveOn;
-  perspectiveButton.setAttribute("aria-pressed", String(perspectiveOn));
-  perspectiveButton.title = perspectiveOn
-    ? "Perspective is on"
-    : "Perspective is off, so a straight-on face hides walls that face sideways";
-});
+}
 
 imageButton.addEventListener("click", () => {
   closeMenu();
@@ -19088,6 +19114,33 @@ function menuItem(label, action, className, shortcut) {
     action();
   });
   return button;
+}
+
+function menuCheckItem(label, checked, action, title) {
+  const button = menuItem(label, action);
+  button.setAttribute("role", "menuitemcheckbox");
+  button.setAttribute("aria-checked", String(checked));
+  if (title) button.title = title;
+  if (checked) {
+    const mark = document.createElement("span");
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = "✓";
+    button.append(mark);
+  }
+  return button;
+}
+
+function placeToolMenu(menuEl, anchor) {
+  if (!menuEl || !anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  menuEl.style.left = `${rect.left}px`;
+  menuEl.style.top = `${rect.bottom + 4}px`;
+  const pad = 8;
+  const box = menuEl.getBoundingClientRect();
+  const maxLeft = Math.max(pad, window.innerWidth - box.width - pad);
+  const maxTop = Math.max(pad, window.innerHeight - box.height - pad);
+  menuEl.style.left = `${Math.min(Math.max(pad, rect.left), maxLeft)}px`;
+  menuEl.style.top = `${Math.min(Math.max(pad, rect.bottom + 4), maxTop)}px`;
 }
 
 function placeMenu(x, y) {
@@ -20257,7 +20310,7 @@ function onViewPointerDown(event) {
       moved: false,
       capture: event.currentTarget,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    holdPointer(event.currentTarget, event.pointerId);
     return;
   }
   if (event.button !== 0) return;
@@ -20372,6 +20425,10 @@ function onViewWheel(event) {
   let delta = event.deltaY;
   if (event.deltaMode === 1) delta *= 16;
   else if (event.deltaMode === 2) delta *= window.innerHeight;
+  zoomView(delta);
+}
+
+function zoomView(delta) {
   zoomBy(delta);
   if (edgeStroke) layoutDesignSketch();
   else if (edgeTool && edgeHover) updateEdgeCursor(edgeHover);
@@ -20530,6 +20587,8 @@ view.addEventListener("pointercancel", (event) => {
   endDrag(event);
 });
 view.addEventListener("wheel", onViewWheel, { passive: false });
+orientationCanvas.addEventListener("wheel", onViewWheel, { passive: false });
+orientationCanvas.addEventListener("contextmenu", (event) => event.preventDefault());
 view.addEventListener("dblclick", (event) => {
   if (event.button !== 0 || mode === "svg" || placeState !== "idle" || sketchPlanePick) return;
   if (splineTool || rectangleTool || edgeTool || pointTool || lineTool || circleTool || arcTool || trimTool) return;
@@ -20582,6 +20641,192 @@ sketchOverlay.addEventListener("pointercancel", (event) => {
   endDrag(event);
 });
 sketchOverlay.addEventListener("wheel", onViewWheel, { passive: false });
+
+// Touch on the 3D view stands in for the mouse. One finger taps like a left
+// click and drags like the right button (rotate), or like the left button once
+// something is selected or a sketch tool is armed. Two fingers drag like the
+// middle button (pan), pinch like the wheel (zoom), and tap like a right click.
+// Taps are replayed as pointer events on the touched element after the finger
+// lifts, so every mouse click path runs unchanged. The replay must happen while
+// the real pointer is still active, or setPointerCapture throws.
+const TOUCH_SLOP = 8;
+const touchPoints = new Map();
+let touchGesture = null;
+let touchReplaying = false;
+
+function touchTargetsView(target) {
+  if (mode === "svg" || !target) return false;
+  return target === view || sketchOverlay.contains(target) || !!(designSketch && designSketch.contains(target));
+}
+
+function touchDragsLikeLeft() {
+  if (placeState !== "idle") return true;
+  if (extrudeSession || planeSession || booleanSession || mirrorSession || linearPatternSession) return marqueeAllowed();
+  if (sketchEditActive()) {
+    if (splineTool || pointTool || lineTool || circleTool || arcTool || rectangleTool || edgeTool || trimTool) return true;
+    return !!(pointSelection.length || lineSelection.length || arcSelection.length || splineSelection.length
+      || splineCurveSelection.length || sketchOriginSelected || relationSelection || selectedImage || selectedTopology);
+  }
+  if (editingKey) return sketchNodeSelection.length > 0;
+  return !!(objectSelection.length || selectedTopology || selectedImage);
+}
+
+function touchReplayTarget(point) {
+  if (point.target && point.target.isConnected) return point.target;
+  const under = document.elementFromPoint(point.x0, point.y0);
+  return touchTargetsView(under) ? under : view;
+}
+
+function replayTouch(type, target, x, y, pointerId, button) {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    view: window,
+    clientX: x,
+    clientY: y,
+    button: type === "pointermove" ? -1 : button,
+    buttons: type === "pointerdown" ? (button === 2 ? 2 : 1) : 0,
+    pointerId,
+    pointerType: "touch",
+    isPrimary: true,
+  };
+  touchReplaying = true;
+  try {
+    target.dispatchEvent(type === "contextmenu" ? new MouseEvent(type, init) : new PointerEvent(type, init));
+  } finally {
+    touchReplaying = false;
+  }
+}
+
+function touchPairSpan(gesture) {
+  const a = touchPoints.get(gesture.pair[0]);
+  const b = touchPoints.get(gesture.pair[1]);
+  return {
+    x: (a.x + b.x) / 2,
+    y: (a.y + b.y) / 2,
+    span: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+  };
+}
+
+function beginTouchPair(gesture, secondId) {
+  if (gesture.kind === "left") {
+    const first = touchPoints.get(gesture.pair[0]);
+    replayTouch("pointercancel", touchReplayTarget(first), first.x, first.y, gesture.pair[0], 0);
+    press = null;
+  }
+  gesture.kind = "two";
+  gesture.pair = [gesture.pair[0], secondId];
+  gesture.moved = false;
+  Object.assign(gesture, touchPairSpan(gesture));
+  gesture.reach = camera.position.distanceTo(target);
+}
+
+// Zoom is measured from the pinch start rather than summed per event, so the
+// distance clamp in placeCamera cannot make it drift.
+function moveTouchPair(gesture) {
+  const now = touchPairSpan(gesture);
+  if (!gesture.moved) {
+    const strayed = gesture.pair.some((id) => {
+      const point = touchPoints.get(id);
+      return Math.hypot(point.x - point.x0, point.y - point.y0) > TOUCH_SLOP;
+    });
+    if (!strayed) return;
+    gesture.moved = true;
+  }
+  panBy(now.x - gesture.x, now.y - gesture.y);
+  gesture.x = now.x;
+  gesture.y = now.y;
+  const wanted = (gesture.reach * gesture.span) / now.span;
+  const distance = Math.max(camera.position.distanceTo(target), 1e-6);
+  zoomView(Math.log(wanted / distance) / Math.log(1.0015));
+}
+
+function onTouchPointer(event) {
+  if (touchReplaying || event.pointerType !== "touch") return;
+  const id = event.pointerId;
+  if (event.type === "pointerdown") {
+    if (!touchTargetsView(event.target)) return;
+    touchPoints.set(id, { x: event.clientX, y: event.clientY, x0: event.clientX, y0: event.clientY, target: event.target });
+    const gesture = touchGesture;
+    if (!gesture) {
+      closeMenu();
+      if (touchDragsLikeLeft()) {
+        touchGesture = { kind: "left", pair: [id] };
+        replayTouch("pointermove", event.target, event.clientX, event.clientY, id, -1);
+        return;
+      }
+      touchGesture = { kind: "pending", pair: [id] };
+    } else if (gesture.pair.length === 1 && gesture.kind !== "done") beginTouchPair(gesture, id);
+    else gesture.crowded = true;
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  const point = touchPoints.get(id);
+  const gesture = touchGesture;
+  if (!point || !gesture) return;
+  const passThrough = gesture.kind === "left" && gesture.pair[0] === id;
+  if (event.type === "pointermove") {
+    const dx = event.clientX - point.x;
+    const dy = event.clientY - point.y;
+    if (gesture.kind === "pending" && Math.hypot(event.clientX - point.x0, event.clientY - point.y0) > TOUCH_SLOP) {
+      gesture.kind = "rotate";
+    }
+    if (gesture.kind === "pending") {
+      event.stopPropagation();
+      return;
+    }
+    point.x = event.clientX;
+    point.y = event.clientY;
+    if (passThrough) return;
+    event.stopPropagation();
+    if (gesture.kind === "rotate") rotateBy(dx, dy);
+    else if (gesture.kind === "two" && gesture.pair.includes(id)) moveTouchPair(gesture);
+    return;
+  }
+  touchPoints.delete(id);
+  if (!touchPoints.size) touchGesture = null;
+  if (passThrough) {
+    gesture.kind = "done";
+    return;
+  }
+  event.stopPropagation();
+  if (event.type !== "pointerup") {
+    gesture.kind = "done";
+    return;
+  }
+  if (gesture.kind === "pending") {
+    gesture.kind = "done";
+    const element = touchReplayTarget(point);
+    replayTouch("pointermove", element, point.x0, point.y0, id, -1);
+    replayTouch("pointerdown", element, point.x0, point.y0, id, 0);
+    replayTouch("pointerup", element, event.clientX, event.clientY, id, 0);
+    return;
+  }
+  if (gesture.kind === "two" && gesture.pair.includes(id)) {
+    const tapped = !gesture.moved && !gesture.crowded;
+    gesture.kind = "done";
+    if (!tapped) return;
+    const first = id === gesture.pair[0] ? point : touchPoints.get(gesture.pair[0]);
+    const element = touchReplayTarget(first);
+    replayTouch("pointermove", element, first.x0, first.y0, id, -1);
+    replayTouch("pointerdown", element, first.x0, first.y0, id, 2);
+    replayTouch("pointerup", element, first.x0, first.y0, id, 2);
+    replayTouch("contextmenu", element, first.x0, first.y0, id, 2);
+  }
+}
+
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+  viewport.addEventListener(type, onTouchPointer, true);
+}
+// A long press would open the native menu; two-finger tap is the right click.
+viewport.addEventListener("contextmenu", (event) => {
+  if (touchReplaying || (!touchPoints.size && event.pointerType !== "touch")) return;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+
 function onSplineShift(event) {
   if (event.key !== "Shift") return;
   if (splineHover && splineTool) {
@@ -23525,6 +23770,14 @@ function openFileMenu() {
     menuItem("Save as to GitHub", () => { saveGithubProjectAs(); }),
     ...(getGithubToken() ? [menuItem("Sign out of GitHub", () => { clearGithubToken(); })] : []),
     document.createElement("hr"),
+    menuCheckItem(
+      "Perspective",
+      perspectiveOn,
+      () => { togglePerspective(); },
+      perspectiveOn
+        ? "Perspective is on"
+        : "Perspective is off, so a straight-on face hides walls that face sideways"
+    ),
     menuItem(themeName() === "dark" ? "Light mode" : "Dark mode", () => { toggleTheme(); })
   );
   const rect = fileMenuButton.getBoundingClientRect();
@@ -23536,6 +23789,21 @@ fileMenuButton.addEventListener("click", () => {
   if (fileMenuButton.getAttribute("aria-expanded") === "true") closeMenu();
   else openFileMenu();
 });
+
+if (toolbar) {
+  toolbar.addEventListener("scroll", () => {
+    closeSplineMenu();
+    closeRectMenu();
+    closeConstructionMenu();
+    closeConstraintMenu();
+  });
+  toolbar.addEventListener("wheel", (event) => {
+    if (toolbar.scrollWidth <= toolbar.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    toolbar.scrollLeft += event.deltaY;
+  }, { passive: false });
+}
 
 if (undoButton) undoButton.addEventListener("click", () => undoHistory());
 if (redoButton) redoButton.addEventListener("click", () => redoHistory());

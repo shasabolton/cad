@@ -76,12 +76,15 @@
     #toolbar {
       flex: none;
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       gap: 4px;
       box-sizing: border-box;
       min-height: 36px;
       padding: 4px 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: thin;
       background: var(--bg-bar);
       border-bottom: 1px solid var(--border);
     }
@@ -102,9 +105,6 @@
       width: auto;
       padding: 0 10px;
       font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
-    }
-    #perspective {
-      margin-left: auto;
     }
     #toolbar .sep {
       width: 1px;
@@ -279,9 +279,7 @@
     #rect-menu,
     #construction-menu,
     #constraint-menu {
-      position: absolute;
-      top: calc(100% + 4px);
-      left: 0;
+      position: fixed;
       z-index: 6;
       min-width: 13.5rem;
       margin: 0;
@@ -419,7 +417,7 @@
       left: auto;
       width: 108px;
       height: 108px;
-      pointer-events: none;
+      cursor: pointer;
     }
     #view.svg-mode #orientation {
       visibility: hidden;
@@ -2756,7 +2754,6 @@
   </div>
     <input id="image-file" type="file" accept="image/*" hidden>
     <input id="project-file" type="file" accept=".json,application/json" hidden>
-    <button type="button" id="perspective" class="text" aria-pressed="false" title="Perspective is off, so a straight-on face hides walls that face sideways">Perspective</button>
   </div>
   <div id="workspace">
     <div id="tree-dock">
