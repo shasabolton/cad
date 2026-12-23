@@ -205,6 +205,7 @@
     #edge-hint,
     #image-hint,
     #rect-hint,
+    #constraint-hint,
     #trim-hint {
       flex: 1;
       min-width: 0;
@@ -221,36 +222,49 @@
     #edge-hint[hidden],
     #image-hint[hidden],
     #rect-hint[hidden],
+    #constraint-hint[hidden],
     #trim-hint[hidden],
     #edge-fit[hidden] {
       display: none;
     }
+    #spline-tool-wrap,
     #rect-tool-wrap,
-    #construction-tool-wrap {
+    #construction-tool-wrap,
+    #constraint-tool-wrap {
       position: relative;
       display: flex;
       align-items: center;
       flex: none;
     }
+    #sketch-toolbar #spline-tool-more,
     #sketch-toolbar #rect-tool-more,
-    #sketch-toolbar #construction-tool-more {
+    #sketch-toolbar #construction-tool-more,
+    #sketch-toolbar #constraint-tool-more {
       width: 16px;
       margin-left: -2px;
       border-radius: 0 7px 7px 0;
     }
+    #sketch-toolbar #spline-tool,
     #sketch-toolbar #rect-tool,
-    #sketch-toolbar #construction-tool {
+    #sketch-toolbar #construction-tool,
+    #sketch-toolbar #constraint-tool {
       border-radius: 7px 0 0 7px;
     }
+    #sketch-toolbar #spline-tool-more[aria-expanded="true"],
+    #sketch-toolbar #spline-tool[aria-pressed="true"] + #spline-tool-more,
     #sketch-toolbar #rect-tool-more[aria-expanded="true"],
     #sketch-toolbar #rect-tool[aria-pressed="true"] + #rect-tool-more,
     #sketch-toolbar #construction-tool-more[aria-expanded="true"],
-    #sketch-toolbar #construction-tool[aria-pressed="true"] + #construction-tool-more {
+    #sketch-toolbar #construction-tool[aria-pressed="true"] + #construction-tool-more,
+    #sketch-toolbar #constraint-tool-more[aria-expanded="true"],
+    #sketch-toolbar #constraint-tool[aria-pressed="true"] + #constraint-tool-more {
       background: var(--bg-hover);
       color: var(--ink);
     }
+    #spline-menu,
     #rect-menu,
-    #construction-menu {
+    #construction-menu,
+    #constraint-menu {
       position: absolute;
       top: calc(100% + 4px);
       left: 0;
@@ -263,12 +277,16 @@
       border-radius: 10px;
       box-shadow: 0 12px 32px var(--shadow);
     }
+    #spline-menu[hidden],
     #rect-menu[hidden],
-    #construction-menu[hidden] {
+    #construction-menu[hidden],
+    #constraint-menu[hidden] {
       display: none;
     }
+    #sketch-toolbar #spline-menu button,
     #sketch-toolbar #rect-menu button,
-    #sketch-toolbar #construction-menu button {
+    #sketch-toolbar #construction-menu button,
+    #sketch-toolbar #constraint-menu button {
       display: flex;
       align-items: center;
       justify-content: flex-start;
@@ -283,21 +301,35 @@
       text-align: left;
       white-space: nowrap;
     }
+    #sketch-toolbar #spline-menu button[aria-checked="true"],
     #sketch-toolbar #rect-menu button[aria-checked="true"],
-    #sketch-toolbar #construction-menu button[aria-checked="true"] {
+    #sketch-toolbar #construction-menu button[aria-checked="true"],
+    #sketch-toolbar #constraint-menu button[aria-checked="true"] {
       background: var(--bg-hover);
     }
     #rect-menu kbd,
-    #construction-menu kbd {
+    #construction-menu kbd,
+    #constraint-menu kbd {
       margin-left: auto;
       color: var(--ink-muted);
       font: 12px/1 "Segoe UI", system-ui, sans-serif;
     }
+    #spline-menu svg,
     #rect-menu svg,
     #construction-menu svg {
       flex: none;
       width: 18px;
       height: 18px;
+    }
+    #sketch-toolbar #constraint-tool.has-mode {
+      display: flex;
+      gap: 6px;
+      width: auto;
+      padding: 0 8px;
+      font: 12px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #constraint-tool-label[hidden] {
+      display: none;
     }
     #edge-fit {
       display: flex;
@@ -420,6 +452,7 @@
       top: 12px;
       left: 12px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
       max-width: calc(100% - 140px);
@@ -439,13 +472,57 @@
     #view:has(#sketch-confirm:not([hidden])) #status {
       top: 52px;
     }
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]))) #status {
+      top: 84px;
+    }
+    #view:has(#sketch-confirm:not([hidden])) #place-prompt {
+      top: 52px;
+    }
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]))) #place-prompt {
+      top: 84px;
+    }
     #sketch-confirm-name {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    #sketch-confirm button {
+    #sketch-confirm-plane {
+      appearance: none;
+      display: block;
+      flex: none;
+      max-width: 12rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      width: auto;
+      height: 28px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-muted);
+      font: 600 12px/28px "Segoe UI", system-ui, sans-serif;
+      cursor: pointer;
+    }
+    #sketch-confirm-plane[aria-pressed="true"] {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #sketch-drop-external-label {
+      flex: 1 0 100%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 6px 4px 0;
+      color: var(--ink-muted);
+      font: 500 12px/1.3 "Segoe UI", system-ui, sans-serif;
+      cursor: pointer;
+    }
+    #sketch-drop-external-label[hidden] {
+      display: none;
+    }
+    #sketch-confirm button:not(#sketch-confirm-plane) {
       appearance: none;
       display: grid;
       place-items: center;
@@ -806,7 +883,8 @@
     #extrude-prompt p {
       margin: 0;
     }
-    #extrude-prompt label {
+    #extrude-prompt label,
+    #extrude-prompt .field {
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -996,7 +1074,8 @@
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
     }
     #boolean-prompt,
-    #mirror-prompt {
+    #mirror-prompt,
+    #linear-pattern-prompt {
       position: absolute;
       z-index: 6;
       top: 14px;
@@ -1019,17 +1098,22 @@
     #boolean-prompt[hidden],
     #boolean-prompt [hidden],
     #mirror-prompt[hidden],
-    #mirror-prompt [hidden] {
+    #mirror-prompt [hidden],
+    #linear-pattern-prompt[hidden],
+    #linear-pattern-prompt [hidden] {
       display: none;
     }
     #boolean-prompt p,
-    #mirror-prompt p {
+    #mirror-prompt p,
+    #linear-pattern-prompt p {
       margin: 0;
     }
     #boolean-prompt label,
     #boolean-prompt .field,
     #mirror-prompt label,
-    #mirror-prompt .field {
+    #mirror-prompt .field,
+    #linear-pattern-prompt label,
+    #linear-pattern-prompt .field {
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -1037,7 +1121,8 @@
       font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
     }
     #boolean-prompt label.check,
-    #mirror-prompt label.check {
+    #mirror-prompt label.check,
+    #linear-pattern-prompt label.check {
       flex-direction: row;
       align-items: center;
       gap: 8px;
@@ -1056,25 +1141,43 @@
     #boolean-prompt input:focus-visible,
     #boolean-prompt button:focus-visible,
     #mirror-prompt input:focus-visible,
-    #mirror-prompt button:focus-visible {
+    #mirror-prompt button:focus-visible,
+    #linear-pattern-prompt input:focus-visible,
+    #linear-pattern-prompt button:focus-visible {
       outline: 2px solid var(--ink);
       outline-offset: 1px;
     }
-    #mirror-prompt .picks {
+    #mirror-prompt .picks,
+    #linear-pattern-prompt .picks {
       display: flex;
       gap: 8px;
     }
-    #mirror-prompt .picks button {
+    #mirror-prompt .picks button,
+    #linear-pattern-prompt .picks button {
       flex: 1;
     }
-    #mirror-prompt .picks button[aria-pressed="true"] {
+    #mirror-prompt .picks button[aria-pressed="true"],
+    #linear-pattern-prompt .picks button[aria-pressed="true"] {
       background: var(--bg-select);
       color: var(--ink);
     }
-    #boolean-prompt .field[hidden] {
+    #linear-pattern-prompt input[type="text"] {
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1 "Segoe UI", system-ui, sans-serif;
+    }
+    #boolean-prompt .field[hidden],
+    #linear-pattern-prompt .field[hidden],
+    #linear-pattern-prompt label[hidden] {
       display: none;
     }
-    #boolean-prompt .bin {
+    #boolean-prompt .bin,
+    #extrude-prompt .bin,
+    #linear-pattern-prompt .bin {
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -1087,25 +1190,43 @@
       color: var(--ink);
       cursor: pointer;
     }
-    #boolean-prompt .bin:focus-visible {
+    #linear-pattern-prompt .bin.direction,
+    #linear-pattern-prompt .bin.direction2 {
+      height: 2.6rem;
+    }
+    #boolean-prompt .bin:focus-visible,
+    #extrude-prompt .bin:focus-visible,
+    #linear-pattern-prompt .bin:focus-visible {
       outline: none;
     }
-    #boolean-prompt .bin.tools.active {
+    #boolean-prompt .bin.tools.active,
+    #linear-pattern-prompt .bin.entities.active {
       border-color: #4da3ff;
       box-shadow: 0 0 0 1px #4da3ff;
       background: var(--bg-select-blue);
     }
-    #boolean-prompt .bin.targets.active {
+    #boolean-prompt .bin.targets.active,
+    #extrude-prompt .bin.targets.active,
+    #linear-pattern-prompt .bin.direction.active {
       border-color: #ff4d2e;
       box-shadow: 0 0 0 1px #ff4d2e;
       background: var(--bg-select);
     }
-    #boolean-prompt .bin .empty {
+    #linear-pattern-prompt .bin.direction2.active {
+      border-color: #e0b15a;
+      box-shadow: 0 0 0 1px #e0b15a;
+      background: var(--bg-select);
+    }
+    #boolean-prompt .bin .empty,
+    #extrude-prompt .bin .empty,
+    #linear-pattern-prompt .bin .empty {
       margin: auto;
       color: var(--ink-muted);
       font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
     }
-    #boolean-prompt .bin-item {
+    #boolean-prompt .bin-item,
+    #extrude-prompt .bin-item,
+    #linear-pattern-prompt .bin-item {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -1114,17 +1235,23 @@
       border-radius: 5px;
       font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
     }
-    #boolean-prompt .bin-item:hover {
+    #boolean-prompt .bin-item:hover,
+    #extrude-prompt .bin-item:hover,
+    #linear-pattern-prompt .bin-item:hover {
       background: var(--bg-hover);
     }
-    #boolean-prompt .bin-item span {
+    #boolean-prompt .bin-item span,
+    #extrude-prompt .bin-item span,
+    #linear-pattern-prompt .bin-item span {
       flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    #boolean-prompt .bin-item button {
+    #boolean-prompt .bin-item button,
+    #extrude-prompt .bin-item button,
+    #linear-pattern-prompt .bin-item button {
       width: 22px;
       height: 22px;
       padding: 0;
@@ -1133,7 +1260,11 @@
       font: 16px/1 "Segoe UI", system-ui, sans-serif;
     }
     #boolean-prompt .bin-item button:hover,
-    #boolean-prompt .bin-item button:focus-visible {
+    #boolean-prompt .bin-item button:focus-visible,
+    #extrude-prompt .bin-item button:hover,
+    #extrude-prompt .bin-item button:focus-visible,
+    #linear-pattern-prompt .bin-item button:hover,
+    #linear-pattern-prompt .bin-item button:focus-visible {
       background: var(--bg-hover-strong);
       color: var(--ink);
     }
@@ -1151,13 +1282,15 @@
       font-weight: 600;
     }
     #boolean-prompt .actions,
-    #mirror-prompt .actions {
+    #mirror-prompt .actions,
+    #linear-pattern-prompt .actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
     }
     #boolean-prompt button,
-    #mirror-prompt button {
+    #mirror-prompt button,
+    #linear-pattern-prompt button {
       appearance: none;
       flex: none;
       border: 0;
@@ -1171,25 +1304,32 @@
     #boolean-prompt button:hover,
     #boolean-prompt button:focus-visible,
     #mirror-prompt button:hover,
-    #mirror-prompt button:focus-visible {
+    #mirror-prompt button:focus-visible,
+    #linear-pattern-prompt button:hover,
+    #linear-pattern-prompt button:focus-visible {
       background: var(--bg-hover-strong);
       outline: none;
     }
     #boolean-prompt button.primary,
-    #mirror-prompt button.primary {
+    #mirror-prompt button.primary,
+    #linear-pattern-prompt button.primary {
       background: #ff4d2e;
       color: var(--on-accent);
     }
     #boolean-prompt button.primary:hover,
     #boolean-prompt button.primary:focus-visible,
     #mirror-prompt button.primary:hover,
-    #mirror-prompt button.primary:focus-visible {
+    #mirror-prompt button.primary:focus-visible,
+    #linear-pattern-prompt button.primary:hover,
+    #linear-pattern-prompt button.primary:focus-visible {
       background: #ff6a50;
     }
     #boolean-prompt button:disabled,
     #boolean-prompt button:disabled:hover,
     #mirror-prompt button:disabled,
-    #mirror-prompt button:disabled:hover {
+    #mirror-prompt button:disabled:hover,
+    #linear-pattern-prompt button:disabled,
+    #linear-pattern-prompt button:disabled:hover {
       opacity: 0.4;
       cursor: default;
       background: var(--bg-hover);
@@ -1198,12 +1338,15 @@
     #boolean-prompt button.primary:disabled,
     #boolean-prompt button.primary:disabled:hover,
     #mirror-prompt button.primary:disabled,
-    #mirror-prompt button.primary:disabled:hover {
+    #mirror-prompt button.primary:disabled:hover,
+    #linear-pattern-prompt button.primary:disabled,
+    #linear-pattern-prompt button.primary:disabled:hover {
       background: #ff4d2e;
       color: var(--on-accent);
     }
     #boolean-note,
-    #mirror-note {
+    #mirror-note,
+    #linear-pattern-note {
       color: var(--status);
     }
     #mirror-plane {
@@ -1760,7 +1903,6 @@
     }
     #view.trim-tool #design-sketch .sketch-line.hit,
     #view.trim-tool #design-sketch .sketch-arc.hit,
-    #view.trim-tool #design-sketch .sketch-reference.hit,
     #view.trim-tool #design-sketch .sketch-point,
     #view.trim-tool #design-sketch .spline-node,
     #view.trim-tool #design-sketch .spline-handle {
@@ -1913,6 +2055,25 @@
       stroke: var(--ink);
       stroke-width: 3.5;
     }
+    #design-sketch .sketch-spline {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 2.5;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      pointer-events: none;
+    }
+    #design-sketch .sketch-spline.hover {
+      stroke: var(--ink);
+      stroke-width: 3.5;
+    }
+    #design-sketch .sketch-spline.selected {
+      stroke: #ffb020;
+    }
+    #view #design-sketch .sketch-spline.related {
+      stroke: #22b04b;
+      stroke-width: 3;
+    }
     #design-sketch .sketch-line.construction:not(.hit):not(.casing) {
       stroke-dasharray: 7 4;
       stroke-linecap: butt;
@@ -1920,66 +2081,6 @@
     #design-sketch .sketch-line.hit[data-dragging="true"],
     #design-sketch .sketch-arc.hit[data-dragging="true"] {
       cursor: grabbing;
-    }
-    #design-sketch .sketch-reference.dot {
-      fill: var(--ink-idle);
-    }
-    #design-sketch .sketch-reference.dot.selected {
-      stroke: #ffb020;
-      stroke-width: 2.5;
-    }
-    #design-sketch .sketch-reference.visible {
-      fill: none;
-      stroke: var(--ink-idle);
-      stroke-width: 2;
-      stroke-linecap: round;
-      pointer-events: none;
-    }
-    #design-sketch .sketch-reference.visible.snap {
-      stroke: var(--ink);
-      stroke-width: 3.5;
-    }
-    #design-sketch .sketch-reference.visible.selected {
-      stroke: #ffb020;
-      stroke-width: 2.5;
-    }
-    #design-sketch .sketch-reference.visible.construction {
-      stroke-dasharray: 7 4;
-      stroke-linecap: butt;
-    }
-    #design-sketch .sketch-reference.hit {
-      fill: transparent;
-      stroke: transparent;
-      cursor: pointer;
-    }
-    #design-sketch .sketch-reference.hit[data-ref-kind="line"],
-    #design-sketch .sketch-reference.hit[data-ref-kind="arc"],
-    #design-sketch .sketch-reference.hit[data-ref-kind="spline"] {
-      fill: none;
-      stroke: transparent;
-      stroke-width: 14;
-      pointer-events: stroke;
-    }
-    #design-sketch .sketch-reference.hit[data-ref-kind="point"] {
-      pointer-events: all;
-    }
-    #view.spline-tool #design-sketch .sketch-reference.hit,
-    #view.point-tool #design-sketch .sketch-reference.hit,
-    #view.edge-tool #design-sketch .sketch-reference.hit,
-    #view.rect-tool #design-sketch .sketch-reference.hit,
-    #view.line-tool #design-sketch .sketch-reference.hit,
-    #view.circle-tool #design-sketch .sketch-reference.hit,
-    #view.arc-tool #design-sketch .sketch-reference.hit {
-      cursor: crosshair;
-    }
-    #view.spline-tool.spline-merge #design-sketch .sketch-reference.hit,
-    #view.point-tool.point-snap #design-sketch .sketch-reference.hit,
-    #view.edge-tool.edge-snap #design-sketch .sketch-reference.hit,
-    #view.rect-tool.rect-snap #design-sketch .sketch-reference.hit,
-    #view.line-tool.line-snap #design-sketch .sketch-reference.hit,
-    #view.circle-tool.circle-snap #design-sketch .sketch-reference.hit,
-    #view.arc-tool.arc-snap #design-sketch .sketch-reference.hit {
-      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23e7e9eb' stroke='%234da3ff' stroke-width='2'/%3E%3Cpath d='M16 11.5v9M11.5 16h9' stroke='%23110e09' stroke-width='1.6'/%3E%3C/svg%3E") 16 16, crosshair;
     }
     #view.spline-tool #design-sketch .sketch-line.hit,
     #view.point-tool #design-sketch .sketch-line.hit,
@@ -2048,6 +2149,20 @@
     #design-sketch .sketch-point[data-dragging="true"] {
       cursor: grabbing;
     }
+    #design-sketch .relation-label.selected {
+      fill: #22b04b;
+      font-weight: 700;
+    }
+    #view #design-sketch .sketch-line.related:not(.hit):not(.casing),
+    #view #design-sketch .sketch-arc.related:not(.hit):not(.casing) {
+      stroke: #22b04b;
+      stroke-width: 3;
+    }
+    #view #design-sketch .sketch-point.dot.related {
+      fill: #22b04b;
+      stroke: #22b04b;
+      stroke-width: 2.5;
+    }
 
     html[data-theme="dark"] #view.spline-tool.spline-merge canvas,
     html[data-theme="dark"] #view.spline-tool.spline-merge .spline-node,
@@ -2070,13 +2185,6 @@
     html[data-theme="dark"] #view.arc-tool.arc-snap canvas,
     html[data-theme="dark"] #view.arc-tool.arc-snap .spline-node,
     html[data-theme="dark"] #view.arc-tool.arc-snap .sketch-point,
-    html[data-theme="dark"] #view.spline-tool.spline-merge #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.point-tool.point-snap #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.edge-tool.edge-snap #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.rect-tool.rect-snap #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.line-tool.line-snap #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.circle-tool.circle-snap #design-sketch .sketch-reference.hit,
-    html[data-theme="dark"] #view.arc-tool.arc-snap #design-sketch .sketch-reference.hit,
     html[data-theme="dark"] #view.spline-tool.spline-merge #design-sketch .sketch-line.hit,
     html[data-theme="dark"] #view.point-tool.point-snap #design-sketch .sketch-line.hit,
     html[data-theme="dark"] #view.edge-tool.edge-snap #design-sketch .sketch-line.hit,
@@ -2322,6 +2430,13 @@
         <path d="M10 4.2l3.8 7.6H10z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
       </svg>
     </button>
+    <button type="button" id="linear-pattern-tool" aria-label="Linear pattern" title="Linear pattern. Copy parts along a direction, with an optional second direction" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.6" y="5.2" width="3.4" height="5.6" rx="0.6" fill="currentColor"/>
+        <rect x="6.3" y="5.2" width="3.4" height="5.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        <rect x="11" y="5.2" width="3.4" height="5.6" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+      </svg>
+    </button>
     <button type="button" id="variable-tool" aria-label="Variable" title="Variable. It shows in the tree. Type $.name in a dimension to use it">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path d="M8 2.1v11.8M11.1 4.7c-.5-.9-1.5-1.4-2.9-1.4-1.7 0-2.9.8-2.9 2.1 0 1.4 1.1 2 2.9 2.5 1.9.5 3.1 1.1 3.1 2.6 0 1.4-1.3 2.3-3.2 2.3-1.5 0-2.6-.6-3.2-1.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
@@ -2405,14 +2520,53 @@
         <circle cx="12.8" cy="11.2" r="1.15" fill="currentColor"/>
       </svg>
     </button>
-    <button type="button" id="spline-tool" aria-pressed="false" aria-label="Spline" title="Spline">
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M1.8 11.2C3.6 11.2 4.5 4.6 8 4.6s4.1 6.6 6.2 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-        <circle cx="1.8" cy="11.2" r="1.15" fill="currentColor"/>
-        <circle cx="8" cy="4.6" r="1.15" fill="currentColor"/>
-        <circle cx="14.2" cy="11.2" r="1.15" fill="currentColor"/>
-      </svg>
-    </button>
+    <div id="spline-tool-wrap">
+      <button type="button" id="spline-tool" aria-pressed="false" aria-label="Spline" title="Spline">
+        <svg class="spline-icon-knots" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M1.8 11.2C3.6 11.2 4.5 4.6 8 4.6s4.1 6.6 6.2 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="1.8" cy="11.2" r="1.15" fill="currentColor"/>
+          <circle cx="8" cy="4.6" r="1.15" fill="currentColor"/>
+          <circle cx="14.2" cy="11.2" r="1.15" fill="currentColor"/>
+        </svg>
+        <svg class="spline-icon-ends" viewBox="0 0 16 16" aria-hidden="true" hidden>
+          <path d="M2.2 11.4C4.4 11.4 5.2 4.8 8.2 4.8s3.6 6.6 5.6 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M2.2 11.4 4.6 8.6M13.8 11.4 11.2 8.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+          <circle cx="2.2" cy="11.4" r="1.15" fill="currentColor"/>
+          <circle cx="8.2" cy="4.8" r="1.15" fill="currentColor"/>
+          <circle cx="13.8" cy="11.4" r="1.15" fill="currentColor"/>
+          <circle cx="4.6" cy="8.6" r="0.95" fill="currentColor"/>
+          <circle cx="11.2" cy="8.8" r="0.95" fill="currentColor"/>
+        </svg>
+      </button>
+      <button type="button" id="spline-tool-more" aria-haspopup="menu" aria-expanded="false" aria-controls="spline-menu" aria-label="Spline tools" title="Spline tools">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.4 6.3 8 10.1l3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div id="spline-menu" hidden role="menu" aria-label="Spline tools">
+        <button type="button" role="menuitemradio" data-spline-mode="knots" aria-checked="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1.8 11.2C3.6 11.2 4.5 4.6 8 4.6s4.1 6.6 6.2 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            <circle cx="1.8" cy="11.2" r="1.15" fill="currentColor"/>
+            <circle cx="8" cy="4.6" r="1.15" fill="currentColor"/>
+            <circle cx="14.2" cy="11.2" r="1.15" fill="currentColor"/>
+          </svg>
+          Spline
+        </button>
+        <button type="button" role="menuitemradio" data-spline-mode="ends" aria-checked="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.2 11.4C4.4 11.4 5.2 4.8 8.2 4.8s3.6 6.6 5.6 6.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            <path d="M2.2 11.4 4.6 8.6M13.8 11.4 11.2 8.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            <circle cx="2.2" cy="11.4" r="1.15" fill="currentColor"/>
+            <circle cx="8.2" cy="4.8" r="1.15" fill="currentColor"/>
+            <circle cx="13.8" cy="11.4" r="1.15" fill="currentColor"/>
+            <circle cx="4.6" cy="8.6" r="0.95" fill="currentColor"/>
+            <circle cx="11.2" cy="8.8" r="0.95" fill="currentColor"/>
+          </svg>
+          Spline, end handles
+        </button>
+      </div>
+    </div>
     <div id="rect-tool-wrap">
       <button type="button" id="rect-tool" aria-pressed="false" aria-label="Rectangle" title="Rectangle: centre and corner (R)">
         <svg class="rect-icon-center" viewBox="0 0 16 16" aria-hidden="true">
@@ -2452,6 +2606,23 @@
         </button>
       </div>
     </div>
+    <span class="sep" aria-hidden="true"></span>
+    <div id="constraint-tool-wrap">
+      <button type="button" id="constraint-tool" aria-pressed="false" aria-label="Constraint" title="Constraint. Pick one from the list, then select sketch elements to apply it">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.4 13.6V2.4M2.4 13.6h11.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M2.4 9.6h3.4v4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+          <circle cx="11.4" cy="4.6" r="1.6" fill="currentColor"/>
+        </svg>
+        <span id="constraint-tool-label" hidden></span>
+      </button>
+      <button type="button" id="constraint-tool-more" aria-haspopup="menu" aria-expanded="false" aria-controls="constraint-menu" aria-label="Constraints" title="Constraints">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4.4 6.3 8 10.1l3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div id="constraint-menu" hidden role="menu" aria-label="Constraints"></div>
+    </div>
     <button type="button" id="image-tool" aria-pressed="false" aria-label="Image" title="Image. Places a picture on this sketch">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -2470,12 +2641,13 @@
       <input id="edge-fit-mm" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       mm
     </label>
-    <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, collinear, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
-    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.</span>
-    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. That projection can be selected. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
+    <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
+    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, collinear, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
+    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
+    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.</span>
+    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
+    <span id="constraint-hint" hidden></span>
     <span id="trim-hint" hidden>Click a line to turn the part between its two nearest points into a construction line. The points are the line's ends, any sketch point that lies on it, and any place another line, arc or circle crosses it. A crossing gets a new point held on both curves. The solid ends on either side become their own lines and keep every relation, and a split point that was not already on the line is held on it, so the sketch stays as defined as it was. A line with nothing between its ends turns into construction whole. Drag across lines to trim several. The construction line can be deleted like any other. Construction lines are left alone. Q switches back to construction. T or Escape leaves the tool.</span>
     <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
     <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
@@ -2503,6 +2675,7 @@
     </div>
     <div id="sketch-confirm" hidden>
       <span id="sketch-confirm-name"></span>
+      <button type="button" id="sketch-confirm-plane" aria-pressed="false" title="Change sketch plane">Plane</button>
       <button type="button" id="sketch-save" aria-label="Keep sketch" title="Keep sketch">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M3.2 8.3 6.5 11.6 12.8 4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -2513,6 +2686,10 @@
           <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
         </svg>
       </button>
+      <label id="sketch-drop-external-label" hidden>
+        <input id="sketch-drop-external" type="checkbox">
+        Remove external relations
+      </label>
     </div>
     <p id="status"></p>
     <p id="nameplate" hidden></p>
@@ -2530,6 +2707,10 @@
           <option value="intersect">Intersect</option>
         </select>
       </label>
+      <label class="check" id="extrude-merge-all-label" hidden><input id="extrude-merge-all" type="checkbox" checked> Merge with all</label>
+      <div class="field" id="extrude-scope-field" hidden>Merge scope
+        <div id="extrude-scope" class="bin targets" role="group" aria-label="Merge scope" tabindex="0"></div>
+      </div>
       <label id="extrude-start-offset-label">Starting offset
         <input id="extrude-start-offset" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="0" aria-label="Starting offset in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       </label>
@@ -2627,6 +2808,39 @@
         <button type="submit" id="mirror-go" class="primary">OK</button>
       </div>
     </form>
+    <form id="linear-pattern-prompt" hidden role="dialog" aria-labelledby="linear-pattern-prompt-text">
+      <p id="linear-pattern-prompt-text">Linear pattern.</p>
+      <p id="linear-pattern-pick-note">Click a bin, then click parts or a direction.</p>
+      <div class="field">Entities
+        <div id="linear-pattern-parts" class="bin entities" role="group" aria-label="Entities" tabindex="0"></div>
+      </div>
+      <div class="field">Direction
+        <div id="linear-pattern-direction" class="bin direction" role="group" aria-label="Direction" tabindex="0"></div>
+      </div>
+      <label>Distance
+        <input id="linear-pattern-distance" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="10" aria-label="Distance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
+      </label>
+      <label>Instance count
+        <input id="linear-pattern-count" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="2" aria-label="Instance count" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
+      </label>
+      <label class="check"><input id="linear-pattern-reverse" type="checkbox"> Reverse direction</label>
+      <label class="check"><input id="linear-pattern-second" type="checkbox"> Second direction</label>
+      <div class="field" id="linear-pattern-direction2-field" hidden>Direction 2
+        <div id="linear-pattern-direction2" class="bin direction2" role="group" aria-label="Direction 2" tabindex="0"></div>
+      </div>
+      <label id="linear-pattern-distance2-label" hidden>Distance 2
+        <input id="linear-pattern-distance2" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="10" aria-label="Second distance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
+      </label>
+      <label id="linear-pattern-count2-label" hidden>Instance count 2
+        <input id="linear-pattern-count2" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="2" aria-label="Second instance count" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
+      </label>
+      <label class="check" id="linear-pattern-reverse2-label" hidden><input id="linear-pattern-reverse2" type="checkbox"> Reverse direction 2</label>
+      <p id="linear-pattern-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="linear-pattern-cancel">Cancel</button>
+        <button type="submit" id="linear-pattern-go" class="primary">OK</button>
+      </div>
+    </form>
     <form id="variable-prompt" hidden role="dialog" aria-labelledby="variable-prompt-text">
       <p id="variable-prompt-text">Variable</p>
       <div id="variable-assign">
@@ -2672,7 +2886,7 @@
       <path class="draft"></path>
       <path class="draft-diagonal"></path>
       <path class="edge"></path>
-      <g class="sketch-references"></g>
+      <g class="sketch-splines"></g>
       <g class="sketch-lines"></g>
       <g class="sketch-arcs"></g>
       <path class="trim-preview glow"></path>

@@ -1,0 +1,52 @@
+{
+  "format": "talking-head",
+  "version": 1,
+  "parts": {
+    "units": "mm",
+    "parts": []
+  },
+  "sketches": [
+    {
+      "id": "splines",
+      "name": "Splines",
+      "plane": "z",
+      "curves": [
+        {
+          "id": "spline-a",
+          "type": "spline",
+          "pointIds": ["a0", "a1", "a2", "a3"],
+          "closed": false
+        },
+        {
+          "id": "spline-b",
+          "type": "spline",
+          "pointIds": ["b0", "b1", "b2"],
+          "closed": false,
+          "ends": true,
+          "startOffset": [10, 15],
+          "endOffset": [10, -15]
+        }
+      ],
+      "points": [
+        { "id": "a0", "at": [-40, 10] },
+        { "id": "a1", "at": [-20, 30] },
+        { "id": "a2", "at": [0, 15] },
+        { "id": "a3", "at": [20, 35] },
+        { "id": "b0", "at": [-40, -30] },
+        { "id": "b1", "at": [-5, -15] },
+        { "id": "b2", "at": [30, -30] },
+        { "id": "p1", "at": [-10, 40] },
+        { "id": "p2", "at": [10, -5] }
+      ],
+      "relations": [
+        { "id": "on-a", "type": "spline", "point": "p1", "curve": "spline-a" }
+      ]
+    }
+  ],
+  "features": [],
+  "order": [
+    { "kind": "sketch", "id": "splines" }
+  ],
+  "objects": [],
+  "parameters": {}
+}

@@ -1,11 +1,15 @@
 ---
-description: Open and save talking-head projects in the Cursor browser preview
+description: Edit talking-head project JSON directly; use the browser preview to check results
 alwaysApply: true
 ---
 
-# Preview open and save
+# Projects: edit JSON directly
 
-Projects in this folder open and save by path. Use the path shown beside File.
+The full guidance is in `AGENTS.md` at the repo root. Read it before changing anything in `projects/`. In short:
+
+- Edit `projects/*.json` directly with file tools. That file is the saved state.
+- Do **not** use the app's save flow (`talkingHead.save()`, Ctrl+S, Save as). It opens dialogs and has failed before.
+- Use the app whenever it helps: to test the UI, to see what the JSON produces when that is unclear, or to build geometry that is hard to hand-write. Copy its JSON into the project file afterwards.
 
 Start the server when `http://127.0.0.1:5501/` is down:
 
@@ -13,22 +17,10 @@ Start the server when `http://127.0.0.1:5501/` is down:
 python serve.py
 ```
 
-Open in the Cursor browser:
+Open a project in the Cursor browser (reload after each edit):
 
 ```
 http://127.0.0.1:5501/?project=projects/cube.json
 ```
 
-A path inside this folder works the same way when it is absolute. From the page:
-
-```js
-await talkingHead.open("projects/cube.json")
-await talkingHead.save()
-await talkingHead.save("projects/other.json")
-```
-
-Ctrl+S writes the open path. File → Open path does the same for a person at the keyboard.
-
-Wait until `document.documentElement.dataset.projectState` is `ready` or `saved`. `dataset.project` is the workspace path. `error` means it failed, and `dataset.projectError` says why. `talkingHead.open` and `talkingHead.save` resolve to `{ ok, path, name }` or `{ ok: false, error }`.
-
-Use this path for a project that already lives in the folder. File → Open and Save as are for a file outside it.
+Wait until `document.documentElement.dataset.projectState` is `ready`. If it is `error`, `dataset.projectError` says why. Loading without an error is not proof the geometry is right, so also read the feature rows' `title` text for errors and take a screenshot.

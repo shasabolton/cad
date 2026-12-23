@@ -1,0 +1,63 @@
+{
+  "format": "talking-head",
+  "version": 1,
+  "parts": {
+    "units": "mm",
+    "parts": []
+  },
+  "sketches": [
+    {
+      "id": "cube-sketch",
+      "name": "Square",
+      "plane": "z",
+      "curves": [
+        {
+          "type": "rectangle",
+          "mode": "center",
+          "points": [[0, 0], [6, 6]]
+        }
+      ],
+      "hidden": true
+    }
+  ],
+  "features": [
+    {
+      "id": "cube-extrude",
+      "name": "Cube",
+      "type": "extrude",
+      "sketchId": "cube-sketch",
+      "end": "blind",
+      "depth": 8,
+      "operation": "new",
+      "partIds": ["cube"]
+    },
+    {
+      "id": "cube-pattern",
+      "name": "Linear pattern 1",
+      "type": "linearPattern",
+      "sourceIds": ["cube"],
+      "direction": { "kind": "axis", "axis": "x", "label": "X axis" },
+      "distance": 20,
+      "distanceExpression": "$.pitch",
+      "count": 3,
+      "countExpression": "$.n",
+      "reverse": false,
+      "second": true,
+      "direction2": { "kind": "axis", "axis": "y", "label": "Y axis" },
+      "distance2": 18,
+      "count2": 2
+    }
+  ],
+  "order": [
+    { "kind": "sketch", "id": "cube-sketch" },
+    { "kind": "feature", "id": "cube-extrude" },
+    { "kind": "feature", "id": "cube-pattern" }
+  ],
+  "objects": [],
+  "parameters": {
+    "variables": [
+      { "id": "var-pitch", "name": "pitch", "value": 20, "source": "20" },
+      { "id": "var-n", "name": "n", "value": 3, "source": "3" }
+    ]
+  }
+}

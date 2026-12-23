@@ -18,6 +18,20 @@
         }
       ],
       "hidden": true
+    },
+    {
+      "id": "hole-sketch",
+      "name": "Hole",
+      "plane": "z",
+      "curves": [],
+      "points": [
+        { "id": "hole-center", "at": [0, 0] },
+        { "id": "hole-rim", "at": [4, 0] }
+      ],
+      "arcs": [
+        { "id": "hole-circle", "center": "hole-center", "start": "hole-rim", "full": true }
+      ],
+      "hidden": true
     }
   ],
   "features": [
@@ -29,11 +43,21 @@
       "end": "blind",
       "depth": 20,
       "operation": "new"
+    },
+    {
+      "id": "hole-extrude",
+      "name": "Hole",
+      "type": "extrude",
+      "sketchId": "hole-sketch",
+      "end": "throughAll",
+      "operation": "remove"
     }
   ],
   "order": [
     { "kind": "sketch", "id": "cube-sketch" },
-    { "kind": "feature", "id": "cube-extrude" }
+    { "kind": "feature", "id": "cube-extrude" },
+    { "kind": "sketch", "id": "hole-sketch" },
+    { "kind": "feature", "id": "hole-extrude" }
   ],
   "objects": [],
   "parameters": {}
