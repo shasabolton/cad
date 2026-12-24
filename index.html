@@ -76,15 +76,12 @@
     #toolbar {
       flex: none;
       display: flex;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
       align-items: center;
       gap: 4px;
       box-sizing: border-box;
       min-height: 36px;
       padding: 4px 8px;
-      overflow-x: auto;
-      overflow-y: hidden;
-      scrollbar-width: thin;
       background: var(--bg-bar);
       border-bottom: 1px solid var(--border);
     }
@@ -202,14 +199,6 @@
       height: 16px;
       margin: 0 4px;
       background: var(--border);
-    }
-    #sketch-toolbar-name {
-      min-width: 0;
-      overflow: hidden;
-      color: var(--ink);
-      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     #spline-hint,
     #point-hint,
@@ -2546,8 +2535,6 @@
     </button>
     </div>
   <div id="sketch-toolbar" hidden role="group" aria-label="Sketch">
-    <span id="sketch-toolbar-name"></span>
-    <span class="sep" aria-hidden="true"></span>
     <button type="button" id="point-tool" aria-pressed="false" aria-label="Point" title="Point (Shift+S)">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="8" cy="8" r="2.15" fill="currentColor"/>

@@ -43,7 +43,6 @@ const sketchOverlay = document.getElementById("sketch-overlay");
 const sketchToolbar = document.getElementById("sketch-toolbar");
 const featureTools = document.getElementById("feature-tools");
 const treeToggle = document.getElementById("tree-toggle");
-const sketchToolbarName = document.getElementById("sketch-toolbar-name");
 const sketchConfirm = document.getElementById("sketch-confirm");
 const sketchConfirmName = document.getElementById("sketch-confirm-name");
 const sketchConfirmPlane = document.getElementById("sketch-confirm-plane");
@@ -404,6 +403,14 @@ function rotateBy(dx, dy) {
   offset.applyAxisAngle(up, -yaw);
   offset.applyAxisAngle(right, -pitch);
   camera.up.copy(up).applyAxisAngle(right, -pitch);
+  placeCamera(offset);
+}
+
+// Turns the view about the line of sight. A positive angle turns the scene
+// clockwise on screen.
+function rollBy(angle) {
+  offset.copy(camera.position).sub(target);
+  camera.up.applyAxisAngle(offset.clone().normalize(), angle);
   placeCamera(offset);
 }
 
@@ -4806,7 +4813,6 @@ function paintSplineTool() {
   const show = sketchEditActive();
   if (sketchToolbar) sketchToolbar.hidden = !show;
   if (featureTools) featureTools.hidden = show;
-  if (sketchToolbarName) sketchToolbarName.textContent = show ? selectedSketch.name : "";
   if (sketchConfirm) sketchConfirm.hidden = !show;
   if (sketchConfirmName) sketchConfirmName.textContent = show ? selectedSketch.name : "";
   if (sketchConfirmPlane) {
@@ -20643,32 +20649,153 @@ sketchOverlay.addEventListener("pointercancel", (event) => {
 sketchOverlay.addEventListener("wheel", onViewWheel, { passive: false });
 
 // Touch on the 3D view stands in for the mouse. One finger taps like a left
-// click and drags like the right button (rotate), or like the left button once
-// something is selected or a sketch tool is armed. Two fingers drag like the
-// middle button (pan), pinch like the wheel (zoom), and tap like a right click.
-// Taps are replayed as pointer events on the touched element after the finger
-// lifts, so every mouse click path runs unchanged. The replay must happen while
-// the real pointer is still active, or setPointerCapture throws.
+// click and drags like the right button (rotate). In a sketch with something
+// selected, one finger drags like the left button instead, so geometry moves
+// straight away. Holding one finger still right-clicks what is under it, or
+// on empty space presses the left button so the drag that follows
+// box-selects. Two fingers drag like the middle button (pan), pinch like the
+// wheel (zoom), and twist to roll the view. A two-finger tap right-clicks the
+// current selection and does nothing when nothing is selected.
+// Clicks are replayed as pointer events on the touched element, so every mouse
+// path runs unchanged. A replay must happen while the real pointer is still
+// active, or setPointerCapture throws.
 const TOUCH_SLOP = 8;
+const TOUCH_HOLD_MS = 500;
 const touchPoints = new Map();
 let touchGesture = null;
 let touchReplaying = false;
+// Where a touch last selected something in the 3D view, so a later two-finger
+// tap can right-click that thing wherever the fingers are.
+let touchAnchor = null;
 
 function touchTargetsView(target) {
   if (mode === "svg" || !target) return false;
   return target === view || sketchOverlay.contains(target) || !!(designSketch && designSketch.contains(target));
 }
 
-function touchDragsLikeLeft() {
-  if (placeState !== "idle") return true;
-  if (extrudeSession || planeSession || booleanSession || mirrorSession || linearPatternSession) return marqueeAllowed();
-  if (sketchEditActive()) {
-    if (splineTool || pointTool || lineTool || circleTool || arcTool || rectangleTool || edgeTool || trimTool) return true;
-    return !!(pointSelection.length || lineSelection.length || arcSelection.length || splineSelection.length
-      || splineCurveSelection.length || sketchOriginSelected || relationSelection || selectedImage || selectedTopology);
-  }
-  if (editingKey) return sketchNodeSelection.length > 0;
+function sketchHasSelection() {
+  return !!(pointSelection.length || lineSelection.length || arcSelection.length || splineSelection.length
+    || splineCurveSelection.length || sketchOriginSelected || relationSelection);
+}
+
+function touchHasSelection() {
+  if (sketchEditActive()) return sketchHasSelection();
   return !!(objectSelection.length || selectedTopology || selectedImage);
+}
+
+function touchSelectionKey() {
+  const topo = selectedTopology ? `${selectedTopology.kind}:${selectedTopology.id}` : "";
+  return JSON.stringify([objectSelection, topo]);
+}
+
+function rememberTouchAnchor(x, y) {
+  touchAnchor = null;
+  if (sketchEditActive() || selectedSketch || selectedFeature || !touchHasSelection()) return;
+  const hit = pickHit({ clientX: x, clientY: y });
+  if (hit && hit.point) touchAnchor = { world: hit.point.clone(), key: touchSelectionKey() };
+}
+
+// Datum planes fill the background, so they count as empty space here.
+function touchOverSomething(element, x, y) {
+  if (element !== view) return true;
+  const at = { clientX: x, clientY: y };
+  if (originGroup.visible && originNearPointer(at)) return true;
+  if (pickHit(at, { planes: false })) return true;
+  if (sketchEditActive()) return !!pickConstraintTarget(at);
+  return !!(pickTopology(at) || pickSketch(at));
+}
+
+function svgElementCenter(el) {
+  const matrix = el.getScreenCTM && el.getScreenCTM();
+  if (!matrix) return null;
+  let local;
+  if (el instanceof SVGGeometryElement && !(el instanceof SVGCircleElement)) {
+    const length = el.getTotalLength();
+    if (!(length > 0)) return null;
+    local = el.getPointAtLength(length / 2);
+  } else {
+    const box = el.getBBox();
+    local = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }
+  const at = new DOMPoint(local.x, local.y).matrixTransform(matrix);
+  return { x: at.x, y: at.y };
+}
+
+const SKETCH_SELECTED_HITS = [
+  ".sketch-line.hit.selected",
+  ".sketch-arc.hit.selected",
+  ".sketch-point.selected:not(.dot)",
+  ".spline-node.selected:not(.dot)",
+  ".relation-label.selected",
+  ".sketch-spline.selected",
+].join(", ");
+
+// The selected sketch item nearest the fingers, and a point on it.
+function sketchSelectionSpot(x, y) {
+  let best = null;
+  for (const el of designSketch ? designSketch.querySelectorAll(SKETCH_SELECTED_HITS) : []) {
+    const at = svgElementCenter(el);
+    if (!at) continue;
+    const dist = Math.hypot(at.x - x, at.y - y);
+    if (best && dist >= best.dist) continue;
+    // A spline curve takes no pointer events; the view picks it instead.
+    best = { element: el.classList.contains("sketch-spline") ? view : el, x: at.x, y: at.y, dist };
+  }
+  if (!best && sketchOriginSelected) {
+    const at = originClientPoint();
+    if (at) best = { element: view, x: at.x, y: at.y };
+  }
+  return best;
+}
+
+function replayRightClick(element, x, y, pointerId) {
+  replayTouch("pointermove", element, x, y, pointerId, -1);
+  replayTouch("pointerdown", element, x, y, pointerId, 2);
+  replayTouch("pointerup", element, x, y, pointerId, 2);
+  replayTouch("contextmenu", element, x, y, pointerId, 2);
+}
+
+function rightClickSelection(x, y, pointerId) {
+  if (!touchHasSelection()) return;
+  if (sketchEditActive()) {
+    const spot = sketchSelectionSpot(x, y);
+    if (spot) replayRightClick(spot.element, spot.x, spot.y, pointerId);
+    return;
+  }
+  if (touchAnchor && touchAnchor.key === touchSelectionKey()) {
+    const at = screenOfWorld(touchAnchor.world);
+    if (at && document.elementFromPoint(at.x, at.y) === view) {
+      replayRightClick(view, at.x, at.y, pointerId);
+      return;
+    }
+  }
+  const row = treeBody.querySelector('.node[aria-selected="true"] > .row');
+  if (row) replayTouch("contextmenu", row, x, y, pointerId, 2);
+}
+
+function holdTouch(gesture) {
+  gesture.timer = 0;
+  if (touchGesture !== gesture || gesture.kind !== "pending") return;
+  const id = gesture.pair[0];
+  const point = touchPoints.get(id);
+  if (!point) return;
+  if (navigator.vibrate) navigator.vibrate(15);
+  const element = touchReplayTarget(point);
+  if (touchOverSomething(element, point.x0, point.y0)) {
+    gesture.kind = "done";
+    replayRightClick(element, point.x0, point.y0, id);
+    rememberTouchAnchor(point.x0, point.y0);
+    return;
+  }
+  gesture.kind = "left";
+  replayTouch("pointermove", element, point.x0, point.y0, id, -1);
+  replayTouch("pointerdown", element, point.x0, point.y0, id, 0);
+}
+
+function endTouchHold(gesture) {
+  if (!gesture || !gesture.timer) return;
+  clearTimeout(gesture.timer);
+  gesture.timer = 0;
 }
 
 function touchReplayTarget(point) {
@@ -20706,10 +20833,12 @@ function touchPairSpan(gesture) {
     x: (a.x + b.x) / 2,
     y: (a.y + b.y) / 2,
     span: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1),
+    angle: Math.atan2(b.y - a.y, b.x - a.x),
   };
 }
 
 function beginTouchPair(gesture, secondId) {
+  endTouchHold(gesture);
   if (gesture.kind === "left") {
     const first = touchPoints.get(gesture.pair[0]);
     replayTouch("pointercancel", touchReplayTarget(first), first.x, first.y, gesture.pair[0], 0);
@@ -20735,8 +20864,13 @@ function moveTouchPair(gesture) {
     gesture.moved = true;
   }
   panBy(now.x - gesture.x, now.y - gesture.y);
+  let turn = now.angle - gesture.angle;
+  if (turn > Math.PI) turn -= 2 * Math.PI;
+  else if (turn < -Math.PI) turn += 2 * Math.PI;
+  rollBy(turn);
   gesture.x = now.x;
   gesture.y = now.y;
+  gesture.angle = now.angle;
   const wanted = (gesture.reach * gesture.span) / now.span;
   const distance = Math.max(camera.position.distanceTo(target), 1e-6);
   zoomView(Math.log(wanted / distance) / Math.log(1.0015));
@@ -20751,12 +20885,14 @@ function onTouchPointer(event) {
     const gesture = touchGesture;
     if (!gesture) {
       closeMenu();
-      if (touchDragsLikeLeft()) {
+      if (sketchEditActive() && sketchHasSelection()) {
         touchGesture = { kind: "left", pair: [id] };
         replayTouch("pointermove", event.target, event.clientX, event.clientY, id, -1);
         return;
       }
-      touchGesture = { kind: "pending", pair: [id] };
+      const next = { kind: "pending", pair: [id] };
+      next.timer = setTimeout(() => holdTouch(next), TOUCH_HOLD_MS);
+      touchGesture = next;
     } else if (gesture.pair.length === 1 && gesture.kind !== "done") beginTouchPair(gesture, id);
     else gesture.crowded = true;
     event.preventDefault();
@@ -20771,6 +20907,7 @@ function onTouchPointer(event) {
     const dx = event.clientX - point.x;
     const dy = event.clientY - point.y;
     if (gesture.kind === "pending" && Math.hypot(event.clientX - point.x0, event.clientY - point.y0) > TOUCH_SLOP) {
+      endTouchHold(gesture);
       gesture.kind = "rotate";
     }
     if (gesture.kind === "pending") {
@@ -20786,6 +20923,7 @@ function onTouchPointer(event) {
     return;
   }
   touchPoints.delete(id);
+  endTouchHold(gesture);
   if (!touchPoints.size) touchGesture = null;
   if (passThrough) {
     gesture.kind = "done";
@@ -20802,6 +20940,7 @@ function onTouchPointer(event) {
     replayTouch("pointermove", element, point.x0, point.y0, id, -1);
     replayTouch("pointerdown", element, point.x0, point.y0, id, 0);
     replayTouch("pointerup", element, event.clientX, event.clientY, id, 0);
+    rememberTouchAnchor(point.x0, point.y0);
     return;
   }
   if (gesture.kind === "two" && gesture.pair.includes(id)) {
@@ -20809,18 +20948,14 @@ function onTouchPointer(event) {
     gesture.kind = "done";
     if (!tapped) return;
     const first = id === gesture.pair[0] ? point : touchPoints.get(gesture.pair[0]);
-    const element = touchReplayTarget(first);
-    replayTouch("pointermove", element, first.x0, first.y0, id, -1);
-    replayTouch("pointerdown", element, first.x0, first.y0, id, 2);
-    replayTouch("pointerup", element, first.x0, first.y0, id, 2);
-    replayTouch("contextmenu", element, first.x0, first.y0, id, 2);
+    rightClickSelection(first.x0, first.y0, id);
   }
 }
 
 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
   viewport.addEventListener(type, onTouchPointer, true);
 }
-// A long press would open the native menu; two-finger tap is the right click.
+// A long press would open the native menu; holdTouch handles it instead.
 viewport.addEventListener("contextmenu", (event) => {
   if (touchReplaying || (!touchPoints.size && event.pointerType !== "touch")) return;
   event.preventDefault();
