@@ -200,33 +200,6 @@
       margin: 0 4px;
       background: var(--border);
     }
-    #spline-hint,
-    #point-hint,
-    #line-hint,
-    #edge-hint,
-    #image-hint,
-    #rect-hint,
-    #constraint-hint,
-    #trim-hint,
-    #sketch-linear-pattern-hint {
-      flex: 1;
-      min-width: 0;
-      margin-left: 8px;
-      overflow: hidden;
-      color: var(--ink-muted);
-      font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    #spline-hint[hidden],
-    #point-hint[hidden],
-    #line-hint[hidden],
-    #edge-hint[hidden],
-    #image-hint[hidden],
-    #rect-hint[hidden],
-    #constraint-hint[hidden],
-    #trim-hint[hidden],
-    #sketch-linear-pattern-hint[hidden],
     #edge-fit[hidden] {
       display: none;
     }
@@ -1583,6 +1556,50 @@
     #handles button[data-handle="origin"][data-dragging="true"] {
       background: #ff6a4f;
     }
+    #touch-mods {
+      display: none;
+      position: fixed;
+      z-index: 8;
+      left: 50%;
+      bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      box-sizing: border-box;
+      width: min(22rem, calc(100vw - 16px));
+      gap: 8px;
+      padding: 6px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px var(--shadow);
+      user-select: none;
+      touch-action: none;
+    }
+    #touch-mods button {
+      appearance: none;
+      flex: 1 1 0;
+      min-width: 0;
+      height: 40px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-bar);
+      color: var(--ink);
+      font: 600 14px/1 "Segoe UI", system-ui, sans-serif;
+      cursor: pointer;
+    }
+    #touch-mods button[aria-pressed="true"] {
+      background: var(--bg-select);
+      border-color: var(--ink);
+    }
+    #touch-mods button:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #touch-mods {
+        display: flex;
+      }
+    }
     #workspace {
       flex: 1;
       min-height: 0;
@@ -2727,17 +2744,6 @@
       <input id="edge-fit-mm" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="1" aria-label="Fit tolerance in millimetres" title="A number or equation. Named variables are on $. What you type runs in function($) { return (input); }. If that is not valid, it is the function body.">
       mm
     </label>
-    <span id="point-hint" hidden>Click to place a point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. That snap adds the matching relation, and a line adds coincident. Hold Shift to leave the pointer free. Click a point to select it. Shift-click selects several, then move or delete them together. Drag a box to select points. Shift adds, Alt removes. Click the origin to select it. Right-click one point for distance, horizontal, vertical, coincident through the origin, or fix. Two points, the origin and a point, a point and a line, or a point and a circle or arc take coincident (I). Three points put the clicked point on the line through the other two, set the angle at the clicked point, or make the clicked point the midpoint. Escape leaves the tool.</span>
-    <span id="line-hint" hidden>Click to place points. The line keeps extending. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation, and a line adds coincident. Empty space adds a point. Landing on an existing point reuses it and ends the line. Double-click or Enter ends the line. Hold Shift to leave the pointer free. Escape or Backspace cancels the current end. With the tool off, click a line to select it. Shift-click selects several. Drag a box to select lines. Right-click a line for distance, horizontal, or vertical on its points, or to fix both ends. Select two lines and right-click for an angle, parallel, perpendicular, collinear, or equal. Select a point and the line, then press I to put the point on the line, or right-click for midpoint. Select a line and a circle or arc and right-click for equal, tangent, or normal. Q toggles the selected lines between construction and solid. Construction lines are dashed and stay out of closed loops. Delete removes the line, or the line and any points no other line or spline uses.</span>
-    <span id="circle-hint" hidden>Click the centre, then a point on the circle. The circle is an arc constrained to a full turn, so it has a centre and one point. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. With the tool off, click the circle to select it. Right-click it to fix the centre and the point on the circle. Select a point and the circle, then right-click or press I for coincident, to put the point on the circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the circle and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="arc-hint" hidden>Click the centre, then the start, then the end. The end stays on that radius, and the equal radius is a relation. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels the current click. With the tool off, click the arc to select it. Right-click it to fix its points. Select a point and the arc, then right-click or press I for coincident, to put the point on its circle. Select two circles or arcs and right-click for equal, concentric, or tangent. Select a line and the arc and right-click for equal, tangent, or normal. Delete removes it, or it and any points no other curve uses.</span>
-    <span id="spline-hint" hidden>Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.</span>
-    <span id="rect-hint" hidden>Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner.</span>
-    <span id="constraint-hint" hidden></span>
-    <span id="trim-hint" hidden>Click a line to turn the part between its two nearest points into a construction line. The points are the line's ends, any sketch point that lies on it, and any place another line, arc or circle crosses it. A crossing gets a new point held on both curves. The solid ends on either side become their own lines and keep every relation, and a split point that was not already on the line is held on it, so the sketch stays as defined as it was. A line with nothing between its ends turns into construction whole. Drag across lines to trim several. The construction line can be deleted like any other. Construction lines are left alone. Q switches back to construction. T or Escape leaves the tool.</span>
-    <span id="image-hint" hidden>Reading image… It will lie on this sketch plane, covering the parts. Drag the centre to move it, a corner to scale it, or the handle above it to rotate. Shift snaps rotation within 10° of a right angle.</span>
-    <span id="edge-hint" hidden>The pointer marks a corner. Press to place a node and hold to fit the image back to the previous node. Drag right for a tighter fit, or left for a looser one, then release. Hold Shift to skip snapping.</span>
-    <span id="sketch-linear-pattern-hint" hidden>Click a bin, then click sketch entities or a sketch line for the direction. Equal keeps the distances between instances the same. No dimension is added until you set one. A second direction must be a sketch line perpendicular to the first. Escape leaves the tool.</span>
   </div>
     <input id="image-file" type="file" accept="image/*" hidden>
     <input id="project-file" type="file" accept=".json,application/json" hidden>
@@ -3031,6 +3037,10 @@
       <g class="edge-nodes"></g>
     </svg>
     <div id="menu" hidden role="menu"></div>
+    <div id="touch-mods">
+      <button type="button" id="touch-right" aria-pressed="false">Right click</button>
+      <button type="button" id="touch-shift" aria-pressed="false">Shift</button>
+    </div>
   </div>
   <nav id="tabs" aria-label="View">
     <button type="button" data-tab="3d" aria-pressed="true">3D</button>

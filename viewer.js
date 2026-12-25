@@ -51,38 +51,30 @@ const sketchDropExternal = document.getElementById("sketch-drop-external");
 const sketchSaveButton = document.getElementById("sketch-save");
 const sketchCancelButton = document.getElementById("sketch-cancel");
 const pointButton = document.getElementById("point-tool");
-const pointHint = document.getElementById("point-hint");
 const lineButton = document.getElementById("line-tool");
 const constructionButton = document.getElementById("construction-tool");
 const constructionMoreButton = document.getElementById("construction-tool-more");
 const constructionMenu = document.getElementById("construction-menu");
-const trimHint = document.getElementById("trim-hint");
-const lineHint = document.getElementById("line-hint");
 const circleButton = document.getElementById("circle-tool");
-const circleHint = document.getElementById("circle-hint");
 const arcButton = document.getElementById("arc-tool");
-const arcHint = document.getElementById("arc-hint");
 const splineButton = document.getElementById("spline-tool");
 const splineMoreButton = document.getElementById("spline-tool-more");
 const splineMenu = document.getElementById("spline-menu");
-const splineHint = document.getElementById("spline-hint");
 const rectButton = document.getElementById("rect-tool");
 const rectMoreButton = document.getElementById("rect-tool-more");
 const rectMenu = document.getElementById("rect-menu");
-const rectHint = document.getElementById("rect-hint");
 const constraintButton = document.getElementById("constraint-tool");
 const constraintLabel = document.getElementById("constraint-tool-label");
 const constraintMoreButton = document.getElementById("constraint-tool-more");
 const constraintMenuEl = document.getElementById("constraint-menu");
-const constraintHint = document.getElementById("constraint-hint");
 const imageButton = document.getElementById("image-tool");
-const imageHint = document.getElementById("image-hint");
 const edgeButton = document.getElementById("edge-tool");
-const edgeHint = document.getElementById("edge-hint");
 const edgeFit = document.getElementById("edge-fit");
 const edgeFitInput = document.getElementById("edge-fit-mm");
 const sketchLinearPatternButton = document.getElementById("sketch-linear-pattern-tool");
-const sketchLinearPatternHint = document.getElementById("sketch-linear-pattern-hint");
+const touchMods = document.getElementById("touch-mods");
+const touchRightButton = document.getElementById("touch-right");
+const touchShiftButton = document.getElementById("touch-shift");
 const sketchLinearPatternPrompt = document.getElementById("sketch-linear-pattern-prompt");
 const sketchLinearPatternPickNote = document.getElementById("sketch-linear-pattern-pick-note");
 const sketchLinearPatternEntities = document.getElementById("sketch-linear-pattern-entities");
@@ -4892,26 +4884,6 @@ function paintSplineTool() {
   if (!(lineTool && show)) viewport.classList.remove("line-snap");
   if (!(circleTool && show)) viewport.classList.remove("circle-snap");
   if (!(arcTool && show)) viewport.classList.remove("arc-snap");
-  if (splineHint) {
-    splineHint.hidden = !(splineTool && show);
-    splineHint.textContent = splineMode === "ends"
-      ? "Click to place points. The curve goes through each point. Only the open ends have a handle, which sets the tangent direction and strength there. Interior points have no handles. A closed spline has no handles. Each knot is a sketch point, so it keeps the snap's relations. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix. Select a handle arm for its length or angle."
-      : "Click to place points. Each knot is a sketch point, so it keeps the snap's relations. Each knot also has two construction arms to its handle points. Tangent lock keeps those arms collinear and equal. Landing on an existing point reuses it. Backspace or Ctrl+Z removes the last point. Click an end node to join that spline. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. Hold Shift to leave the pointer free. Double-click or Enter to finish. Escape cancels the spline. Shift-click nodes to select several, then move or delete them together. Drag a box to select nodes. Shift adds, Alt removes. Right-click a knot or a handle for the point's distance, horizontal, vertical, coincident, or fix, and for tangent lock. Select an arm for its length or angle, or select two arms for collinear or equal.";
-  }
-  if (pointHint) pointHint.hidden = !(pointTool && show);
-  if (lineHint) lineHint.hidden = !(lineTool && show);
-  if (circleHint) circleHint.hidden = !(circleTool && show);
-  if (arcHint) arcHint.hidden = !(arcTool && show);
-  if (rectHint) {
-    rectHint.hidden = !(rectangleTool && show);
-    rectHint.textContent = rectangleMode === "center"
-      ? "Click the centre, then a corner. The rectangle is four lines with horizontal and vertical relations. A dashed diagonal joins two opposite corners, and the centre stays on its midpoint. Delete the diagonal, the centre, or the midpoint if you do not want them. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new point keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. G switches to corner corner."
-      : "Click one corner, then the opposite corner. The rectangle is four lines with horizontal and vertical relations. Nearby points snap, including the projection of other sketches onto this plane, and so do lines and horizontal and vertical alignments, once the pointer is close enough. Other sketches and solid edges can be selected directly. The other sketch stays where it is. A new corner keeps that relation. Landing on an existing point reuses it. Hold Shift to leave the pointer free. Escape or Backspace cancels. R switches to centre and corner.";
-  }
-  if (trimHint) trimHint.hidden = !(trimTool && show);
-  if (imageHint) imageHint.hidden = !(placeState === "loading" && show);
-  if (edgeHint) edgeHint.hidden = !(edgeTool && show);
-  if (sketchLinearPatternHint) sketchLinearPatternHint.hidden = !(sketchPatternSession && show);
   if (edgeFit) edgeFit.hidden = !(edgeTool && show);
   if (designSketch) designSketch.toggleAttribute("hidden", !show);
 }
@@ -9165,8 +9137,10 @@ function layoutDesignSketch() {
       const at = point ? sketchEndpoint(selectedSketch, point.id) : null;
       placeOverlayDot(el, at ? projectPlanePoint(axis, at[0], at[1], width, height) : null);
       if (el.getAttribute("role") === "button") {
-        const covered = !!(point && point.imageId && selectedImage && selectedImage.userData.id === point.imageId);
-        el.setAttribute("pointer-events", covered ? "none" : "all");
+        const imageCovered = !!(point && point.imageId && selectedImage && selectedImage.userData.id === point.imageId);
+        const world = point && sketchPointWorld(selectedSketch, point);
+        const faceCovered = !!(world && worldCoveredByFace(world));
+        el.setAttribute("pointer-events", imageCovered || faceCovered ? "none" : "all");
       }
       continue;
     }
@@ -9185,6 +9159,10 @@ function layoutDesignSketch() {
         Number(el.dataset.index) === splineCursorMerge.index
       ));
       placeOverlayDot(el, point ? projectPlanePoint(axis, point[0], point[1], width, height) : null);
+      if (el.getAttribute("role") === "button") {
+        const world = point && sketchPointWorld(selectedSketch, { at: point });
+        el.setAttribute("pointer-events", world && worldCoveredByFace(world) ? "none" : "all");
+      }
       continue;
     }
     if (el.tagName === "line") {
@@ -9403,6 +9381,10 @@ function onSplinePointerDown(event) {
   const side = el.dataset.side || "";
   const knot = splineKnotAt(selectedSketch, curve, index);
   if (!knot) return;
+  if (role === "node") {
+    const world = sketchPointWorld(selectedSketch, { at: knot });
+    if (world && worldCoveredByFace(world)) return;
+  }
   splineDrag = {
     pointerId: event.pointerId,
     curve,
@@ -13471,9 +13453,7 @@ function paintConstraintTool(show) {
     constraintButton.setAttribute("aria-pressed", info ? "true" : "false");
     constraintButton.classList.toggle("has-mode", !!info);
     constraintButton.setAttribute("aria-label", info ? `Constraint: ${info.label}` : "Constraint");
-    constraintButton.title = info
-      ? `${info.label}. ${info.hint} Click to stop applying constraints (Escape).`
-      : "Constraint. Pick one from the list, then select sketch elements to apply it";
+    constraintButton.title = info ? info.label : "Constraint";
   }
   if (constraintLabel) {
     constraintLabel.hidden = !info;
@@ -13483,12 +13463,6 @@ function paintConstraintTool(show) {
     for (const item of constraintMenuEl.querySelectorAll("[data-constraint-mode]")) {
       item.setAttribute("aria-checked", info && item.dataset.constraintMode === info.id ? "true" : "false");
     }
-  }
-  if (constraintHint) {
-    constraintHint.hidden = !info;
-    constraintHint.textContent = info
-      ? `${info.label}. ${info.hint} Each click adds to the selection and the constraint applies when it fits. Escape leaves the tool.`
-      : "";
   }
   viewport.classList.toggle("constraint-tool", !!info);
 }
@@ -13764,7 +13738,6 @@ if (constraintMenuEl) {
     button.setAttribute("role", "menuitemradio");
     button.setAttribute("aria-checked", "false");
     button.dataset.constraintMode = info.id;
-    button.title = info.hint;
     button.append(document.createTextNode(info.label));
     if (info.key) {
       const key = document.createElement("kbd");
@@ -16390,6 +16363,8 @@ function onPointPointerDown(event) {
   const el = event.currentTarget;
   const point = (selectedSketch.points || []).find((item) => item.id === el.dataset.pointId);
   if (!point || !point.at) return;
+  const world = sketchPointWorld(selectedSketch, point);
+  if (world && worldCoveredByFace(world)) return;
   const at = eventToPlanePoint(event, selectedSketch.plane);
   if (!at) return;
   event.preventDefault();
@@ -18594,7 +18569,6 @@ function cancelPlace() {
   placeState = "idle";
   loadToken += 1;
   if (imageButton) imageButton.setAttribute("aria-pressed", "false");
-  if (imageHint) imageHint.hidden = true;
 }
 
 function readFileAsDataUrl(file) {
@@ -19584,18 +19558,51 @@ function originNearPointer(event) {
   return Math.hypot(event.clientX - at.x, event.clientY - at.y) <= ORIGIN_PICK_PX;
 }
 
+const POINT_FACE_SLACK_MM = 0.2;
+const originWorld = new THREE.Vector3();
+const coverRayDir = new THREE.Vector3();
+
+// A point behind an opaque face cannot be picked, even when it draws on top.
+function worldCoveredByFace(world) {
+  if (!world || mode !== "3d") return false;
+  const cam = viewCamera();
+  coverRayDir.copy(world).sub(cam.position);
+  const pointDist = coverRayDir.length();
+  if (!(pointDist > 1e-6)) return false;
+  coverRayDir.multiplyScalar(1 / pointDist);
+  raycaster.set(cam.position, coverRayDir);
+  const targets = [];
+  for (const mesh of meshes) {
+    if (mesh.visible && !mesh.userData.seeThrough) targets.push(mesh);
+  }
+  if (!targets.length) return false;
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  if (!hit) return false;
+  const slack = Math.max(POINT_FACE_SLACK_MM, pointDist * 1e-4);
+  return hit.distance < pointDist - slack;
+}
+
+function originCoveredByFace() {
+  return worldCoveredByFace(originWorld);
+}
+
+function originSelectable(event) {
+  return !!(originGroup.visible && originNearPointer(event) && !originCoveredByFace());
+}
+
 function originHitsMarquee(rect) {
   const at = originClientPoint();
-  if (!at) return false;
+  if (!at || originCoveredByFace()) return false;
   return pointInRect(at.x, at.y, rect);
 }
 
 function pickHit(event, { images = true, planes = true } = {}) {
   eventToPointer(event);
   raycaster.setFromCamera(pointer, viewCamera());
-  if (planes && mode === "3d" && originGroup.visible && originNearPointer(event)) {
+  if (planes && mode === "3d" && originSelectable(event)) {
     return { kind: "origin", point: new THREE.Vector3(0, 0, 0), faceNormal: null };
   }
+  raycaster.setFromCamera(pointer, viewCamera());
   const targets = [];
   for (const mesh of meshes) if (mesh.visible) targets.push(mesh);
   if (labels.visible) {
@@ -19661,6 +19668,8 @@ function sketchClientDistance(sketch, event) {
   for (const arc of sketch.arcs || []) consider(sketchArcSamples(sketch, arc));
   for (const point of sketch.points || []) {
     if (!point || !point.at) continue;
+    const world = sketchPointWorld(sketch, point);
+    if (!world || worldCoveredByFace(world)) continue;
     const at = projectPlanePoint(sketch.plane, point.at[0], point.at[1], width, height);
     if (!at) continue;
     best = Math.min(best, Math.hypot(event.clientX - (host.left + at.x), event.clientY - (host.top + at.y)));
@@ -19782,6 +19791,8 @@ function sketchHitsMarquee(sketch, rect, host) {
   }
   for (const point of sketch.points || []) {
     if (!point || !point.at) continue;
+    const world = sketchPointWorld(sketch, point);
+    if (!world || worldCoveredByFace(world)) continue;
     const at = projectPlanePoint(sketch.plane, point.at[0], point.at[1], width, height);
     if (!at) continue;
     if (pointInRect(host.left + at.x, host.top + at.y, rect)) return true;
@@ -19883,6 +19894,8 @@ function sketchPointsInRect(rect, host) {
   const hits = [];
   for (const point of selectedSketch.points || []) {
     if (!point || !point.at || knots.has(point.id)) continue;
+    const world = sketchPointWorld(selectedSketch, point);
+    if (!world || worldCoveredByFace(world)) continue;
     const at = projectPlanePoint(selectedSketch.plane, point.at[0], point.at[1], width, height);
     if (!at) continue;
     if (pointInRect(host.left + at.x, host.top + at.y, rect)) hits.push(point.id);
@@ -19892,12 +19905,14 @@ function sketchPointsInRect(rect, host) {
     for (const point of other.points || []) {
       if (!point || !point.id || !point.at) continue;
       const world = sketchPointWorld(other, point);
-      const at = world && projectClient(world.x, world.y, world.z, host);
+      if (!world || worldCoveredByFace(world)) continue;
+      const at = projectClient(world.x, world.y, world.z, host);
       if (at && pointInRect(at.x, at.y, rect)) hits.push(point.id);
     }
   }
   for (const vertex of topology.vertices.values()) {
     if (!topologyShownInSketch(vertex, selectedSketch)) continue;
+    if (worldCoveredByFace(vertex.world)) continue;
     const at = projectClient(vertex.world.x, vertex.world.y, vertex.world.z, host);
     if (at && pointInRect(at.x, at.y, rect)) hits.push(vertex.id);
   }
@@ -20648,154 +20663,23 @@ sketchOverlay.addEventListener("pointercancel", (event) => {
 });
 sketchOverlay.addEventListener("wheel", onViewWheel, { passive: false });
 
-// Touch on the 3D view stands in for the mouse. One finger taps like a left
-// click and drags like the right button (rotate). In a sketch with something
-// selected, one finger drags like the left button instead, so geometry moves
-// straight away. Holding one finger still right-clicks what is under it, or
-// on empty space presses the left button so the drag that follows
-// box-selects. Two fingers drag like the middle button (pan), pinch like the
-// wheel (zoom), and twist to roll the view. A two-finger tap right-clicks the
-// current selection and does nothing when nothing is selected.
-// Clicks are replayed as pointer events on the touched element, so every mouse
-// path runs unchanged. A replay must happen while the real pointer is still
-// active, or setPointerCapture throws.
-const TOUCH_SLOP = 8;
-const TOUCH_HOLD_MS = 500;
+// Touch on the 3D view acts like the left mouse button. One finger taps and
+// drags as a left click. Two fingers pinch to zoom, drag to pan, and twist to
+// roll. On a phone or tablet the Right click and Shift buttons at the bottom
+// stay held: while Right click is held, a touch is a right click, and while
+// Shift is held, a touch carries Shift. Clicks are replayed as pointer events
+// on the touched element, so every mouse path runs unchanged. A replay must
+// happen while the real pointer is still active, or setPointerCapture throws.
 const touchPoints = new Map();
 let touchGesture = null;
 let touchReplaying = false;
-// Where a touch last selected something in the 3D view, so a later two-finger
-// tap can right-click that thing wherever the fingers are.
-let touchAnchor = null;
+let touchRightHeld = false;
+let touchShiftHeld = false;
 
 function touchTargetsView(target) {
   if (mode === "svg" || !target) return false;
+  if (touchMods && touchMods.contains(target)) return false;
   return target === view || sketchOverlay.contains(target) || !!(designSketch && designSketch.contains(target));
-}
-
-function sketchHasSelection() {
-  return !!(pointSelection.length || lineSelection.length || arcSelection.length || splineSelection.length
-    || splineCurveSelection.length || sketchOriginSelected || relationSelection);
-}
-
-function touchHasSelection() {
-  if (sketchEditActive()) return sketchHasSelection();
-  return !!(objectSelection.length || selectedTopology || selectedImage);
-}
-
-function touchSelectionKey() {
-  const topo = selectedTopology ? `${selectedTopology.kind}:${selectedTopology.id}` : "";
-  return JSON.stringify([objectSelection, topo]);
-}
-
-function rememberTouchAnchor(x, y) {
-  touchAnchor = null;
-  if (sketchEditActive() || selectedSketch || selectedFeature || !touchHasSelection()) return;
-  const hit = pickHit({ clientX: x, clientY: y });
-  if (hit && hit.point) touchAnchor = { world: hit.point.clone(), key: touchSelectionKey() };
-}
-
-// Datum planes fill the background, so they count as empty space here.
-function touchOverSomething(element, x, y) {
-  if (element !== view) return true;
-  const at = { clientX: x, clientY: y };
-  if (originGroup.visible && originNearPointer(at)) return true;
-  if (pickHit(at, { planes: false })) return true;
-  if (sketchEditActive()) return !!pickConstraintTarget(at);
-  return !!(pickTopology(at) || pickSketch(at));
-}
-
-function svgElementCenter(el) {
-  const matrix = el.getScreenCTM && el.getScreenCTM();
-  if (!matrix) return null;
-  let local;
-  if (el instanceof SVGGeometryElement && !(el instanceof SVGCircleElement)) {
-    const length = el.getTotalLength();
-    if (!(length > 0)) return null;
-    local = el.getPointAtLength(length / 2);
-  } else {
-    const box = el.getBBox();
-    local = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  }
-  const at = new DOMPoint(local.x, local.y).matrixTransform(matrix);
-  return { x: at.x, y: at.y };
-}
-
-const SKETCH_SELECTED_HITS = [
-  ".sketch-line.hit.selected",
-  ".sketch-arc.hit.selected",
-  ".sketch-point.selected:not(.dot)",
-  ".spline-node.selected:not(.dot)",
-  ".relation-label.selected",
-  ".sketch-spline.selected",
-].join(", ");
-
-// The selected sketch item nearest the fingers, and a point on it.
-function sketchSelectionSpot(x, y) {
-  let best = null;
-  for (const el of designSketch ? designSketch.querySelectorAll(SKETCH_SELECTED_HITS) : []) {
-    const at = svgElementCenter(el);
-    if (!at) continue;
-    const dist = Math.hypot(at.x - x, at.y - y);
-    if (best && dist >= best.dist) continue;
-    // A spline curve takes no pointer events; the view picks it instead.
-    best = { element: el.classList.contains("sketch-spline") ? view : el, x: at.x, y: at.y, dist };
-  }
-  if (!best && sketchOriginSelected) {
-    const at = originClientPoint();
-    if (at) best = { element: view, x: at.x, y: at.y };
-  }
-  return best;
-}
-
-function replayRightClick(element, x, y, pointerId) {
-  replayTouch("pointermove", element, x, y, pointerId, -1);
-  replayTouch("pointerdown", element, x, y, pointerId, 2);
-  replayTouch("pointerup", element, x, y, pointerId, 2);
-  replayTouch("contextmenu", element, x, y, pointerId, 2);
-}
-
-function rightClickSelection(x, y, pointerId) {
-  if (!touchHasSelection()) return;
-  if (sketchEditActive()) {
-    const spot = sketchSelectionSpot(x, y);
-    if (spot) replayRightClick(spot.element, spot.x, spot.y, pointerId);
-    return;
-  }
-  if (touchAnchor && touchAnchor.key === touchSelectionKey()) {
-    const at = screenOfWorld(touchAnchor.world);
-    if (at && document.elementFromPoint(at.x, at.y) === view) {
-      replayRightClick(view, at.x, at.y, pointerId);
-      return;
-    }
-  }
-  const row = treeBody.querySelector('.node[aria-selected="true"] > .row');
-  if (row) replayTouch("contextmenu", row, x, y, pointerId, 2);
-}
-
-function holdTouch(gesture) {
-  gesture.timer = 0;
-  if (touchGesture !== gesture || gesture.kind !== "pending") return;
-  const id = gesture.pair[0];
-  const point = touchPoints.get(id);
-  if (!point) return;
-  if (navigator.vibrate) navigator.vibrate(15);
-  const element = touchReplayTarget(point);
-  if (touchOverSomething(element, point.x0, point.y0)) {
-    gesture.kind = "done";
-    replayRightClick(element, point.x0, point.y0, id);
-    rememberTouchAnchor(point.x0, point.y0);
-    return;
-  }
-  gesture.kind = "left";
-  replayTouch("pointermove", element, point.x0, point.y0, id, -1);
-  replayTouch("pointerdown", element, point.x0, point.y0, id, 0);
-}
-
-function endTouchHold(gesture) {
-  if (!gesture || !gesture.timer) return;
-  clearTimeout(gesture.timer);
-  gesture.timer = 0;
 }
 
 function touchReplayTarget(point) {
@@ -20804,7 +20688,12 @@ function touchReplayTarget(point) {
   return touchTargetsView(under) ? under : view;
 }
 
+function touchButton() {
+  return touchRightHeld ? 2 : 0;
+}
+
 function replayTouch(type, target, x, y, pointerId, button) {
+  const held = button < 0 ? touchButton() : button;
   const init = {
     bubbles: true,
     cancelable: true,
@@ -20812,12 +20701,18 @@ function replayTouch(type, target, x, y, pointerId, button) {
     view: window,
     clientX: x,
     clientY: y,
-    button: type === "pointermove" ? -1 : button,
-    buttons: type === "pointerdown" ? (button === 2 ? 2 : 1) : 0,
+    button: type === "pointermove" ? -1 : Math.max(button, 0),
+    buttons: type === "pointerup" || type === "pointercancel" || type === "contextmenu" ? 0 : (held === 2 ? 2 : 1),
     pointerId,
     pointerType: "touch",
     isPrimary: true,
+    shiftKey: touchShiftHeld,
   };
+  if (type === "pointermove" && touchGesture && touchGesture.kind === "left") {
+    init.buttons = held === 2 ? 2 : 1;
+  } else if (type === "pointermove") {
+    init.buttons = 0;
+  }
   touchReplaying = true;
   try {
     target.dispatchEvent(type === "contextmenu" ? new MouseEvent(type, init) : new PointerEvent(type, init));
@@ -20837,16 +20732,18 @@ function touchPairSpan(gesture) {
   };
 }
 
+function cancelTouchLeft(gesture) {
+  if (!gesture || gesture.kind !== "left") return;
+  const first = touchPoints.get(gesture.pair[0]);
+  if (first) replayTouch("pointercancel", touchReplayTarget(first), first.x, first.y, gesture.pair[0], gesture.button);
+  press = null;
+  if (boxSelect) cancelBoxSelect();
+}
+
 function beginTouchPair(gesture, secondId) {
-  endTouchHold(gesture);
-  if (gesture.kind === "left") {
-    const first = touchPoints.get(gesture.pair[0]);
-    replayTouch("pointercancel", touchReplayTarget(first), first.x, first.y, gesture.pair[0], 0);
-    press = null;
-  }
+  cancelTouchLeft(gesture);
   gesture.kind = "two";
   gesture.pair = [gesture.pair[0], secondId];
-  gesture.moved = false;
   Object.assign(gesture, touchPairSpan(gesture));
   gesture.reach = camera.position.distanceTo(target);
 }
@@ -20855,14 +20752,6 @@ function beginTouchPair(gesture, secondId) {
 // distance clamp in placeCamera cannot make it drift.
 function moveTouchPair(gesture) {
   const now = touchPairSpan(gesture);
-  if (!gesture.moved) {
-    const strayed = gesture.pair.some((id) => {
-      const point = touchPoints.get(id);
-      return Math.hypot(point.x - point.x0, point.y - point.y0) > TOUCH_SLOP;
-    });
-    if (!strayed) return;
-    gesture.moved = true;
-  }
   panBy(now.x - gesture.x, now.y - gesture.y);
   let turn = now.angle - gesture.angle;
   if (turn > Math.PI) turn -= 2 * Math.PI;
@@ -20885,16 +20774,11 @@ function onTouchPointer(event) {
     const gesture = touchGesture;
     if (!gesture) {
       closeMenu();
-      if (sketchEditActive() && sketchHasSelection()) {
-        touchGesture = { kind: "left", pair: [id] };
-        replayTouch("pointermove", event.target, event.clientX, event.clientY, id, -1);
-        return;
-      }
-      const next = { kind: "pending", pair: [id] };
-      next.timer = setTimeout(() => holdTouch(next), TOUCH_HOLD_MS);
-      touchGesture = next;
+      const button = touchButton();
+      touchGesture = { kind: "left", pair: [id], button };
+      replayTouch("pointermove", event.target, event.clientX, event.clientY, id, -1);
+      replayTouch("pointerdown", event.target, event.clientX, event.clientY, id, button);
     } else if (gesture.pair.length === 1 && gesture.kind !== "done") beginTouchPair(gesture, id);
-    else gesture.crowded = true;
     event.preventDefault();
     event.stopPropagation();
     return;
@@ -20902,65 +20786,62 @@ function onTouchPointer(event) {
   const point = touchPoints.get(id);
   const gesture = touchGesture;
   if (!point || !gesture) return;
-  const passThrough = gesture.kind === "left" && gesture.pair[0] === id;
   if (event.type === "pointermove") {
-    const dx = event.clientX - point.x;
-    const dy = event.clientY - point.y;
-    if (gesture.kind === "pending" && Math.hypot(event.clientX - point.x0, event.clientY - point.y0) > TOUCH_SLOP) {
-      endTouchHold(gesture);
-      gesture.kind = "rotate";
-    }
-    if (gesture.kind === "pending") {
-      event.stopPropagation();
-      return;
-    }
     point.x = event.clientX;
     point.y = event.clientY;
-    if (passThrough) return;
+    event.preventDefault();
     event.stopPropagation();
-    if (gesture.kind === "rotate") rotateBy(dx, dy);
-    else if (gesture.kind === "two" && gesture.pair.includes(id)) moveTouchPair(gesture);
+    if (gesture.kind === "left" && gesture.pair[0] === id) {
+      replayTouch("pointermove", touchReplayTarget(point), event.clientX, event.clientY, id, -1);
+    } else if (gesture.kind === "two" && gesture.pair.includes(id)) moveTouchPair(gesture);
     return;
   }
   touchPoints.delete(id);
-  endTouchHold(gesture);
-  if (!touchPoints.size) touchGesture = null;
-  if (passThrough) {
-    gesture.kind = "done";
-    return;
-  }
+  event.preventDefault();
   event.stopPropagation();
-  if (event.type !== "pointerup") {
+  if (!touchPoints.size) touchGesture = null;
+  if (gesture.kind === "left" && gesture.pair[0] === id) {
     gesture.kind = "done";
+    const targetEl = touchReplayTarget(point);
+    if (event.type === "pointerup") {
+      replayTouch("pointerup", targetEl, event.clientX, event.clientY, id, gesture.button);
+      if (gesture.button === 2) replayTouch("contextmenu", targetEl, event.clientX, event.clientY, id, 2);
+    } else {
+      replayTouch("pointercancel", targetEl, event.clientX, event.clientY, id, gesture.button);
+    }
     return;
   }
-  if (gesture.kind === "pending") {
-    gesture.kind = "done";
-    const element = touchReplayTarget(point);
-    replayTouch("pointermove", element, point.x0, point.y0, id, -1);
-    replayTouch("pointerdown", element, point.x0, point.y0, id, 0);
-    replayTouch("pointerup", element, event.clientX, event.clientY, id, 0);
-    rememberTouchAnchor(point.x0, point.y0);
-    return;
-  }
-  if (gesture.kind === "two" && gesture.pair.includes(id)) {
-    const tapped = !gesture.moved && !gesture.crowded;
-    gesture.kind = "done";
-    if (!tapped) return;
-    const first = id === gesture.pair[0] ? point : touchPoints.get(gesture.pair[0]);
-    rightClickSelection(first.x0, first.y0, id);
-  }
+  if (gesture.kind === "two") gesture.kind = "done";
 }
 
 for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
   viewport.addEventListener(type, onTouchPointer, true);
 }
-// A long press would open the native menu; holdTouch handles it instead.
+// A long press would open the native menu. Right click comes from the held button.
 viewport.addEventListener("contextmenu", (event) => {
   if (touchReplaying || (!touchPoints.size && event.pointerType !== "touch")) return;
   event.preventDefault();
   event.stopPropagation();
 }, true);
+
+function bindTouchMod(button, setHeld) {
+  if (!button) return;
+  const release = () => {
+    setHeld(false);
+    button.setAttribute("aria-pressed", "false");
+  };
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    setHeld(true);
+    button.setAttribute("aria-pressed", "true");
+    try { button.setPointerCapture(event.pointerId); } catch (error) {}
+  });
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
+  button.addEventListener("lostpointercapture", release);
+}
+bindTouchMod(touchRightButton, (held) => { touchRightHeld = held; });
+bindTouchMod(touchShiftButton, (held) => { touchShiftHeld = held; });
 
 function onSplineShift(event) {
   if (event.key !== "Shift") return;
@@ -25719,7 +25600,7 @@ function faceHoverAllowed() {
 
 function pickHoverFace(event) {
   if (!faceHoverAllowed()) return null;
-  if (originGroup.visible && originNearPointer(event)) return null;
+  if (originSelectable(event)) return null;
   if (!sketchArm && !sketchPlanePick && pickSketch(event)) return null;
   return pickFeaturePlane(event);
 }
@@ -25884,7 +25765,8 @@ function pickOtherSketchConstraint(event) {
     if (!otherSketchVisible(sketch)) continue;
     for (const point of sketch.points || []) {
       const world = sketchPointWorld(sketch, point);
-      const screen = world && screenOfWorld(world, event);
+      if (!world || worldCoveredByFace(world)) continue;
+      const screen = screenOfWorld(world, event);
       if (!screen) continue;
       const dist = Math.hypot(event.clientX - screen.x, event.clientY - screen.y);
       if (dist <= bestPointDist) {
@@ -25929,7 +25811,8 @@ function pickConstraintTarget(event) {
     if (!otherSketchVisible(sketch)) continue;
     for (const point of sketch.points || []) {
       const world = sketchPointWorld(sketch, point);
-      const screen = world && screenOfWorld(world, event);
+      if (!world || worldCoveredByFace(world)) continue;
+      const screen = screenOfWorld(world, event);
       if (!screen) continue;
       const dist = Math.hypot(event.clientX - screen.x, event.clientY - screen.y);
       if (dist <= bestPointDist) {
@@ -25940,6 +25823,7 @@ function pickConstraintTarget(event) {
   }
   for (const vertex of topology.vertices.values()) {
     if (!topologyShownInSketch(vertex, selectedSketch)) continue;
+    if (worldCoveredByFace(vertex.world)) continue;
     const screen = screenOfWorld(vertex.world, event);
     if (!screen) continue;
     const dist = Math.hypot(event.clientX - screen.x, event.clientY - screen.y);
@@ -25986,6 +25870,7 @@ function pickTopology(event, { sketchOnly = false } = {}) {
     if (sketchOnly && selectedSketch && !topologyShownInSketch(vertex, selectedSketch)) continue;
     const mesh = meshes.find((entry) => entry.userData.part && entry.userData.part.id === vertex.partId);
     if (mesh && !mesh.visible) continue;
+    if (worldCoveredByFace(vertex.world)) continue;
     const at = screenOfWorld(vertex.world, event);
     if (!at) continue;
     const dist = Math.hypot(event.clientX - at.x, event.clientY - at.y);
@@ -26012,6 +25897,8 @@ function pickTopology(event, { sketchOnly = false } = {}) {
       const t = len2 < 1e-8 ? 0 : Math.max(0, Math.min(1, ((event.clientX - a.x) * dx + (event.clientY - a.y) * dy) / len2));
       const dist = Math.hypot(event.clientX - (a.x + dx * t), event.clientY - (a.y + dy * t));
       if (dist <= bestEdgeDist) {
+        const world = samples[i].clone().lerp(samples[i + 1], t);
+        if (worldCoveredByFace(world)) continue;
         bestEdgeDist = dist;
         bestEdge = edge;
       }
@@ -28901,6 +28788,7 @@ function nearestScreenPoint(event, points, limit) {
   const height = viewport.clientHeight;
   const host = renderer.domElement.getBoundingClientRect();
   for (const item of points) {
+    if (worldCoveredByFace(item.world)) continue;
     const projected = item.world.clone().project(viewCamera());
     if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y) || projected.z > 1) continue;
     const x = host.left + (projected.x * 0.5 + 0.5) * width;
@@ -28936,7 +28824,7 @@ function pickExtrudeTarget(event) {
   }
   const sketchHit = nearestScreenPoint(event, sketchPoints, VERTEX_PICK_PX);
   if (sketchHit) return sketchHit.target;
-  if (originNearPointer(event)) {
+  if (originSelectable(event)) {
     return { kind: "origin", key: ORIGIN_KEY, point: [0, 0, 0], label: "Origin" };
   }
   const hit = pickHit(event, { images: false, planes: true });
@@ -29525,7 +29413,7 @@ function pickPlanePoint(event) {
   }
   const sketchHit = nearestScreenPoint(event, sketchPoints, VERTEX_PICK_PX);
   if (sketchHit) return sketchHit.target;
-  if (originNearPointer(event)) {
+  if (originSelectable(event)) {
     return { kind: "origin", key: ORIGIN_KEY, point: [0, 0, 0], label: "Origin" };
   }
   return null;
@@ -32084,7 +31972,6 @@ function hideSketchPatternPrompt() {
   if (sketchLinearPatternPrompt) sketchLinearPatternPrompt.hidden = true;
   sketchPatternSession = null;
   if (sketchLinearPatternButton) sketchLinearPatternButton.setAttribute("aria-pressed", "false");
-  if (sketchLinearPatternHint) sketchLinearPatternHint.hidden = true;
 }
 
 function cancelSketchPattern() {
