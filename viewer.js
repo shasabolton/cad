@@ -48,6 +48,8 @@ const sketchConfirmName = document.getElementById("sketch-confirm-name");
 const sketchConfirmPlane = document.getElementById("sketch-confirm-plane");
 const sketchDropExternalLabel = document.getElementById("sketch-drop-external-label");
 const sketchDropExternal = document.getElementById("sketch-drop-external");
+const sketchPasteRelationsLabel = document.getElementById("sketch-paste-relations-label");
+const sketchPasteRelations = document.getElementById("sketch-paste-relations");
 const sketchSaveButton = document.getElementById("sketch-save");
 const sketchCancelButton = document.getElementById("sketch-cancel");
 const pointButton = document.getElementById("point-tool");
@@ -530,6 +532,10 @@ let sketchNodeSelection = [];
 let sketchArm = false;
 let sketchPlanePick = false;
 let sketchPlaneDraft = null;
+let sketchClipboard = null;
+let sketchPasteDraft = null;
+let pasteIncludeRelations = true;
+let lastViewPointer = null;
 let selectedPlaneHold = null;
 const sketches = [];
 const features = [];
@@ -1630,6 +1636,7 @@ function exitDesignSketchEdit() {
   cancelSketchPlanePick();
   cancelSketchPattern();
   sketchPlaneDraft = null;
+  sketchPasteDraft = null;
   sketchEditing = false;
   sketchSession = null;
   syncSketchChrome();
@@ -4840,6 +4847,14 @@ function rebuildSketchLines() {
   if (!editingFeatureSkipId()) syncMeasuredVariables();
 }
 
+function paintPasteRelationsOption() {
+  if (!sketchPasteRelationsLabel) return;
+  const draft = sketchEditActive() && sketchPasteDraft && sketchPasteDraft.sketchId === selectedSketch.id ? sketchPasteDraft : null;
+  const live = !!(draft && draft.relations.length && draft.pointIds.some((id) => sketchPointById(selectedSketch, id)));
+  sketchPasteRelationsLabel.hidden = !live;
+  if (sketchPasteRelations) sketchPasteRelations.checked = live ? draft.include : pasteIncludeRelations;
+}
+
 function paintSplineTool() {
   const show = sketchEditActive();
   if (sketchToolbar) sketchToolbar.hidden = !show;
@@ -4861,6 +4876,7 @@ function paintSplineTool() {
     sketchDropExternalLabel.hidden = !showDrop;
     if (sketchDropExternal) sketchDropExternal.checked = !!(sketchPlaneDraft && sketchPlaneDraft.dropExternal);
   }
+  paintPasteRelationsOption();
   if (splineButton) {
     splineButton.setAttribute("aria-pressed", splineTool && show ? "true" : "false");
     splineButton.title = splineMode === "ends" ? "Spline, end handles" : "Spline";
@@ -8732,6 +8748,7 @@ function syncDesignSketchModel() {
   const key = designSketchKey();
   if (key === designSketchSignature) return;
   designSketchSignature = key;
+  paintPasteRelationsOption();
   syncSketchLineElements();
   syncSketchArcElements();
   syncSketchSplineElements();
@@ -19360,6 +19377,9 @@ if (sketchConfirmPlane) {
     else beginSketchPlanePick();
   });
 }
+if (sketchPasteRelations) {
+  sketchPasteRelations.addEventListener("change", () => applyPasteRelations(sketchPasteRelations.checked));
+}
 if (sketchDropExternal) {
   sketchDropExternal.addEventListener("change", () => {
     if (!sketchEditActive() || !selectedSketch || !sketchPlaneDraft) return;
@@ -20243,6 +20263,299 @@ function openPartMenu(event, hit) {
   }
   menu.append(menuItem("Show all", showAllParts), menuItem("All opaque", makeAllOpaque));
   placeMenu(event.clientX, event.clientY);
+}
+
+// Only entities of the sketch being edited. Selected references to other
+// sketches and solids stay where they are.
+function ownSketchSelection(sketch) {
+  const empty = { points: [], lines: [], arcs: [], curves: [], nodes: [] };
+  if (!sketch) return empty;
+  const ownCurve = (id) => (sketch.curves || []).find((curve) => curve && curve.id === id && curve.type === "spline");
+  return {
+    points: livePointSelection().filter((id) => {
+      const point = sketchPointById(sketch, id);
+      return !!(point && point.at && !point.imageId);
+    }),
+    lines: liveLineSelection().filter((id) => sketchLineById(sketch, id)),
+    arcs: liveArcSelection().filter((id) => sketchArcById(sketch, id)),
+    curves: liveSplineCurveSelection().filter((id) => ownCurve(id)),
+    nodes: splineDraft ? [] : liveSplineSelection().filter((node) => ownCurve(node.curveId)),
+  };
+}
+
+function sketchSelectionCount(selection) {
+  return selection.points.length + selection.lines.length + selection.arcs.length + selection.curves.length + selection.nodes.length;
+}
+
+function deleteSketchSelection(withPoints) {
+  if (!selectedSketch) return false;
+  const selection = ownSketchSelection(selectedSketch);
+  if (!sketchSelectionCount(selection)) return false;
+  if (selection.nodes.length) deleteSplineNodes(selection.nodes.slice());
+  if (selection.curves.length) deleteSketchSplines(selection.curves.slice());
+  if (selection.lines.length) deleteSketchLines(selection.lines.slice(), withPoints);
+  if (selection.arcs.length) deleteSketchArcs(selection.arcs.slice(), withPoints);
+  if (selection.points.length) deleteSketchPoints(selection.points.slice());
+  return true;
+}
+
+function deleteSelectedRelation() {
+  if (!relationSelection || !selectedSketch) return false;
+  const id = relationSelection;
+  const relation = sketchRelationById(selectedSketch, id);
+  const partner = relation && relation.type === "line" ? axisPartner(selectedSketch, relation) : null;
+  clearRelationSelection();
+  if (partner) removeCoincident([relation, partner]);
+  else removeSketchRelation(id);
+  return true;
+}
+
+// A copy holds the selected geometry, the points it is built on, and the
+// relations among those points. Relations that reach outside the copy (the
+// origin, other entities, other sketches or solids) are left behind. Arc
+// radius locks and spline handle locks are part of their curve, so they
+// travel with it whether or not relations are included.
+function copySketchSelection() {
+  const sketch = selectedSketch;
+  if (!sketch || !sketchEditActive()) return false;
+  const selection = ownSketchSelection(sketch);
+  if (!sketchSelectionCount(selection)) return false;
+  ensureSketchSplineArms(sketch);
+  const pointIds = new Set();
+  const lineIds = new Set();
+  const arcIds = new Set(selection.arcs);
+  const curveIds = new Set(selection.curves);
+  const lockIds = new Set();
+  const loosePoints = new Set(selection.points);
+  const knotsByCurve = new Map();
+  for (const node of selection.nodes) {
+    if (!knotsByCurve.has(node.curveId)) knotsByCurve.set(node.curveId, new Set());
+    knotsByCurve.get(node.curveId).add(node.index);
+  }
+  // A marquee picks knots, not curves. Every knot picked means the curve.
+  for (const [curveId, indices] of knotsByCurve) {
+    const curve = (sketch.curves || []).find((item) => item && item.id === curveId);
+    if (!curve) continue;
+    if (curve.pointIds.every((id, index) => indices.has(index))) {
+      curveIds.add(curveId);
+      continue;
+    }
+    for (const index of indices) {
+      const id = splineKnotId(curve, index);
+      if (id) loosePoints.add(id);
+    }
+  }
+  for (const id of loosePoints) pointIds.add(id);
+  const addLine = (id) => {
+    const line = sketchLineById(sketch, id);
+    if (!line) return;
+    lineIds.add(id);
+    pointIds.add(line.a);
+    pointIds.add(line.b);
+  };
+  for (const id of selection.lines) addLine(id);
+  for (const id of arcIds) {
+    const arc = sketchArcById(sketch, id);
+    pointIds.add(arc.center);
+    pointIds.add(arc.start);
+    pointIds.add(arc.end);
+  }
+  for (const id of curveIds) {
+    const curve = (sketch.curves || []).find((item) => item && item.id === id);
+    for (const ref of splineCurveRefs(curve)) pointIds.add(ref);
+    for (const arm of curve.arms || []) {
+      if (!arm) continue;
+      if (arm.posLine) addLine(arm.posLine);
+      if (arm.negLine) addLine(arm.negLine);
+      if (arm.collinear) lockIds.add(arm.collinear);
+      if (arm.equal) lockIds.add(arm.equal);
+    }
+  }
+  const points = packSketchPoints((sketch.points || []).filter((point) => point && pointIds.has(point.id)));
+  if (!points.length) return false;
+  const kept = new Set(points.map((point) => point.id));
+  const structural = [];
+  const relations = [];
+  for (const relation of sketch.relations || []) {
+    if (!relation) continue;
+    const refs = relationPointRefs(relation);
+    if (!refs.length || !refs.every((ref) => kept.has(ref))) continue;
+    if (relation.type === "spline" && !curveIds.has(relation.curve)) continue;
+    if (relation.type === "radius" || lockIds.has(relation.id)) structural.push(relation);
+    else relations.push(relation);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.at[0]);
+    minY = Math.min(minY, point.at[1]);
+    maxX = Math.max(maxX, point.at[0]);
+    maxY = Math.max(maxY, point.at[1]);
+  }
+  sketchClipboard = {
+    points,
+    lines: packSketchLines((sketch.lines || []).filter((line) => line && lineIds.has(line.id)), sketch.points),
+    arcs: packSketchArcs((sketch.arcs || []).filter((arc) => arc && arcIds.has(arc.id)), sketch.points),
+    curves: (sketch.curves || []).filter((curve) => curve && curveIds.has(curve.id)).map(packCurve).filter(Boolean),
+    structural: packSketchRelations(structural, sketch),
+    relations: packSketchRelations(relations, sketch),
+    selected: {
+      points: [...loosePoints].filter((id) => kept.has(id)),
+      lines: selection.lines.slice(),
+      arcs: [...arcIds],
+      curves: [...curveIds],
+    },
+    center: [(minX + maxX) / 2, (minY + maxY) / 2],
+  };
+  return true;
+}
+
+function cutSketchSelection() {
+  if (!copySketchSelection()) return false;
+  deleteSketchSelection(true);
+  return true;
+}
+
+const CLIP_PLAIN_KEYS = new Set(["type", "axis", "between", "variable", "expression", "driven"]);
+
+function remapClipIds(value, ids, key) {
+  if (typeof value === "string") return !CLIP_PLAIN_KEYS.has(key) && ids.has(value) ? ids.get(value) : value;
+  if (Array.isArray(value)) return value.map((item) => remapClipIds(item, ids, key));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [name, item] of Object.entries(value)) out[name] = remapClipIds(item, ids, name);
+    return out;
+  }
+  return value;
+}
+
+function pasteRelationLive(sketch, relation) {
+  if (relation.type === "spline" && !sketchCurveRecord(relation.curve)) return false;
+  return relationPointRefs(relation).every((ref) => !!sketchPointById(sketch, ref));
+}
+
+// New ids keep a paste apart from its source, so it can go back into the
+// same sketch or into another one. Relations are remapped with the points.
+function pasteSketchClipboard(at) {
+  const sketch = selectedSketch;
+  const clip = sketchClipboard;
+  if (!sketch || !clip || !sketchEditActive()) return false;
+  const ids = new Map();
+  const fresh = (record) => {
+    if (record && typeof record.id === "string" && !ids.has(record.id)) ids.set(record.id, newId());
+  };
+  for (const list of [clip.points, clip.lines, clip.arcs, clip.curves, clip.structural, clip.relations]) {
+    for (const record of list) fresh(record);
+  }
+  const dx = at ? at[0] - clip.center[0] : 10;
+  const dy = at ? at[1] - clip.center[1] : -10;
+  const shift = (record) => {
+    if (record.type === "fixed" && Array.isArray(record.at)) record.at = [record.at[0] + dx, record.at[1] + dy];
+    return record;
+  };
+  const points = readSketchPoints(remapClipIds(clip.points, ids).map((point) => ({
+    id: point.id,
+    at: [point.at[0] + dx, point.at[1] + dy],
+  })));
+  const lines = readSketchLines(remapClipIds(clip.lines, ids), points);
+  const arcs = readSketchArcs(remapClipIds(clip.arcs, ids), points);
+  const curves = readSketchCurves(remapClipIds(clip.curves, ids), points);
+  const structural = readSketchRelations(remapClipIds(clip.structural, ids).map(shift), points);
+  const relations = readSketchRelations(remapClipIds(clip.relations, ids).map(shift), points);
+  historyNote();
+  sketch.points = (sketch.points || []).concat(points);
+  sketch.lines = (sketch.lines || []).concat(lines);
+  sketch.arcs = (sketch.arcs || []).concat(arcs);
+  sketch.curves = (sketch.curves || []).concat(curves);
+  sketch.relations = (sketch.relations || []).concat(structural);
+  const kept = relations.filter((relation) => pasteRelationLive(sketch, relation));
+  if (pasteIncludeRelations) sketch.relations = sketch.relations.concat(kept.map(cloneSketchRelation));
+  ensureSketchSplineArms(sketch);
+  sketchPasteDraft = {
+    sketchId: sketch.id,
+    pointIds: points.map((point) => point.id),
+    relations: kept,
+    include: pasteIncludeRelations,
+  };
+  const mapped = (list) => list.map((id) => ids.get(id)).filter(Boolean);
+  clearSketchEditSelection();
+  pointSelection = mapped(clip.selected.points);
+  lineSelection = mapped(clip.selected.lines);
+  arcSelection = mapped(clip.selected.arcs);
+  splineCurveSelection = mapped(clip.selected.curves);
+  refreshSketchAfterRelation();
+  paintPointSelection();
+  paintLineSelection();
+  paintArcSelection();
+  paintSplineCurveSelection();
+  paintSplineTool();
+  return true;
+}
+
+function applyPasteRelations(include) {
+  const sketch = selectedSketch;
+  const draft = sketchPasteDraft;
+  pasteIncludeRelations = !!include;
+  if (!sketch || !draft || draft.sketchId !== sketch.id || !sketchEditActive()) {
+    paintSplineTool();
+    return;
+  }
+  if (draft.include === pasteIncludeRelations) return;
+  historyNote();
+  draft.include = pasteIncludeRelations;
+  const ids = new Set(draft.relations.map((relation) => relation.id));
+  if (!draft.include) {
+    const current = new Map((sketch.relations || []).filter((relation) => relation && ids.has(relation.id)).map((relation) => [relation.id, relation]));
+    draft.relations = draft.relations.map((relation) => cloneSketchRelation(current.get(relation.id) || relation));
+    sketch.relations = (sketch.relations || []).filter((relation) => relation && !ids.has(relation.id));
+  } else {
+    const present = new Set((sketch.relations || []).map((relation) => relation && relation.id));
+    for (const relation of draft.relations) {
+      if (present.has(relation.id) || !pasteRelationLive(sketch, relation)) continue;
+      sketch.relations.push(cloneSketchRelation(relation));
+    }
+    solveSketchDistances(sketch);
+  }
+  refreshSketchAfterRelation();
+  paintSplineTool();
+}
+
+function sketchPastePoint(event) {
+  if (!event || !selectedSketch) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return null;
+  return eventToPlanePoint(event, selectedSketch.plane);
+}
+
+function openSketchSpaceMenu(event) {
+  if (!sketchEditActive()) return false;
+  closeMenu();
+  const at = sketchPastePoint(event);
+  const selection = ownSketchSelection(selectedSketch);
+  const count = sketchSelectionCount(selection);
+  menu.append(menuItem("Normal to sketch plane", lookNormalToActiveSketch, null, "N"));
+  const edits = [];
+  if (count) {
+    edits.push(
+      menuItem("Cut", cutSketchSelection, null, "Ctrl+X"),
+      menuItem("Copy", copySketchSelection, null, "Ctrl+C"),
+    );
+  }
+  if (sketchClipboard) edits.push(menuItem("Paste", () => pasteSketchClipboard(at), null, "Ctrl+V"));
+  if (count) {
+    edits.push(menuItem("Delete", () => deleteSketchSelection(false), "danger", "Del"));
+    if (selection.lines.length || selection.arcs.length) edits.push(menuItem("Delete with points", () => deleteSketchSelection(true), "danger"));
+  } else if (relationSelection) {
+    edits.push(menuItem("Delete relation", deleteSelectedRelation, "danger", "Del"));
+  }
+  if (edits.length) menu.append(document.createElement("hr"), ...edits);
+  if (hasViewOverrides()) {
+    menu.append(document.createElement("hr"), menuItem("Show all", showAllParts), menuItem("All opaque", makeAllOpaque));
+  }
+  placeMenu(event.clientX, event.clientY);
+  return true;
 }
 
 function resize() {
@@ -21157,6 +21470,10 @@ function endDrag(event) {
       openSectionMenu(event, hit.mesh, hit);
       return;
     }
+    if (!hit || hit.kind === "plane") {
+      openSketchSpaceMenu(event);
+      return;
+    }
   }
   if (hit && hit.kind === "part") {
     const face = featurePlaneFromHit(hit);
@@ -21169,7 +21486,6 @@ function endDrag(event) {
     openPlaneMenu(event, hit.mesh, { point: hit.point });
     return;
   }
-  if (!hit && !hasViewOverrides()) return;
   if (hit && hit.kind === "image") openImageMenu(event, hit);
   else openPartMenu(event, hit && hit.kind === "part" ? hit : null);
 }
@@ -21958,6 +22274,16 @@ window.addEventListener("keydown", (event) => {
       redoHistory();
       return;
     }
+    if ((key === "c" || key === "x" || key === "v") && !event.shiftKey && sketchEditActive() && placeState === "idle" && !sketchArm && !sketchPlanePick) {
+      const done = key === "c" ? copySketchSelection()
+        : key === "x" ? cutSketchSelection()
+          : pasteSketchClipboard(lastViewPointer ? sketchPastePoint(lastViewPointer) : null);
+      if (done) {
+        event.preventDefault();
+        closeMenu();
+      }
+      return;
+    }
   }
   if (event.key !== "Delete" || mode === "svg" || event.repeat) return;
   if (placeState !== "idle" || sketchArm || sketchPlanePick) return;
@@ -21966,12 +22292,7 @@ window.addEventListener("keydown", (event) => {
   if (relationSelection && sketchEditActive()) {
     event.preventDefault();
     closeMenu();
-    const id = relationSelection;
-    const relation = sketchRelationById(selectedSketch, id);
-    const partner = relation && relation.type === "line" ? axisPartner(selectedSketch, relation) : null;
-    clearRelationSelection();
-    if (partner) removeCoincident([relation, partner]);
-    else removeSketchRelation(id);
+    deleteSelectedRelation();
     return;
   }
   if (objectSelection.length > 1 && !selectedSketch) {
@@ -22056,6 +22377,12 @@ window.addEventListener("pointerdown", (event) => {
 });
 
 new ResizeObserver(resize).observe(viewport);
+viewport.addEventListener("pointermove", (event) => {
+  lastViewPointer = { clientX: event.clientX, clientY: event.clientY };
+}, { passive: true });
+viewport.addEventListener("pointerleave", () => {
+  lastViewPointer = null;
+});
 
 const handles = document.getElementById("handles");
 const handleButtons = [];

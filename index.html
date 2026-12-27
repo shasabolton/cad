@@ -431,14 +431,18 @@
     #view:has(#sketch-confirm:not([hidden])) #status {
       top: 52px;
     }
-    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]))) #status {
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]), #sketch-paste-relations-label:not([hidden]))) #status {
       top: 84px;
     }
     #view:has(#sketch-confirm:not([hidden])) #place-prompt {
       top: 52px;
     }
-    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]))) #place-prompt {
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden]), #sketch-paste-relations-label:not([hidden]))) #place-prompt {
       top: 84px;
+    }
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden])):has(#sketch-paste-relations-label:not([hidden]))) #status,
+    #view:has(#sketch-confirm:not([hidden]):has(#sketch-drop-external-label:not([hidden])):has(#sketch-paste-relations-label:not([hidden]))) #place-prompt {
+      top: 104px;
     }
     #sketch-confirm-name {
       min-width: 0;
@@ -468,7 +472,8 @@
       background: var(--bg-hover);
       color: var(--ink);
     }
-    #sketch-drop-external-label {
+    #sketch-drop-external-label,
+    #sketch-paste-relations-label {
       flex: 1 0 100%;
       display: flex;
       align-items: center;
@@ -478,7 +483,8 @@
       font: 500 12px/1.3 "Segoe UI", system-ui, sans-serif;
       cursor: pointer;
     }
-    #sketch-drop-external-label[hidden] {
+    #sketch-drop-external-label[hidden],
+    #sketch-paste-relations-label[hidden] {
       display: none;
     }
     #sketch-confirm button:not(#sketch-confirm-plane) {
@@ -2935,6 +2941,10 @@
       <label id="sketch-drop-external-label" hidden>
         <input id="sketch-drop-external" type="checkbox">
         Remove external relations
+      </label>
+      <label id="sketch-paste-relations-label" hidden>
+        <input id="sketch-paste-relations" type="checkbox" checked>
+        Include relations in paste
       </label>
     </div>
     <p id="status"></p>
