@@ -329,13 +329,10 @@
       outline-offset: 1px;
     }
     #tabs {
-      flex: none;
       display: flex;
       gap: 4px;
       align-items: center;
       padding: 3px 8px;
-      background: var(--bg-panel);
-      border-top: 1px solid var(--border);
     }
     #tabs button {
       appearance: none;
@@ -740,6 +737,8 @@
       flex-direction: column;
       gap: 8px;
       width: min(22rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
       margin: 0;
       padding: 12px;
       background: var(--bg-panel);
@@ -1547,6 +1546,76 @@
       background: var(--bg-hover-strong);
       color: var(--ink);
     }
+    #view form[role="dialog"] {
+      box-sizing: border-box;
+      overscroll-behavior: contain;
+    }
+    #view form .panel-head {
+      position: sticky;
+      top: -12px;
+      z-index: 1;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: -12px -12px 0;
+      padding: 12px 8px 4px 12px;
+      background: var(--bg-panel);
+    }
+    #view form .panel-head p {
+      flex: 1 1 auto;
+      min-width: 0;
+      align-self: center;
+    }
+    #view form .panel-min {
+      appearance: none;
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      margin: -6px 0 -6px 0;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+    #view form .panel-min:hover,
+    #view form .panel-min:focus-visible {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #view form .panel-min:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    #view form .panel-min svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+      transition: transform 0.15s ease;
+    }
+    #view form.minimized .panel-min svg {
+      transform: rotate(180deg);
+    }
+    #view form.minimized {
+      width: auto;
+      max-width: min(22rem, calc(100% - 32px));
+      overflow: hidden;
+    }
+    #view form.minimized > :not(.panel-head) {
+      display: none;
+    }
+    #view form.minimized .panel-head {
+      position: static;
+      padding-bottom: 0;
+    }
+    #view form.minimized .panel-head p {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     #handles {
       position: absolute;
       inset: 0;
@@ -1638,21 +1707,18 @@
     #handles button[data-handle="origin"][data-dragging="true"] {
       background: #ff6a4f;
     }
+    #footer {
+      flex: none;
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
     #touch-mods {
       display: none;
-      position: fixed;
-      z-index: 8;
-      left: 50%;
-      bottom: calc(48px + env(safe-area-inset-bottom, 0px));
-      transform: translateX(-50%);
-      box-sizing: border-box;
-      width: min(22rem, calc(100vw - 16px));
+      justify-content: center;
       gap: 8px;
-      padding: 6px;
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      box-shadow: 0 12px 32px var(--shadow);
+      padding: 6px 8px;
+      border-top: 1px solid var(--border);
       user-select: none;
       touch-action: none;
     }
@@ -1660,6 +1726,7 @@
       appearance: none;
       flex: 1 1 0;
       min-width: 0;
+      max-width: 12rem;
       height: 40px;
       padding: 0 10px;
       border: 1px solid var(--border);
@@ -3125,16 +3192,18 @@
       <g class="edge-nodes"></g>
     </svg>
     <div id="menu" hidden role="menu"></div>
-    <div id="touch-mods">
+  </div>
+  <div id="footer">
+    <nav id="tabs" aria-label="View">
+      <button type="button" data-tab="3d" aria-pressed="true">3D</button>
+      <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
+      <button type="button" data-tab="svg" aria-pressed="false">SVG</button>
+    </nav>
+    <div id="touch-mods" role="group" aria-label="Touch modifiers">
       <button type="button" id="touch-right" aria-pressed="false">Right click</button>
       <button type="button" id="touch-shift" aria-pressed="false">Shift</button>
     </div>
   </div>
-  <nav id="tabs" aria-label="View">
-    <button type="button" data-tab="3d" aria-pressed="true">3D</button>
-    <button type="button" data-tab="sheet" aria-pressed="false">Parts sheet</button>
-    <button type="button" data-tab="svg" aria-pressed="false">SVG</button>
-  </nav>
     </div>
   </div>
   <script type="module" src="viewer.js"></script>

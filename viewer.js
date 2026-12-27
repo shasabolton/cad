@@ -72,7 +72,6 @@ const edgeButton = document.getElementById("edge-tool");
 const edgeFit = document.getElementById("edge-fit");
 const edgeFitInput = document.getElementById("edge-fit-mm");
 const sketchLinearPatternButton = document.getElementById("sketch-linear-pattern-tool");
-const touchMods = document.getElementById("touch-mods");
 const touchRightButton = document.getElementById("touch-right");
 const touchShiftButton = document.getElementById("touch-shift");
 const sketchLinearPatternPrompt = document.getElementById("sketch-linear-pattern-prompt");
@@ -184,6 +183,34 @@ const variableMeasureNote = document.getElementById("variable-measure-note");
 const variableMeasureField = document.getElementById("variable-measure-field");
 const variableMeasureBin = document.getElementById("variable-measure-bin");
 const variableMeasureValue = document.getElementById("variable-measure-value");
+
+// Each prompt panel gets a header with a minimize button, so the view behind
+// it can be seen and picked while the prompt stays open. Closing a prompt
+// restores it, so the next time it opens it shows in full.
+function makePanelMinimizable(panel) {
+  const title = panel.querySelector(":scope > p");
+  const head = document.createElement("div");
+  head.className = "panel-head";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "panel-min";
+  toggle.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 9.7 8 5.9l3.6 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const setMinimized = (minimized) => {
+    panel.classList.toggle("minimized", minimized);
+    toggle.setAttribute("aria-expanded", String(!minimized));
+    toggle.setAttribute("aria-label", minimized ? "Expand panel" : "Minimize panel");
+    toggle.title = minimized ? "Expand panel" : "Minimize panel";
+  };
+  toggle.addEventListener("click", () => setMinimized(!panel.classList.contains("minimized")));
+  panel.prepend(head);
+  if (title) head.append(title);
+  head.append(toggle);
+  setMinimized(false);
+  new MutationObserver(() => {
+    if (panel.hidden) setMinimized(false);
+  }).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+}
+for (const panel of viewport.querySelectorAll('form[role="dialog"]')) makePanelMinimizable(panel);
 
 const THEME_STORAGE_KEY = "talkingHeadTheme";
 const THEME_COLORS = {
@@ -21376,7 +21403,7 @@ sketchOverlay.addEventListener("wheel", onViewWheel, { passive: false });
 
 // Touch on the 3D view acts like the left mouse button. One finger taps and
 // drags as a left click. Two fingers pinch to zoom, drag to pan, and twist to
-// roll. On a phone or tablet the Right click and Shift buttons at the bottom
+// roll. On a phone or tablet the Right click and Shift buttons in the footer
 // stay held: while Right click is held, a touch is a right click, and while
 // Shift is held, a touch carries Shift. Clicks are replayed as pointer events
 // on the touched element, so every mouse path runs unchanged. A replay must
@@ -21389,7 +21416,6 @@ let touchShiftHeld = false;
 
 function touchTargetsView(target) {
   if (mode === "svg" || !target) return false;
-  if (touchMods && touchMods.contains(target)) return false;
   return target === view || sketchOverlay.contains(target) || !!(designSketch && designSketch.contains(target));
 }
 
