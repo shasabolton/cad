@@ -178,6 +178,12 @@ const variablePromptText = document.getElementById("variable-prompt-text");
 const variableNameInput = document.getElementById("variable-name");
 const variableValueInput = document.getElementById("variable-value");
 const variableNote = document.getElementById("variable-note");
+const variableWrap = document.getElementById("variable-wrap");
+const variableMeasuredInput = document.getElementById("variable-measured");
+const variableMeasureNote = document.getElementById("variable-measure-note");
+const variableMeasureField = document.getElementById("variable-measure-field");
+const variableMeasureBin = document.getElementById("variable-measure-bin");
+const variableMeasureValue = document.getElementById("variable-measure-value");
 
 const THEME_STORAGE_KEY = "talkingHeadTheme";
 const THEME_COLORS = {
@@ -529,6 +535,11 @@ let mirrorSession = null;
 let linearPatternSession = null;
 let sketchPatternSession = null;
 let featureRebuildLock = 0;
+let variableMeasureRefs = [];
+let measuredSyncDepth = 0;
+let measuredTreeFrame = 0;
+let measureLeaderMaterial = null;
+const measuredErrors = new Map();
 let pointTool = false;
 let constraintMode = null;
 let relationSelection = null;
@@ -1389,6 +1400,7 @@ function paintPlanes() {
   const picked = new Set(
     objectSelection.filter((item) => item.kind === "plane").map((item) => item.key)
   );
+  for (const axis of measurePlaneAxes()) picked.add(planeKey(axis));
   for (const plane of allPlanes()) {
     const material = plane.material;
     const edge = plane.userData.edge.material;
@@ -2271,15 +2283,13 @@ function rebuildTree() {
     });
   }
   for (const variable of variableList()) {
-    const source = variableSource(variable);
-    const shown = formatVariableValue(variable.value);
-    const live = source && source !== shown;
-    const assignment = `$.${variable.name}=${source}`;
+    const shown = variableTreeLabel(variable);
     appendDesignLeaf({
       key: `variable:${variable.id}`,
       kind: "variable",
-      name: assignment,
-      title: live ? `${assignment} (${shown})` : assignment,
+      name: shown.name,
+      title: shown.title,
+      value: shown.value,
       selectedKeys,
       bare: true,
       variableId: variable.id,
@@ -2401,6 +2411,7 @@ treeBody.addEventListener("click", (event) => {
   }
   if (node.dataset.kind === "plane" || node.dataset.kind === "sketch" || node.dataset.kind === "origin" || node.dataset.kind === "feature" || node.dataset.kind === "part") {
     if (!event.target.closest(".label")) return;
+    if (takeVariableMeasureTreePick(node)) return;
     if (planeSession && takePlaneSessionTreePick(node)) return;
     if (booleanSession && takeBooleanSessionTreePick(node)) return;
     if (extrudeSession && takeExtrudeScopeTreePick(node)) return;
@@ -4799,6 +4810,7 @@ function rebuildSketchLines() {
   if (booleanSession) syncBooleanPrompt();
   if (mirrorSession) syncMirrorPrompt();
   if (linearPatternSession) syncLinearPatternPrompt();
+  if (!editingFeatureSkipId()) syncMeasuredVariables();
 }
 
 function paintSplineTool() {
@@ -13946,7 +13958,12 @@ function normalizeVariables() {
     const source = hasSource
       ? record.source.trim()
       : (typeof value === "number" ? String(value) : formatVariableValue(value));
-    variables.push({ id, name, value, source });
+    const variable = { id, name, value, source };
+    if (record.measured === true) {
+      variable.measured = true;
+      variable.refs = readMeasureRefs(record.refs);
+    }
+    variables.push(variable);
   }
   projectParameters.variables = variables;
   rebuildVariableValues();
@@ -13969,6 +13986,8 @@ function snapshotVariables() {
       name: variable.name,
       value: cloneVariableValue(variable.value),
       source: variableSource(variable),
+      measured: !!variable.measured,
+      refs: variable.measured ? structuredClone(variable.refs || []) : null,
     })),
     relations: sketches.flatMap((sketch) => (sketch.relations || []).map((relation) => ({
       sketchId: sketch.id,
@@ -13998,6 +14017,13 @@ function restoreVariables(snapshot) {
     variable.name = record.name;
     variable.value = cloneVariableValue(record.value);
     variable.source = record.source;
+    if (record.measured) {
+      variable.measured = true;
+      variable.refs = structuredClone(record.refs || []);
+    } else {
+      delete variable.measured;
+      delete variable.refs;
+    }
   }
   if (!snapshot || !snapshot.relations) return;
   const relationByKey = new Map(snapshot.relations.map((record) => [`${record.sketchId}:${record.id}`, record]));
@@ -14062,6 +14088,11 @@ function rebuildVariableValues() {
     const mark = state.get(variable.id);
     if (mark === "done" || mark === "visiting") return;
     state.set(variable.id, "visiting");
+    if (variable.measured) {
+      variable.source = variableSource(variable);
+      state.set(variable.id, "done");
+      return;
+    }
     const source = variableSource(variable);
     variable.source = source;
     for (const name of measureRefNames(source)) {
@@ -14270,7 +14301,7 @@ function driveVariable(variable) {
   rebuildTree();
 }
 
-function commitVariableEdit(variable, name, value, source) {
+function commitVariableEdit(variable, name, value, source, measureRefs = null) {
   const clean = cloneVariableValue(value);
   const text = typeof source === "string" && source.trim() ? source.trim() : variableSource({ value: clean, source });
   if (!VARIABLE_NAME.test(name)) {
@@ -14289,9 +14320,19 @@ function commitVariableEdit(variable, name, value, source) {
   }
   const snapshot = snapshotVariables();
   const oldName = variable.name;
-  variable.name = name;
-  variable.value = clean;
-  variable.source = text;
+  const assign = () => {
+    variable.name = name;
+    variable.value = clean;
+    variable.source = text;
+    if (measureRefs) {
+      variable.measured = true;
+      variable.refs = structuredClone(measureRefs);
+    } else {
+      delete variable.measured;
+      delete variable.refs;
+    }
+  };
+  assign();
   if (oldName !== name) rewriteDrivenNames(oldName, name);
   rebuildVariableValues();
   const problem = drivenFitProblem();
@@ -14305,7 +14346,9 @@ function commitVariableEdit(variable, name, value, source) {
   const nameChanged = !previous || name !== previous.name;
   const valueChanged = snapshot.variables.some((record) => {
     const current = variableById(record.id);
-    return !current || current.name !== record.name || current.source !== record.source || !variableValuesEqual(current.value, record.value);
+    return !current || current.name !== record.name || current.source !== record.source || !variableValuesEqual(current.value, record.value)
+      || !!current.measured !== record.measured
+      || (record.measured && JSON.stringify(current.refs || []) !== JSON.stringify(record.refs || []));
   }) || snapshot.relations.some((record) => {
     const sketch = sketches.find((item) => item.id === record.sketchId);
     const relation = sketch && (sketch.relations || []).find((item) => item && item.id === record.id);
@@ -14317,9 +14360,7 @@ function commitVariableEdit(variable, name, value, source) {
   }
   restoreVariables(snapshot);
   historyNote();
-  variable.name = name;
-  variable.value = clean;
-  variable.source = text;
+  assign();
   if (oldName !== name) rewriteDrivenNames(oldName, name);
   rebuildExpressions({ solve: true });
   rebuildTree();
@@ -14345,6 +14386,9 @@ function hideVariablePrompt() {
   if (variablePrompt) variablePrompt.hidden = true;
   setVariableNote("");
   clearVariableStatus();
+  variableMeasureRefs = [];
+  if (variableMeasuredInput) variableMeasuredInput.checked = false;
+  syncVariableMeasureUi();
 }
 
 function closeVariablePrompt() {
@@ -14362,7 +14406,11 @@ function openVariablePrompt(variable, seed) {
   variableNameInput.value = variable ? variable.name : seedName;
   variableValueInput.value = variable ? variableSource(variable) : seedValue;
   setVariableNote("");
+  const measured = !!(variable && variable.measured);
+  variableMeasureRefs = measured ? readMeasureRefs(variable.refs) : [];
+  if (variableMeasuredInput) variableMeasuredInput.checked = measured;
   variablePrompt.hidden = false;
+  syncVariableMeasureUi();
   if (!variable && seedName) {
     variableValueInput.focus();
     variableValueInput.select();
@@ -14392,6 +14440,10 @@ function editVariable(variable) {
 function submitVariablePrompt() {
   if (!variablePrompt || variablePrompt.hidden) return;
   const name = String(variableNameInput && variableNameInput.value || "").trim();
+  if (variableMeasuredInput && variableMeasuredInput.checked) {
+    submitMeasuredVariable(name);
+    return;
+  }
   const entered = variableValueInput ? variableValueInput.value : "";
   const entry = readVariableEntry(entered);
   if (!entry) {
@@ -14451,6 +14503,7 @@ function deleteVariable(variable) {
   const list = ensureVariables();
   const index = list.findIndex((item) => item.id === variable.id);
   if (index >= 0) list.splice(index, 1);
+  measuredErrors.delete(variable.id);
   rebuildExpressions({ solve: true });
   rebuildTree();
   if (selectedSketch) layoutDesignSketch();
@@ -14461,6 +14514,660 @@ function createVariable() {
   closeMenu();
   if (variablePromptWait) finishVariablePrompt(null);
   openVariablePrompt(null);
+}
+
+// A measured variable keeps refs to one or two entities. Its value is their
+// distance, a line's length or a circle's radius, and is re-read after every
+// rebuild. It is never evaluated from its source.
+const MEASURE_REF_KINDS = new Set(["origin", "point", "solidVertex", "axis", "sketchLine", "sketchArc", "edge", "plane"]);
+const MAX_MEASURE_REFS = 2;
+const MEASURED_SYNC_DEPTH = 3;
+
+function measureRefKey(ref) {
+  if (!ref || typeof ref !== "object") return "";
+  if (ref.kind === "origin") return "origin";
+  if (ref.kind === "point") return `point:${ref.sketchId}:${ref.pointId}`;
+  if (ref.kind === "solidVertex") return `vertex:${ref.id}`;
+  if (ref.kind === "axis") return `axis:${ref.axis}`;
+  if (ref.kind === "sketchLine") return `line:${ref.sketchId}:${ref.lineId}`;
+  if (ref.kind === "sketchArc") return `arc:${ref.sketchId}:${ref.arcId}`;
+  if (ref.kind === "edge") return `edge:${ref.id}`;
+  if (ref.kind === "plane") return `plane:${ref.axis}`;
+  return "";
+}
+
+function readMeasureRefs(list) {
+  if (!Array.isArray(list)) return [];
+  const refs = [];
+  const seen = new Set();
+  for (const ref of list) {
+    if (!ref || typeof ref !== "object" || !MEASURE_REF_KINDS.has(ref.kind)) continue;
+    const key = measureRefKey(ref);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    refs.push(cloneVariableValue(ref));
+    if (refs.length >= MAX_MEASURE_REFS) break;
+  }
+  return refs;
+}
+
+function circleFromWorldSamples(samples) {
+  if (!samples || samples.length < 3) return null;
+  const a = samples[0];
+  const b = samples[Math.floor(samples.length / 3)];
+  const c = samples[Math.floor((samples.length * 2) / 3)];
+  const ab = b.clone().sub(a);
+  const ac = c.clone().sub(a);
+  const normal = new THREE.Vector3().crossVectors(ab, ac);
+  const area2 = normal.lengthSq();
+  if (area2 < 1e-12) return null;
+  const center = a.clone().add(
+    new THREE.Vector3().crossVectors(normal, ab).multiplyScalar(ac.lengthSq())
+      .add(new THREE.Vector3().crossVectors(ac, normal).multiplyScalar(ab.lengthSq()))
+      .multiplyScalar(1 / (2 * area2))
+  );
+  const radius = center.distanceTo(a);
+  if (!(radius > 1e-9)) return null;
+  normal.normalize();
+  const tolerance = Math.max(0.01, radius * 0.01);
+  for (const sample of samples) {
+    if (Math.abs(center.distanceTo(sample) - radius) > tolerance) return null;
+    if (Math.abs(sample.clone().sub(center).dot(normal)) > tolerance) return null;
+  }
+  return { type: "circle", center, normal, radius, samples };
+}
+
+function measureShape(ref) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "origin") return { type: "point", p: new THREE.Vector3(0, 0, 0) };
+  if (ref.kind === "point") {
+    const sketch = sketches.find((item) => item.id === ref.sketchId);
+    const point = sketch && sketchPointById(sketch, ref.pointId);
+    if (!point || !point.at) return null;
+    return { type: "point", p: splineWorldAt(sketch.plane, point.at[0], point.at[1], new THREE.Vector3()) };
+  }
+  if (ref.kind === "solidVertex") {
+    const vertex = topologyVertex(ref.id) || topologyFromRecipe(ref.recipe);
+    return vertex && vertex.kind === "vertex" && vertex.world ? { type: "point", p: vertex.world.clone() } : null;
+  }
+  if (ref.kind === "axis") {
+    if (!isDatumAxis(ref.axis)) return null;
+    const dir = ref.axis === "x" ? new THREE.Vector3(1, 0, 0)
+      : ref.axis === "y" ? new THREE.Vector3(0, 1, 0)
+        : new THREE.Vector3(0, 0, 1);
+    return { type: "line", a: new THREE.Vector3(0, 0, 0), b: dir, bounded: false };
+  }
+  if (ref.kind === "sketchLine") {
+    const sketch = sketches.find((item) => item.id === ref.sketchId);
+    const line = sketch && sketchLineById(sketch, ref.lineId);
+    const ends = sketch && line ? sketchLineWorldEnds(sketch, line) : null;
+    return ends ? { type: "line", a: ends.a, b: ends.b, bounded: true } : null;
+  }
+  if (ref.kind === "sketchArc") {
+    const sketch = sketches.find((item) => item.id === ref.sketchId);
+    const arc = sketch && sketchArcById(sketch, ref.arcId);
+    const center = arc && sketchEndpoint(sketch, arc.center);
+    const start = arc && sketchEndpoint(sketch, arc.start);
+    if (!center || !start) return null;
+    const radius = Math.hypot(start[0] - center[0], start[1] - center[1]);
+    if (!(radius > 1e-9)) return null;
+    return {
+      type: "circle",
+      center: splineWorldAt(sketch.plane, center[0], center[1], new THREE.Vector3()),
+      normal: planeFrame(sketch.plane).normal.clone().normalize(),
+      radius,
+      samples: sketchSamplesWorld(sketch, sketchArcSamples(sketch, arc)),
+    };
+  }
+  if (ref.kind === "edge") {
+    const found = topologyEdge(ref.id) || topologyFromRecipe(ref.recipe);
+    const edge = found && found.kind === "edge" ? found : null;
+    if (!edge) return null;
+    if (!edge.curve) return edge.worldA && edge.worldB ? { type: "line", a: edge.worldA.clone(), b: edge.worldB.clone(), bounded: true } : null;
+    const samples = (edge.worldSamples || []).map((world) => world.clone());
+    if (samples.length < 2) return null;
+    return circleFromWorldSamples(samples) || { type: "curve", samples };
+  }
+  if (ref.kind === "plane") {
+    const frame = resolvePlaneRef(ref);
+    if (!frame || !frame.normal || frame.normal.lengthSq() < 1e-12) return null;
+    return { type: "plane", origin: frame.origin.clone(), normal: frame.normal.clone().normalize() };
+  }
+  return null;
+}
+
+function closestOnMeasureLine(p, line) {
+  const dir = line.b.clone().sub(line.a);
+  const len2 = dir.lengthSq();
+  if (len2 < 1e-18) return line.a.clone();
+  return line.a.clone().addScaledVector(dir, p.clone().sub(line.a).dot(dir) / len2);
+}
+
+function closestOnMeasurePlane(p, plane) {
+  return p.clone().addScaledVector(plane.normal, -p.clone().sub(plane.origin).dot(plane.normal));
+}
+
+function measureLineMid(line) {
+  return line.bounded ? line.a.clone().lerp(line.b, 0.5) : line.a.clone();
+}
+
+const MEASURE_RANK = { point: 0, line: 1, plane: 2 };
+
+function measureSimplePair(a, b) {
+  if (MEASURE_RANK[a.type] > MEASURE_RANK[b.type]) {
+    const swapped = measureSimplePair(b, a);
+    return swapped.points ? { ...swapped, points: swapped.points.slice().reverse() } : swapped;
+  }
+  if (a.type === "point" && b.type === "point") {
+    return { value: a.p.distanceTo(b.p), points: [a.p.clone(), b.p.clone()] };
+  }
+  if (a.type === "point" && b.type === "line") {
+    const q = closestOnMeasureLine(a.p, b);
+    return { value: a.p.distanceTo(q), points: [a.p.clone(), q] };
+  }
+  if (a.type === "point" && b.type === "plane") {
+    const q = closestOnMeasurePlane(a.p, b);
+    return { value: a.p.distanceTo(q), points: [a.p.clone(), q] };
+  }
+  if (a.type === "line" && b.type === "line") {
+    const d1 = a.b.clone().sub(a.a);
+    const d2 = b.b.clone().sub(b.a);
+    if (d1.lengthSq() < 1e-18 || d2.lengthSq() < 1e-18) return { error: "A line has no length." };
+    d1.normalize();
+    d2.normalize();
+    const along = d1.dot(d2);
+    const denom = 1 - along * along;
+    if (denom < 1e-10) {
+      const p = measureLineMid(a);
+      const q = closestOnMeasureLine(p, b);
+      return { value: p.distanceTo(q), points: [p, q], label: "Distance between the lines" };
+    }
+    const w = a.a.clone().sub(b.a);
+    const d = d1.dot(w);
+    const e = d2.dot(w);
+    const p = a.a.clone().addScaledVector(d1, (along * e - d) / denom);
+    const q = b.a.clone().addScaledVector(d2, (e - along * d) / denom);
+    return { value: p.distanceTo(q), points: [p, q] };
+  }
+  if (a.type === "line" && b.type === "plane") {
+    const dir = a.b.clone().sub(a.a);
+    if (dir.lengthSq() < 1e-18) return { error: "A line has no length." };
+    if (Math.abs(dir.normalize().dot(b.normal)) > 1e-6) return { error: "That line crosses the plane." };
+    const p = measureLineMid(a);
+    const q = closestOnMeasurePlane(p, b);
+    return { value: p.distanceTo(q), points: [p, q] };
+  }
+  if (a.type === "plane" && b.type === "plane") {
+    if (Math.abs(a.normal.dot(b.normal)) < 1 - 1e-6) return { error: "Those planes are not parallel." };
+    const q = closestOnMeasurePlane(a.origin, b);
+    return { value: a.origin.distanceTo(q), points: [a.origin.clone(), q], label: "Distance between the planes" };
+  }
+  return { error: "Could not measure those entities." };
+}
+
+function measureRadialDir(circle) {
+  if (circle.samples && circle.samples.length) {
+    const dir = circle.samples[0].clone().sub(circle.center);
+    dir.addScaledVector(circle.normal, -dir.dot(circle.normal));
+    if (dir.lengthSq() > 1e-12) return dir.normalize();
+  }
+  return planeBasisFromNormal(circle.normal).x;
+}
+
+function measurePair(first, second) {
+  if (first.type === "circle" && second.type === "circle") {
+    const gap = first.center.distanceTo(second.center);
+    const aligned = Math.abs(first.normal.dot(second.normal)) > 1 - 1e-6;
+    if (aligned && gap < 1e-4 * Math.max(1, first.radius, second.radius)) {
+      const dir = measureRadialDir(first);
+      return {
+        value: Math.abs(first.radius - second.radius),
+        points: [
+          first.center.clone().addScaledVector(dir, first.radius),
+          first.center.clone().addScaledVector(dir, second.radius),
+        ],
+        label: "Distance between the circles",
+      };
+    }
+  }
+  const a = first.type === "circle" ? { type: "point", p: first.center } : first;
+  const b = second.type === "circle" ? { type: "point", p: second.center } : second;
+  if (a.type !== "curve" && b.type !== "curve") return measureSimplePair(a, b);
+  const left = a.type === "curve" ? a.samples.map((p) => ({ type: "point", p })) : [a];
+  const right = b.type === "curve" ? b.samples.map((p) => ({ type: "point", p })) : [b];
+  let best = null;
+  let error = "";
+  for (const l of left) {
+    for (const r of right) {
+      const result = measureSimplePair(l, r);
+      if (result.error) {
+        error = result.error;
+        continue;
+      }
+      if (!best || result.value < best.value) best = result;
+    }
+  }
+  return best || { error: error || "Could not measure those entities." };
+}
+
+function measureRefsValue(refs) {
+  const list = Array.isArray(refs) ? refs : [];
+  if (!list.length) return { ok: false, value: NaN, error: "Select one or two entities." };
+  if (list.length > MAX_MEASURE_REFS) return { ok: false, value: NaN, error: "Select one or two entities." };
+  const shapes = [];
+  for (const ref of list) {
+    const shape = measureShape(ref);
+    if (!shape) return { ok: false, value: NaN, error: `${(ref && ref.label) || "An entity"} is missing.` };
+    shapes.push(shape);
+  }
+  let result = null;
+  if (shapes.length === 1) {
+    const shape = shapes[0];
+    if (shape.type === "line" && shape.bounded) {
+      result = { value: shape.a.distanceTo(shape.b), points: [shape.a.clone(), shape.b.clone()], label: "Length" };
+    } else if (shape.type === "circle") {
+      const dir = measureRadialDir(shape);
+      result = { value: shape.radius, points: [shape.center.clone(), shape.center.clone().addScaledVector(dir, shape.radius)], label: "Radius" };
+    } else if (shape.type === "curve") {
+      let length = 0;
+      for (let i = 1; i < shape.samples.length; i++) length += shape.samples[i - 1].distanceTo(shape.samples[i]);
+      result = { value: length, points: null, label: "Length" };
+    } else {
+      return { ok: false, value: NaN, error: "Select a second entity." };
+    }
+  } else {
+    result = measurePair(shapes[0], shapes[1]);
+  }
+  if (!result || result.error) return { ok: false, value: NaN, error: (result && result.error) || "Could not measure those entities." };
+  if (!Number.isFinite(result.value)) return { ok: false, value: NaN, error: "Could not measure those entities." };
+  return { ok: true, value: result.value, points: result.points || null, label: result.label || "Distance", error: "" };
+}
+
+function measuredVariableTitle(variable) {
+  const what = (variable.refs || []).map((ref) => (ref && ref.label) || "Entity").join(" to ");
+  const error = measuredErrors.get(variable.id);
+  return `measured${what ? `: ${what}` : ""}${error ? ` · ${error}` : ""}`;
+}
+
+function variableTreeLabel(variable) {
+  const source = variableSource(variable);
+  const assignment = `$.${variable.name}=${source}`;
+  if (variable.measured) {
+    return { name: assignment, value: "measured", title: `${assignment}, ${measuredVariableTitle(variable)}` };
+  }
+  const shown = formatVariableValue(variable.value);
+  const live = source && source !== shown;
+  return { name: assignment, value: "", title: live ? `${assignment} (${shown})` : assignment };
+}
+
+function refreshVariableTreeRows() {
+  for (const node of treeBody.querySelectorAll('.node[data-kind="variable"]')) {
+    const variable = variableById(node.dataset.variableId);
+    if (!variable) continue;
+    const shown = variableTreeLabel(variable);
+    const label = node.querySelector(":scope > .row > .label");
+    if (!label) continue;
+    const text = label.querySelector(":scope > span:not(.value)");
+    if (text) text.textContent = shown.name;
+    label.title = shown.title;
+    node.dataset.partName = shown.name;
+  }
+}
+
+function scheduleVariableTreeRefresh() {
+  if (measuredTreeFrame) return;
+  measuredTreeFrame = requestAnimationFrame(() => {
+    measuredTreeFrame = 0;
+    refreshVariableTreeRows();
+  });
+}
+
+function measureVariableValues() {
+  let changed = false;
+  let errorsChanged = false;
+  for (const variable of variableList()) {
+    if (!variable.measured) continue;
+    const result = measureRefsValue(variable.refs);
+    const before = measuredErrors.get(variable.id) || "";
+    if (!result.ok) {
+      if (before !== result.error) errorsChanged = true;
+      measuredErrors.set(variable.id, result.error);
+      continue;
+    }
+    if (before) errorsChanged = true;
+    measuredErrors.delete(variable.id);
+    const source = formatSketchDistance(result.value);
+    if (typeof variable.value === "number" && Math.abs(variable.value - result.value) <= 1e-9 && variable.source === source) continue;
+    variable.value = result.value;
+    variable.source = source;
+    changed = true;
+  }
+  return { changed, errorsChanged };
+}
+
+// Runs after a rebuild. A changed measurement drives whatever uses it, which
+// can rebuild again, so the depth stops a measurement that feeds itself.
+function syncMeasuredVariables() {
+  if (featureRebuildLock || measuredSyncDepth >= MEASURED_SYNC_DEPTH) return;
+  if (!variableList().some((variable) => variable.measured)) {
+    if (variableMeasureActive()) syncVariableMeasureReadout();
+    return;
+  }
+  measuredSyncDepth += 1;
+  try {
+    const { changed, errorsChanged } = measureVariableValues();
+    if (changed) rebuildExpressions({ solve: true });
+    if (changed || errorsChanged) scheduleVariableTreeRefresh();
+  } finally {
+    measuredSyncDepth -= 1;
+  }
+  if (variableMeasureActive()) syncVariableMeasureReadout();
+}
+
+function variableMeasureActive() {
+  return !!(variablePrompt && !variablePrompt.hidden && variableMeasuredInput && variableMeasuredInput.checked);
+}
+
+function measureRefFromEdge(edge) {
+  if (!edge) return null;
+  return {
+    kind: "edge",
+    id: edge.id,
+    recipe: edge.recipe ? structuredClone(edge.recipe) : null,
+    label: edge.curve ? String(edge.label || "Edge").replace(/edge$/, "curve") : (edge.label || "Edge"),
+  };
+}
+
+function measureRefFromVertex(vertex) {
+  if (!vertex) return null;
+  return {
+    kind: "solidVertex",
+    id: vertex.id,
+    recipe: vertex.recipe ? structuredClone(vertex.recipe) : null,
+    label: vertex.label || "Vertex",
+  };
+}
+
+function measureRefFromSketchPoint(sketch, point) {
+  return { kind: "point", sketchId: sketch.id, pointId: point.id, label: `${sketch.name} point` };
+}
+
+function measureRefFromSketchArc(sketch, arc) {
+  return { kind: "sketchArc", sketchId: sketch.id, arcId: arc.id, label: `${sketch.name} ${arc.full ? "circle" : "arc"}` };
+}
+
+function measureRefFromPlaneMesh(mesh) {
+  if (!mesh || mesh.userData.preview) return null;
+  const ref = planeRefFromMesh(mesh);
+  if (!ref) return null;
+  if (!ref.label) ref.label = mesh.userData.featurePlane ? "Face" : "Plane";
+  return ref;
+}
+
+function pickSketchArc(event) {
+  if (!event || mode !== "3d") return null;
+  let best = null;
+  let bestDist = 8;
+  for (const sketch of sketches) {
+    if (!sketchIsVisible(sketch)) continue;
+    for (const arc of sketch.arcs || []) {
+      const samples = sketchArcSamples(sketch, arc);
+      if (!samples) continue;
+      const dist = screenDistanceToWorldSamples(event, sketchSamplesWorld(sketch, samples));
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { sketch, arc };
+      }
+    }
+  }
+  return best;
+}
+
+function pickMeasureRef(event) {
+  const point = pickPlanePoint(event);
+  if (point) {
+    if (point.kind === "solidVertex") return measureRefFromVertex(topologyVertex(point.id));
+    if (point.kind === "point") {
+      const sketch = sketches.find((item) => item.id === point.sketchId);
+      const found = sketch && sketchPointById(sketch, point.pointId);
+      if (found) return measureRefFromSketchPoint(sketch, found);
+    }
+    if (point.kind === "origin") return { kind: "origin", label: "Origin" };
+  }
+  const topo = pickTopology(event);
+  if (topo && topo.kind === "edge") return measureRefFromEdge(topo.item);
+  const sketchLine = pickSketchLine(event);
+  if (sketchLine) return lineRefFromSketchLine(sketchLine.sketch, sketchLine.line);
+  const sketchArc = pickSketchArc(event);
+  if (sketchArc) return measureRefFromSketchArc(sketchArc.sketch, sketchArc.arc);
+  const axis = pickOriginAxis(event);
+  if (axis) return { kind: "axis", axis: axis.axis, label: axis.label };
+  const hit = pickHit(event, { images: false, planes: true });
+  if (hit && hit.kind === "plane") return measureRefFromPlaneMesh(hit.mesh);
+  if (hit && hit.kind === "part") {
+    const face = featurePlaneFromHit(hit);
+    if (face) return measureRefFromPlaneMesh(face);
+  }
+  return null;
+}
+
+function measureRefsFromSelection() {
+  const refs = [];
+  const add = (ref) => {
+    if (!ref || refs.length >= MAX_MEASURE_REFS) return;
+    const key = measureRefKey(ref);
+    if (key && !refs.some((item) => measureRefKey(item) === key)) refs.push(ref);
+  };
+  if (sketchEditActive() && selectedSketch) {
+    for (const id of pointSelection) {
+      const point = sketchPointById(selectedSketch, id);
+      if (point) add(measureRefFromSketchPoint(selectedSketch, point));
+      else if (topologyVertex(id)) add(measureRefFromVertex(topologyVertex(id)));
+    }
+    for (const id of lineSelection) {
+      const line = sketchLineById(selectedSketch, id);
+      if (line) add(lineRefFromSketchLine(selectedSketch, line));
+      else if (topologyEdge(id)) add(measureRefFromEdge(topologyEdge(id)));
+    }
+    for (const id of arcSelection) {
+      const arc = sketchArcById(selectedSketch, id);
+      if (arc) add(measureRefFromSketchArc(selectedSketch, arc));
+      else if (topologyEdge(id)) add(measureRefFromEdge(topologyEdge(id)));
+    }
+    if (sketchOriginSelected) add({ kind: "origin", label: "Origin" });
+    return refs;
+  }
+  if (selectedTopology) {
+    const item = topologyItem(selectedTopology);
+    if (item && item.kind === "vertex") add(measureRefFromVertex(item));
+    if (item && item.kind === "edge") add(measureRefFromEdge(item));
+  }
+  if (selectedPlane) add(measureRefFromPlaneMesh(selectedPlane));
+  for (const item of objectSelection) {
+    if (item.kind === "plane") add(measureRefFromPlaneMesh(planeMeshByAxis(item.key.slice(planeKey("").length))));
+    if (item.kind === "origin") add({ kind: "origin", label: "Origin" });
+  }
+  if (selectedOrigin) add({ kind: "origin", label: "Origin" });
+  return refs;
+}
+
+function toggleMeasureRef(ref) {
+  if (!ref) return;
+  const key = measureRefKey(ref);
+  if (!key) return;
+  const index = variableMeasureRefs.findIndex((item) => measureRefKey(item) === key);
+  if (index >= 0) variableMeasureRefs.splice(index, 1);
+  else {
+    while (variableMeasureRefs.length >= MAX_MEASURE_REFS) variableMeasureRefs.shift();
+    variableMeasureRefs.push(ref);
+  }
+  setVariableNote("");
+  syncVariableMeasureUi();
+}
+
+function pickVariableMeasure(event) {
+  toggleMeasureRef(pickMeasureRef(event));
+}
+
+function takeVariableMeasureTreePick(node) {
+  if (!variableMeasureActive() || !node) return false;
+  if (node.dataset.kind === "origin") {
+    toggleMeasureRef({ kind: "origin", label: "Origin" });
+    return true;
+  }
+  if (node.dataset.kind === "plane") {
+    toggleMeasureRef(measureRefFromPlaneMesh(planeMeshByAxis(node.dataset.axis)));
+    return true;
+  }
+  if (node.dataset.kind === "feature") {
+    const feature = featureById(node.dataset.partId);
+    if (isPlaneFeature(feature)) {
+      toggleMeasureRef(measureRefFromPlaneMesh(planeMeshByAxis(constructionPlaneAxis(feature.id))));
+      return true;
+    }
+  }
+  return false;
+}
+
+function measurePlaneAxes() {
+  if (!variableMeasureActive()) return [];
+  return variableMeasureRefs.filter((ref) => ref.kind === "plane" && ref.axis).map((ref) => ref.axis);
+}
+
+function paintMeasureHighlights(drawEdge) {
+  if (!variableMeasureActive()) return;
+  for (const ref of variableMeasureRefs) {
+    if (ref.kind === "edge") {
+      const found = topologyEdge(ref.id) || topologyFromRecipe(ref.recipe);
+      if (found && found.kind === "edge") drawEdge(found, topologySelectedMaterial, 7);
+      continue;
+    }
+    const shape = measureShape(ref);
+    if (!shape) continue;
+    if (shape.type === "point") addTopologyDot(shape.p);
+    else if (shape.type === "line") {
+      if (shape.bounded) addTopologyLine([shape.a, shape.b], topologySelectedMaterial, 7);
+      else {
+        const reach = datumPlanes[0] && Number.isFinite(datumPlanes[0].scale.x) ? datumPlanes[0].scale.x / 2.2 : 80;
+        addTopologyLine([shape.b.clone().multiplyScalar(-reach), shape.b.clone().multiplyScalar(reach)], topologySelectedMaterial, 7);
+      }
+    } else if (shape.type === "circle" && shape.samples && shape.samples.length > 1) {
+      addTopologyLine(shape.samples, topologySelectedMaterial, 7);
+    }
+  }
+  const result = measureRefsValue(variableMeasureRefs);
+  if (!result.ok || !result.points || result.points[0].distanceTo(result.points[1]) < 1e-9) return;
+  if (!measureLeaderMaterial) {
+    measureLeaderMaterial = new THREE.LineBasicMaterial({ color: "#4da3ff", depthTest: false });
+  }
+  addTopologyLine(result.points, measureLeaderMaterial, 8);
+}
+
+function fillVariableMeasureBin() {
+  const host = variableMeasureBin;
+  if (!host) return;
+  host.replaceChildren();
+  if (!variableMeasureRefs.length) {
+    const empty = document.createElement("span");
+    empty.className = "empty";
+    empty.textContent = "Empty";
+    host.append(empty);
+    return;
+  }
+  for (const ref of variableMeasureRefs) {
+    const key = measureRefKey(ref);
+    const item = document.createElement("div");
+    item.className = "bin-item";
+    const name = document.createElement("span");
+    name.textContent = ref.label || "Entity";
+    name.title = name.textContent;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.title = "Remove";
+    remove.setAttribute("aria-label", `Remove ${name.textContent}`);
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      variableMeasureRefs = variableMeasureRefs.filter((entry) => measureRefKey(entry) !== key);
+      syncVariableMeasureUi();
+      host.focus({ preventScroll: true });
+    });
+    item.append(name, remove);
+    host.append(item);
+  }
+}
+
+function syncVariableMeasureReadout() {
+  if (!variableMeasureValue) return;
+  if (!variableMeasureActive()) {
+    variableMeasureValue.textContent = "";
+    return;
+  }
+  const result = measureRefsValue(variableMeasureRefs);
+  variableMeasureValue.textContent = result.ok
+    ? `${result.label}: ${formatSketchDistance(result.value)} mm`
+    : result.error;
+}
+
+function syncVariableMeasureUi() {
+  const on = !!(variableMeasuredInput && variableMeasuredInput.checked);
+  if (variableWrap) variableWrap.hidden = on;
+  if (variableMeasureNote) variableMeasureNote.hidden = !on;
+  if (variableMeasureField) variableMeasureField.hidden = !on;
+  if (variableMeasureValue) variableMeasureValue.hidden = !on;
+  fillVariableMeasureBin();
+  syncVariableMeasureReadout();
+  paintTopology();
+  paintPlanes();
+}
+
+function submitMeasuredVariable(name) {
+  const measured = measureRefsValue(variableMeasureRefs);
+  if (!measured.ok) {
+    setVariableNote(measured.error);
+    return;
+  }
+  const refs = readMeasureRefs(variableMeasureRefs);
+  const source = formatSketchDistance(measured.value);
+  const id = variablePrompt.dataset.variableId;
+  const existing = id ? variableById(id) : variableByName(name);
+  if (existing) {
+    if (!commitVariableEdit(existing, name, measured.value, source, refs)) {
+      setVariableNote(status.textContent);
+      return;
+    }
+    measuredErrors.delete(existing.id);
+    hideVariablePrompt();
+    finishVariablePrompt(existing);
+    return;
+  }
+  if (!VARIABLE_NAME.test(name)) {
+    variableStatus("A variable name starts with a letter and uses letters, digits, and underscores.");
+    setVariableNote(status.textContent);
+    return;
+  }
+  if (variableByName(name)) {
+    variableStatus("A variable with that name already exists.");
+    setVariableNote(status.textContent);
+    return;
+  }
+  clearVariableStatus();
+  historyNote();
+  const created = insertVariable(name, measured.value, source);
+  created.measured = true;
+  created.refs = refs;
+  rebuildExpressions({ solve: true });
+  rebuildTree();
+  hideVariablePrompt();
+  finishVariablePrompt(created);
+}
+
+function setVariableMeasured(on) {
+  if (!variableMeasuredInput) return;
+  variableMeasuredInput.checked = !!on;
+  if (on && !variableMeasureRefs.length) variableMeasureRefs = measureRefsFromSelection();
+  setVariableNote("");
+  syncVariableMeasureUi();
 }
 
 function shownDimension(kind, relation, number) {
@@ -20477,6 +21184,10 @@ function onViewClick(event) {
     return;
   }
   if (placeState !== "idle") return;
+  if (variableMeasureActive()) {
+    pickVariableMeasure(event);
+    return;
+  }
   if (planeSession) {
     pickPlaneSession(event);
     return;
@@ -20618,7 +21329,7 @@ view.addEventListener("dblclick", (event) => {
     if (feature) beginExtrudeEdit(feature);
     return;
   }
-  if (planeSession || booleanSession || mirrorSession || linearPatternSession) return;
+  if (planeSession || booleanSession || mirrorSession || linearPatternSession || variableMeasureActive()) return;
   const sketchHitItem = pickSketch(event);
   if (sketchHitItem) {
     editSketch(sketchHitItem);
@@ -25502,6 +26213,7 @@ function paintTopology() {
     const vertex = topologyVertex(extrudeSession.target.id);
     if (vertex) addTopologyDot(vertex.world);
   }
+  paintMeasureHighlights(drawEdge);
 }
 
 function highlightedFaceAxes() {
@@ -25521,6 +26233,7 @@ function highlightedFaceAxes() {
     linearPatternSession && linearPatternSession.direction2 && (linearPatternSession.direction2.kind === "plane" || linearPatternSession.direction2.kind === "face") ? linearPatternSession.direction2 : null,
   ];
   for (const ref of refs) if (ref) add(ref.axis);
+  for (const axis of measurePlaneAxes()) add(axis);
   if (faceHoverAllowed()) add(hoverFaceAxis);
   return axes;
 }
@@ -28056,6 +28769,7 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
   } finally {
     featureRebuildLock -= 1;
   }
+  if (!skipId) syncMeasuredVariables();
 }
 
 function packFeature(feature) {
@@ -29590,6 +30304,9 @@ function bindVariablePrompt() {
   });
   const cancel = document.getElementById("variable-cancel");
   if (cancel) cancel.addEventListener("click", () => closeVariablePrompt());
+  if (variableMeasuredInput) {
+    variableMeasuredInput.addEventListener("change", () => setVariableMeasured(variableMeasuredInput.checked));
+  }
 }
 
 bindVariablePrompt();
