@@ -118,6 +118,10 @@ Add a second sketch, then a `remove` / `throughAll` extrude, then list both in `
 
 `projects/cube.json` is a complete worked example of a cube with a round hole.
 
+### Measured variables
+
+Variables live in `parameters.variables` as `{ "id", "name", "value", "source" }`. A measured variable also has `"measured": true` and `refs`, one or two entities. Its value is their distance (one line or edge gives its length, one circle its radius), and the app re-measures it after every rebuild, so `value` and `source` in the file are only the last reading. Ref kinds are `origin`, `point` (`sketchId`, `pointId`), `solidVertex`, `axis` (`"x"`, `"y"`, `"z"`), `sketchLine` (`sketchId`, `lineId`), `sketchArc` (`sketchId`, `arcId`), `edge`, and `plane` (`axis`: a datum plane, `cplane:<featureId>`, or a face such as `face:<partId>:end`). Vertex and edge ids are generated, so pick those in the app. `projects/measured-variable.json` measures a block's height from the Top plane to its top face.
+
 ### Other features
 
 `plane`, `boolean` (`add` / `subtract` / `intersect`, with `toolIds` and `targetIds`), and `mirror` exist but are mostly made through the app. They reference generated part IDs and face keys, so build them in the app and copy the JSON out rather than writing them by hand.

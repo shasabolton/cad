@@ -1,0 +1,58 @@
+{
+  "format": "talking-head",
+  "version": 1,
+  "parts": {
+    "units": "mm",
+    "parts": []
+  },
+  "sketches": [
+    {
+      "id": "block-sketch",
+      "name": "Block",
+      "plane": "z",
+      "curves": [
+        {
+          "type": "rectangle",
+          "mode": "center",
+          "points": [[0, 0], [15, 10]]
+        }
+      ],
+      "hidden": true
+    }
+  ],
+  "features": [
+    {
+      "id": "block-extrude",
+      "name": "Block",
+      "type": "extrude",
+      "sketchId": "block-sketch",
+      "end": "blind",
+      "depth": 20,
+      "depthVariable": "var-depth",
+      "operation": "new",
+      "partIds": ["block-part"]
+    }
+  ],
+  "order": [
+    { "kind": "sketch", "id": "block-sketch" },
+    { "kind": "feature", "id": "block-extrude" }
+  ],
+  "objects": [],
+  "parameters": {
+    "variables": [
+      { "id": "var-depth", "name": "depth", "value": 20, "source": "20" },
+      {
+        "id": "var-height",
+        "name": "height",
+        "value": 20,
+        "source": "20",
+        "measured": true,
+        "refs": [
+          { "kind": "plane", "axis": "z", "label": "Top" },
+          { "kind": "plane", "axis": "face:block-part:end", "label": "Block face" }
+        ]
+      },
+      { "id": "var-half", "name": "half", "value": 10, "source": "$.height / 2" }
+    ]
+  }
+}
