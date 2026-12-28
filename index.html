@@ -487,6 +487,16 @@
     #sketch-paste-relations-label[hidden] {
       display: none;
     }
+    #sketch-paste-relations {
+      height: 24px;
+      padding: 0 4px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg-panel);
+      color: var(--ink);
+      font: 500 12px/1 "Segoe UI", system-ui, sans-serif;
+      cursor: pointer;
+    }
     #sketch-confirm button:not(#sketch-confirm-plane) {
       appearance: none;
       display: grid;
@@ -2943,8 +2953,12 @@
         Remove external relations
       </label>
       <label id="sketch-paste-relations-label" hidden>
-        <input id="sketch-paste-relations" type="checkbox" checked>
-        Include relations in paste
+        Paste relations
+        <select id="sketch-paste-relations">
+          <option value="all">All</option>
+          <option value="internal">Internal only</option>
+          <option value="none">None</option>
+        </select>
       </label>
     </div>
     <p id="status"></p>
