@@ -2456,6 +2456,7 @@ treeBody.addEventListener("click", (event) => {
       const feature = features.find((item) => item.id === key);
       if (feature) selectFeature(feature, { reveal: false });
     } else if (node.dataset.kind === "part") {
+      if (sketchEditActive()) return;
       const mesh = meshes.find((item) => item.userData.treeKey === key);
       if (mesh) selectMesh(mesh, { reveal: false });
     } else if (!sketchArm && !sketchPlanePick) {
@@ -2478,6 +2479,7 @@ treeBody.addEventListener("click", (event) => {
   }
   if (event.target.closest(".sketch-node, .sketch-control")) return;
   if (!event.target.closest(".label, .sketch")) return;
+  if (sketchEditActive()) return;
   const mesh = meshes.find((item) => item.userData.treeKey === key);
   if (mesh) selectMesh(mesh, { reveal: false });
 });
@@ -9193,9 +9195,7 @@ function layoutDesignSketch() {
       placeOverlayDot(el, at ? projectPlanePoint(axis, at[0], at[1], width, height) : null);
       if (el.getAttribute("role") === "button") {
         const imageCovered = !!(point && point.imageId && selectedImage && selectedImage.userData.id === point.imageId);
-        const world = point && sketchPointWorld(selectedSketch, point);
-        const faceCovered = !!(world && worldCoveredByFace(world));
-        el.setAttribute("pointer-events", imageCovered || faceCovered ? "none" : "all");
+        el.setAttribute("pointer-events", imageCovered ? "none" : "all");
       }
       continue;
     }
@@ -9214,10 +9214,6 @@ function layoutDesignSketch() {
         Number(el.dataset.index) === splineCursorMerge.index
       ));
       placeOverlayDot(el, point ? projectPlanePoint(axis, point[0], point[1], width, height) : null);
-      if (el.getAttribute("role") === "button") {
-        const world = point && sketchPointWorld(selectedSketch, { at: point });
-        el.setAttribute("pointer-events", world && worldCoveredByFace(world) ? "none" : "all");
-      }
       continue;
     }
     if (el.tagName === "line") {
@@ -9436,10 +9432,6 @@ function onSplinePointerDown(event) {
   const side = el.dataset.side || "";
   const knot = splineKnotAt(selectedSketch, curve, index);
   if (!knot) return;
-  if (role === "node") {
-    const world = sketchPointWorld(selectedSketch, { at: knot });
-    if (world && worldCoveredByFace(world)) return;
-  }
   splineDrag = {
     pointerId: event.pointerId,
     curve,
@@ -17113,8 +17105,6 @@ function onPointPointerDown(event) {
   const el = event.currentTarget;
   const point = (selectedSketch.points || []).find((item) => item.id === el.dataset.pointId);
   if (!point || !point.at) return;
-  const world = sketchPointWorld(selectedSketch, point);
-  if (world && worldCoveredByFace(world)) return;
   const at = eventToPlanePoint(event, selectedSketch.plane);
   if (!at) return;
   event.preventDefault();
@@ -20971,8 +20961,6 @@ function sketchPointsInRect(rect, host) {
   const hits = [];
   for (const point of selectedSketch.points || []) {
     if (!point || !point.at || knots.has(point.id)) continue;
-    const world = sketchPointWorld(selectedSketch, point);
-    if (!world || worldCoveredByFace(world)) continue;
     const at = projectPlanePoint(selectedSketch.plane, point.at[0], point.at[1], width, height);
     if (!at) continue;
     if (pointInRect(host.left + at.x, host.top + at.y, rect)) hits.push(point.id);
@@ -26503,7 +26491,12 @@ function openSectionMenu(event, mesh, hit) {
   if (hit && hit.faceNormal) {
     menu.append(menuItem("Normal to face", () => lookNormalTo(mesh, hit.faceNormal, hit.point)));
   }
-  if (!menu.childElementCount) return;
+  menu.append(menuItem(mesh.visible ? "Hide" : "Show", () => {
+    historyNote();
+    setPartVisible(mesh, !mesh.visible);
+    paintTopology();
+    layoutDesignSketch();
+  }));
   placeMenu(event.clientX, event.clientY);
 }
 
