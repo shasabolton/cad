@@ -534,8 +534,7 @@ let sketchPlanePick = false;
 let sketchPlaneDraft = null;
 let sketchClipboard = null;
 let sketchPasteDraft = null;
-let pasteIncludeRelations = true;
-let lastViewPointer = null;
+let pasteRelationsMode = "all";
 let selectedPlaneHold = null;
 const sketches = [];
 const features = [];
@@ -4852,7 +4851,7 @@ function paintPasteRelationsOption() {
   const draft = sketchEditActive() && sketchPasteDraft && sketchPasteDraft.sketchId === selectedSketch.id ? sketchPasteDraft : null;
   const live = !!(draft && draft.relations.length && draft.pointIds.some((id) => sketchPointById(selectedSketch, id)));
   sketchPasteRelationsLabel.hidden = !live;
-  if (sketchPasteRelations) sketchPasteRelations.checked = live ? draft.include : pasteIncludeRelations;
+  if (sketchPasteRelations) sketchPasteRelations.value = live ? draft.mode : pasteRelationsMode;
 }
 
 function paintSplineTool() {
@@ -19378,7 +19377,7 @@ if (sketchConfirmPlane) {
   });
 }
 if (sketchPasteRelations) {
-  sketchPasteRelations.addEventListener("change", () => applyPasteRelations(sketchPasteRelations.checked));
+  sketchPasteRelations.addEventListener("change", () => applyPasteRelations(sketchPasteRelations.value));
 }
 if (sketchDropExternal) {
   sketchDropExternal.addEventListener("change", () => {
@@ -20379,20 +20378,23 @@ function copySketchSelection() {
   for (const relation of sketch.relations || []) {
     if (!relation) continue;
     const refs = relationPointRefs(relation);
-    if (!refs.length || !refs.every((ref) => kept.has(ref))) continue;
-    if (relation.type === "spline" && !curveIds.has(relation.curve)) continue;
-    if (relation.type === "radius" || lockIds.has(relation.id)) structural.push(relation);
-    else relations.push(relation);
+    if (!refs.length) continue;
+    if (relation.type === "radius" || lockIds.has(relation.id)) {
+      if (refs.every((ref) => kept.has(ref))) structural.push(relation);
+      continue;
+    }
+    // A relation that reaches past the copy (the origin, a solid, another
+    // sketch, or uncopied geometry) comes along. The paste decides which of
+    // those references still lie outside the sketch it lands in.
+    if (!relationOwnRefs(relation).some((ref) => kept.has(ref))) continue;
+    relations.push(relation);
   }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const point of points) {
-    minX = Math.min(minX, point.at[0]);
-    minY = Math.min(minY, point.at[1]);
-    maxX = Math.max(maxX, point.at[0]);
-    maxY = Math.max(maxY, point.at[1]);
+  rememberSketchTopologyRefs(sketch);
+  const topologyRefs = {};
+  for (const relation of relations) {
+    for (const ref of relationPointRefs(relation)) {
+      if (isTopologyRef(ref) && sketch.topologyRefs && sketch.topologyRefs[ref]) topologyRefs[ref] = structuredClone(sketch.topologyRefs[ref]);
+    }
   }
   sketchClipboard = {
     points,
@@ -20401,13 +20403,13 @@ function copySketchSelection() {
     curves: (sketch.curves || []).filter((curve) => curve && curveIds.has(curve.id)).map(packCurve).filter(Boolean),
     structural: packSketchRelations(structural, sketch),
     relations: packSketchRelations(relations, sketch),
+    topologyRefs,
     selected: {
       points: [...loosePoints].filter((id) => kept.has(id)),
       lines: selection.lines.slice(),
       arcs: [...arcIds],
       curves: [...curveIds],
     },
-    center: [(minX + maxX) / 2, (minY + maxY) / 2],
   };
   return true;
 }
@@ -20431,17 +20433,33 @@ function remapClipIds(value, ids, key) {
   return value;
 }
 
-function pasteRelationLive(sketch, relation) {
+// A reference outside the paste must also be outside the sketch: the origin,
+// a solid, or another sketch. Geometry the sketch already owns is left alone,
+// so a paste back into its own sketch does not tie the copy to the original.
+function pasteRelationLive(sketch, relation, pasted) {
   if (relation.type === "spline" && !sketchCurveRecord(relation.curve)) return false;
-  return relationPointRefs(relation).every((ref) => !!sketchPointById(sketch, ref));
+  return relationPointRefs(relation).every((ref) => (
+    pasted.has(ref) || (!sketchOwnsRef(sketch, ref) && topologyRefLive(sketch, ref))
+  ));
+}
+
+function mergePasteTopologyRefs(sketch, refs) {
+  if (!refs) return;
+  if (!sketch.topologyRefs) sketch.topologyRefs = {};
+  for (const [id, recipe] of Object.entries(refs)) {
+    if (!sketch.topologyRefs[id]) sketch.topologyRefs[id] = structuredClone(recipe);
+  }
 }
 
 // New ids keep a paste apart from its source, so it can go back into the
 // same sketch or into another one. Relations are remapped with the points.
-function pasteSketchClipboard(at) {
+// The paste keeps its plane coordinates, so it lands where it was copied
+// from, on the sketch's plane.
+function pasteSketchClipboard(mode) {
   const sketch = selectedSketch;
   const clip = sketchClipboard;
   if (!sketch || !clip || !sketchEditActive()) return false;
+  if (PASTE_RELATION_MODES.includes(mode)) pasteRelationsMode = mode;
   const ids = new Map();
   const fresh = (record) => {
     if (record && typeof record.id === "string" && !ids.has(record.id)) ids.set(record.id, newId());
@@ -20449,36 +20467,36 @@ function pasteSketchClipboard(at) {
   for (const list of [clip.points, clip.lines, clip.arcs, clip.curves, clip.structural, clip.relations]) {
     for (const record of list) fresh(record);
   }
-  const dx = at ? at[0] - clip.center[0] : 10;
-  const dy = at ? at[1] - clip.center[1] : -10;
-  const shift = (record) => {
-    if (record.type === "fixed" && Array.isArray(record.at)) record.at = [record.at[0] + dx, record.at[1] + dy];
-    return record;
-  };
   const points = readSketchPoints(remapClipIds(clip.points, ids).map((point) => ({
     id: point.id,
-    at: [point.at[0] + dx, point.at[1] + dy],
+    at: [point.at[0], point.at[1]],
   })));
   const lines = readSketchLines(remapClipIds(clip.lines, ids), points);
   const arcs = readSketchArcs(remapClipIds(clip.arcs, ids), points);
   const curves = readSketchCurves(remapClipIds(clip.curves, ids), points);
-  const structural = readSketchRelations(remapClipIds(clip.structural, ids).map(shift), points);
-  const relations = readSketchRelations(remapClipIds(clip.relations, ids).map(shift), points);
+  const structural = readSketchRelations(remapClipIds(clip.structural, ids), points);
+  const relations = readSketchRelations(remapClipIds(clip.relations, ids), points);
   historyNote();
   sketch.points = (sketch.points || []).concat(points);
   sketch.lines = (sketch.lines || []).concat(lines);
   sketch.arcs = (sketch.arcs || []).concat(arcs);
   sketch.curves = (sketch.curves || []).concat(curves);
   sketch.relations = (sketch.relations || []).concat(structural);
-  const kept = relations.filter((relation) => pasteRelationLive(sketch, relation));
-  if (pasteIncludeRelations) sketch.relations = sketch.relations.concat(kept.map(cloneSketchRelation));
-  ensureSketchSplineArms(sketch);
-  sketchPasteDraft = {
+  const pasted = new Set(points.map((point) => point.id));
+  mergePasteTopologyRefs(sketch, clip.topologyRefs);
+  const kept = relations.filter((relation) => pasteRelationLive(sketch, relation, pasted));
+  const draft = {
     sketchId: sketch.id,
-    pointIds: points.map((point) => point.id),
+    pointIds: [...pasted],
     relations: kept,
-    include: pasteIncludeRelations,
+    topologyRefs: clip.topologyRefs,
+    mode: pasteRelationsMode,
   };
+  const wanted = pasteRelationsWanted(draft, draft.mode);
+  sketch.relations = sketch.relations.concat(wanted.map(cloneSketchRelation));
+  ensureSketchSplineArms(sketch);
+  if (wanted.length) solveSketchDistances(sketch);
+  sketchPasteDraft = draft;
   const mapped = (list) => list.map((id) => ids.get(id)).filter(Boolean);
   clearSketchEditSelection();
   pointSelection = mapped(clip.selected.points);
@@ -20494,45 +20512,50 @@ function pasteSketchClipboard(at) {
   return true;
 }
 
-function applyPasteRelations(include) {
+const PASTE_RELATION_MODES = ["all", "internal", "none"];
+
+// Internal relations tie pasted geometry only to itself. "all" also keeps the
+// ones that reach the origin, a solid or another sketch.
+function pasteRelationsWanted(draft, mode) {
+  if (mode === "none") return [];
+  if (mode !== "internal") return draft.relations;
+  const pasted = new Set(draft.pointIds);
+  return draft.relations.filter((relation) => relationPointRefs(relation).every((ref) => pasted.has(ref)));
+}
+
+function applyPasteRelations(mode) {
   const sketch = selectedSketch;
   const draft = sketchPasteDraft;
-  pasteIncludeRelations = !!include;
+  pasteRelationsMode = PASTE_RELATION_MODES.includes(mode) ? mode : "all";
   if (!sketch || !draft || draft.sketchId !== sketch.id || !sketchEditActive()) {
     paintSplineTool();
     return;
   }
-  if (draft.include === pasteIncludeRelations) return;
+  if (draft.mode === pasteRelationsMode) return;
   historyNote();
-  draft.include = pasteIncludeRelations;
+  draft.mode = pasteRelationsMode;
   const ids = new Set(draft.relations.map((relation) => relation.id));
-  if (!draft.include) {
-    const current = new Map((sketch.relations || []).filter((relation) => relation && ids.has(relation.id)).map((relation) => [relation.id, relation]));
-    draft.relations = draft.relations.map((relation) => cloneSketchRelation(current.get(relation.id) || relation));
-    sketch.relations = (sketch.relations || []).filter((relation) => relation && !ids.has(relation.id));
-  } else {
-    const present = new Set((sketch.relations || []).map((relation) => relation && relation.id));
-    for (const relation of draft.relations) {
-      if (present.has(relation.id) || !pasteRelationLive(sketch, relation)) continue;
-      sketch.relations.push(cloneSketchRelation(relation));
-    }
-    solveSketchDistances(sketch);
+  const current = new Map((sketch.relations || []).filter((relation) => relation && ids.has(relation.id)).map((relation) => [relation.id, relation]));
+  draft.relations = draft.relations.map((relation) => cloneSketchRelation(current.get(relation.id) || relation));
+  const wanted = new Set(pasteRelationsWanted(draft, draft.mode).map((relation) => relation.id));
+  sketch.relations = (sketch.relations || []).filter((relation) => relation && (!ids.has(relation.id) || wanted.has(relation.id)));
+  mergePasteTopologyRefs(sketch, draft.topologyRefs);
+  const present = new Set(sketch.relations.map((relation) => relation.id));
+  const pasted = new Set(draft.pointIds);
+  let added = false;
+  for (const relation of draft.relations) {
+    if (!wanted.has(relation.id) || present.has(relation.id) || !pasteRelationLive(sketch, relation, pasted)) continue;
+    sketch.relations.push(cloneSketchRelation(relation));
+    added = true;
   }
+  if (added) solveSketchDistances(sketch);
   refreshSketchAfterRelation();
   paintSplineTool();
-}
-
-function sketchPastePoint(event) {
-  if (!event || !selectedSketch) return null;
-  const rect = renderer.domElement.getBoundingClientRect();
-  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return null;
-  return eventToPlanePoint(event, selectedSketch.plane);
 }
 
 function openSketchSpaceMenu(event) {
   if (!sketchEditActive()) return false;
   closeMenu();
-  const at = sketchPastePoint(event);
   const selection = ownSketchSelection(selectedSketch);
   const count = sketchSelectionCount(selection);
   menu.append(menuItem("Normal to sketch plane", lookNormalToActiveSketch, null, "N"));
@@ -20543,7 +20566,14 @@ function openSketchSpaceMenu(event) {
       menuItem("Copy", copySketchSelection, null, "Ctrl+C"),
     );
   }
-  if (sketchClipboard) edits.push(menuItem("Paste", () => pasteSketchClipboard(at), null, "Ctrl+V"));
+  if (sketchClipboard) {
+    const paste = (mode, label) => menuItem(label, () => pasteSketchClipboard(mode), null, mode === pasteRelationsMode ? "Ctrl+V" : undefined);
+    edits.push(
+      paste("all", "Paste with all relations"),
+      paste("internal", "Paste with internal relations"),
+      paste("none", "Paste without relations"),
+    );
+  }
   if (count) {
     edits.push(menuItem("Delete", () => deleteSketchSelection(false), "danger", "Del"));
     if (selection.lines.length || selection.arcs.length) edits.push(menuItem("Delete with points", () => deleteSketchSelection(true), "danger"));
@@ -22277,7 +22307,7 @@ window.addEventListener("keydown", (event) => {
     if ((key === "c" || key === "x" || key === "v") && !event.shiftKey && sketchEditActive() && placeState === "idle" && !sketchArm && !sketchPlanePick) {
       const done = key === "c" ? copySketchSelection()
         : key === "x" ? cutSketchSelection()
-          : pasteSketchClipboard(lastViewPointer ? sketchPastePoint(lastViewPointer) : null);
+          : pasteSketchClipboard();
       if (done) {
         event.preventDefault();
         closeMenu();
@@ -22377,12 +22407,6 @@ window.addEventListener("pointerdown", (event) => {
 });
 
 new ResizeObserver(resize).observe(viewport);
-viewport.addEventListener("pointermove", (event) => {
-  lastViewPointer = { clientX: event.clientX, clientY: event.clientY };
-}, { passive: true });
-viewport.addEventListener("pointerleave", () => {
-  lastViewPointer = null;
-});
 
 const handles = document.getElementById("handles");
 const handleButtons = [];
