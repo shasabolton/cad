@@ -528,6 +528,7 @@ let sketchSession = null;
 let originHidden = false;
 let objectSelection = [];
 let objectSketchPick = "";
+const userHiddenPartKeys = new Set();
 let sketchNodeSelection = [];
 let sketchArm = false;
 let sketchPlanePick = false;
@@ -1986,10 +1987,141 @@ function choosePlane(axis, options) {
 const faceQuery = new THREE.Vector3();
 
 function setPartVisible(mesh, visible) {
+  if (!mesh) return;
   mesh.visible = visible;
+  if (mesh.userData.treeKey) {
+    if (visible) userHiddenPartKeys.delete(mesh.userData.treeKey);
+    else userHiddenPartKeys.add(mesh.userData.treeKey);
+  }
+  if (mesh.userData.part) mesh.userData.part.visible = visible;
   if (mesh.userData.label) mesh.userData.label.visible = visible;
   const node = treeBody.querySelector(`.node[data-part-id="${CSS.escape(mesh.userData.treeKey)}"]`);
   if (node) node.classList.toggle("is-hidden", !visible);
+}
+
+function restoreUserHiddenParts() {
+  for (const mesh of meshes) {
+    if (!userHiddenPartKeys.has(mesh.userData.treeKey)) continue;
+    mesh.visible = false;
+    if (mesh.userData.part) mesh.userData.part.visible = false;
+    if (mesh.userData.label) mesh.userData.label.visible = false;
+  }
+}
+
+function meshForPartId(partId) {
+  if (!partId) return null;
+  return meshes.find((mesh) => mesh.userData.treeKey === partId || (mesh.userData.part && mesh.userData.part.id === partId)) || null;
+}
+
+function addPartKey(keys, meshOrId) {
+  if (!meshOrId) return;
+  if (typeof meshOrId === "string") {
+    const mesh = meshForPartId(meshOrId);
+    if (mesh) keys.add(mesh.userData.treeKey);
+    else keys.add(meshOrId);
+    return;
+  }
+  if (meshOrId.userData && meshOrId.userData.treeKey) keys.add(meshOrId.userData.treeKey);
+}
+
+function addPlanePartKey(keys, planeOrKey) {
+  const plane = typeof planeOrKey === "string"
+    ? allPlanes().find((entry) => planeKey(entry.userData.axis) === planeOrKey)
+    : planeOrKey;
+  if (plane && plane.userData && plane.userData.partId) addPartKey(keys, plane.userData.partId);
+}
+
+function selectedPartKeys() {
+  const keys = new Set();
+  for (const item of objectSelection) {
+    if (item.kind === "part") addPartKey(keys, item.key);
+    else if (item.kind === "plane") addPlanePartKey(keys, item.key);
+    else if (item.kind === "feature") {
+      const feature = featureById(item.key);
+      for (const mesh of meshesOfFeature(feature)) addPartKey(keys, mesh);
+    }
+  }
+  if (selected) addPartKey(keys, selected);
+  if (selectedPlane) addPlanePartKey(keys, selectedPlane);
+  if (selectedFeature) {
+    for (const mesh of meshesOfFeature(selectedFeature)) addPartKey(keys, mesh);
+  }
+  if (selectedTopology) {
+    const item = topologyItem(selectedTopology);
+    if (item && item.partId) addPartKey(keys, item.partId);
+  }
+  return keys;
+}
+
+function partIsInSelection(mesh) {
+  return !!(mesh && selectedPartKeys().has(mesh.userData.treeKey));
+}
+
+function togglePartSelection(treeKey, { reveal = true } = {}) {
+  const mesh = meshes.find((item) => item.userData.treeKey === treeKey);
+  if (!mesh) return;
+  const keys = selectedPartKeys();
+  if (keys.has(treeKey)) keys.delete(treeKey);
+  else keys.add(treeKey);
+  setObjectSelection([...keys].map((key) => ({ kind: "part", key })));
+  if (reveal && keys.size === 1) {
+    const only = [...keys][0];
+    syncTreeSelection(only, { reveal: true });
+  }
+}
+
+function preparePartMenuSelection(mesh) {
+  if (!mesh) return;
+  if (partIsInSelection(mesh)) {
+    syncTreeSelection(mesh.userData.treeKey, { reveal: false });
+    return;
+  }
+  selectMesh(mesh, { reveal: false });
+}
+
+function visibilityTargetMeshes(fallbackMesh) {
+  const keys = selectedPartKeys();
+  if (fallbackMesh && (!keys.size || !keys.has(fallbackMesh.userData.treeKey))) return [fallbackMesh];
+  if (!keys.size) return fallbackMesh ? [fallbackMesh] : [];
+  return meshes.filter((mesh) => keys.has(mesh.userData.treeKey));
+}
+
+function hidePartSelection(fallbackMesh) {
+  const targets = visibilityTargetMeshes(fallbackMesh);
+  if (!targets.length) return;
+  historyNote();
+  for (const mesh of targets) setPartVisible(mesh, false);
+  rebuildTree();
+  paintTopology();
+  paintObjectSelection();
+}
+
+function isolatePartSelection(fallbackMesh) {
+  const targets = visibilityTargetMeshes(fallbackMesh);
+  if (!targets.length) return;
+  const keep = new Set(targets.map((mesh) => mesh.userData.treeKey));
+  historyNote();
+  for (const mesh of meshes) setPartVisible(mesh, keep.has(mesh.userData.treeKey));
+  rebuildTree();
+  paintTopology();
+  paintObjectSelection();
+}
+
+function appendPartSelectionVisibilityItems(mesh) {
+  menu.append(
+    menuItem("Hide selection", () => hidePartSelection(mesh)),
+    menuItem("Isolate", () => isolatePartSelection(mesh)),
+  );
+}
+
+function partMeshFromViewClick(event) {
+  const topo = pickTopology(event);
+  if (topo && topo.item && topo.item.partId) {
+    const mesh = meshForPartId(topo.item.partId);
+    if (mesh) return mesh;
+  }
+  const hit = pickHit(event);
+  return hit && hit.kind === "part" ? hit.mesh : null;
 }
 
 function chevronIcon() {
@@ -2226,6 +2358,7 @@ function selectionKeySet() {
   const keys = new Set(objectSelection.map((item) => item.key));
   const key = selectionKey();
   if (key) keys.add(key);
+  for (const partKey of selectedPartKeys()) keys.add(partKey);
   return keys;
 }
 
@@ -2458,7 +2591,9 @@ treeBody.addEventListener("click", (event) => {
     } else if (node.dataset.kind === "part") {
       if (sketchEditActive()) return;
       const mesh = meshes.find((item) => item.userData.treeKey === key);
-      if (mesh) selectMesh(mesh, { reveal: false });
+      if (!mesh) return;
+      if (event.shiftKey) togglePartSelection(key, { reveal: false });
+      else selectMesh(mesh, { reveal: false });
     } else if (!sketchArm && !sketchPlanePick) {
       const sketch = sketches.find((item) => item.id === key);
       if (sketch) selectSketch(sketch, { reveal: false });
@@ -2481,7 +2616,9 @@ treeBody.addEventListener("click", (event) => {
   if (!event.target.closest(".label, .sketch")) return;
   if (sketchEditActive()) return;
   const mesh = meshes.find((item) => item.userData.treeKey === key);
-  if (mesh) selectMesh(mesh, { reveal: false });
+  if (!mesh) return;
+  if (event.shiftKey) togglePartSelection(key, { reveal: false });
+  else selectMesh(mesh, { reveal: false });
 });
 
 treeBody.addEventListener("contextmenu", (event) => {
@@ -2568,7 +2705,7 @@ treeBody.addEventListener("contextmenu", (event) => {
       openSectionMenu(event, mesh, null);
       return;
     }
-    selectMesh(mesh, { reveal: false });
+    preparePartMenuSelection(mesh);
     const feature = mesh.userData.featureId ? featureById(mesh.userData.featureId) : null;
     menu.replaceChildren(
       menuItem("Edit", () => {
@@ -2579,6 +2716,8 @@ treeBody.addEventListener("contextmenu", (event) => {
         historyNote();
         setPartVisible(mesh, !mesh.visible);
       }),
+      menuItem("Hide selection", () => hidePartSelection(mesh)),
+      menuItem("Isolate", () => isolatePartSelection(mesh)),
       treeRollItem("part", key),
       menuItem("Rename", () => renamePart(mesh)),
       menuItem("Delete", () => deletePart(mesh), "danger"),
@@ -19009,6 +19148,7 @@ function setImageVisible(mesh, visible) {
 
 function showAllParts() {
   historyNote();
+  userHiddenPartKeys.clear();
   for (const mesh of meshes) setPartVisible(mesh, true);
   for (const feature of features) feature.hidden = false;
   for (const sketch of sketches) sketch.hidden = false;
@@ -20187,11 +20327,17 @@ function openImageMenu(event, hit) {
 }
 
 function openPlaneMenu(event, plane, { reveal = true, point = null } = {}) {
-  selectPlane(plane, { reveal });
+  const owner = plane && plane.userData && plane.userData.partId ? meshForPartId(plane.userData.partId) : null;
+  if (owner && partIsInSelection(owner)) {
+    syncTreeSelection(owner.userData.treeKey, { reveal: false });
+  } else {
+    selectPlane(plane, { reveal });
+  }
   const focus = point ? point.clone() : plane.getWorldPosition(new THREE.Vector3());
   menu.replaceChildren(
     menuItem("Normal", () => lookNormalTo(plane, new THREE.Vector3(0, 0, 1), focus))
   );
+  if (owner) appendPartSelectionVisibilityItems(owner);
   placeMenu(event.clientX, event.clientY);
 }
 
@@ -20240,7 +20386,7 @@ function openSketchOriginMenu(event) {
 
 function openPartMenu(event, hit) {
   menu.replaceChildren();
-  if (hit) selectMesh(hit.mesh);
+  if (hit) preparePartMenuSelection(hit.mesh);
   const mesh = hit ? hit.mesh : null;
   const sketching = editingMesh();
   if (sketching && (!mesh || mesh === sketching)) {
@@ -20250,6 +20396,7 @@ function openPartMenu(event, hit) {
     menu.append(menuItem("Normal to face", () => lookNormalTo(mesh, hit.faceNormal, hit.point)));
     appendVisibilityItems(mesh, "Hide part", "Show part");
   }
+  if (mesh) appendPartSelectionVisibilityItems(mesh);
   menu.append(menuItem("Show all", showAllParts), menuItem("All opaque", makeAllOpaque));
   placeMenu(event.clientX, event.clientY);
 }
@@ -21600,6 +21747,13 @@ function onViewClick(event) {
     return;
   }
   if (edgeTool && sketchEditActive()) return;
+  if (event.shiftKey && !sketchEditActive() && mode === "3d") {
+    const partMesh = partMeshFromViewClick(event);
+    if (partMesh) {
+      togglePartSelection(partMesh.userData.treeKey);
+      return;
+    }
+  }
   const topo = pickTopology(event);
   if (topo && !sketchEditActive()) {
     selectTopology(topo);
@@ -23370,6 +23524,7 @@ function captureHistory() {
       parameters: structuredClone(projectParameters),
       extras: structuredClone(projectExtras),
       selection: captureSelection(),
+      hiddenParts: [...userHiddenPartKeys],
     };
   } catch (error) {
     console.error(error);
@@ -23399,6 +23554,7 @@ function historyFingerprint(state) {
     objects: state.objects,
     parameters: state.parameters,
     extras: state.extras,
+    hiddenParts: state.hiddenParts || [],
   });
 }
 
@@ -23828,6 +23984,17 @@ function applyHistory(snapshot) {
     applySketchesHistory(snapshot.sketches);
     installFeatures(snapshot.features, snapshot.order);
     rebuildFeatures();
+    userHiddenPartKeys.clear();
+    if (Array.isArray(snapshot.hiddenParts)) {
+      for (const key of snapshot.hiddenParts) {
+        if (typeof key === "string") userHiddenPartKeys.add(key);
+      }
+    } else {
+      for (const mesh of meshes) {
+        if (!mesh.visible) userHiddenPartKeys.add(mesh.userData.treeKey);
+      }
+    }
+    restoreUserHiddenParts();
     rebuildTree();
     applyConsumedSketchVisibility();
     fitDatumPlanes();
@@ -24033,6 +24200,7 @@ function clearSceneContent() {
     if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
   }
   meshes.length = 0;
+  userHiddenPartKeys.clear();
   for (const mesh of [...imageMeshes]) removeImageMesh(mesh);
   svgSheet.replaceChildren();
   svgFitted = false;
@@ -26497,6 +26665,7 @@ function openSectionMenu(event, mesh, hit) {
     paintTopology();
     layoutDesignSketch();
   }));
+  appendPartSelectionVisibilityItems(mesh);
   placeMenu(event.clientX, event.clientY);
 }
 
@@ -29133,6 +29302,7 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
     layoutSheet();
     fitDatumPlanes();
     if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
+    restoreUserHiddenParts();
     rebuildTopology();
     resolveDependentSketches();
     paintObjectSelection();
