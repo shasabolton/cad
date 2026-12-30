@@ -1050,6 +1050,138 @@
       color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
     }
+    #mate-connector-prompt {
+      position: absolute;
+      z-index: 6;
+      top: 14px;
+      left: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(22rem, calc(100% - 32px));
+      max-height: calc(100% - 28px);
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px var(--shadow);
+      color: var(--ink);
+      font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
+    }
+    #mate-connector-prompt[hidden],
+    #mate-connector-prompt [hidden] {
+      display: none;
+    }
+    #mate-connector-prompt p {
+      margin: 0;
+    }
+    #mate-connector-prompt label,
+    #mate-connector-prompt .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      color: var(--ink-muted);
+      font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #mate-connector-prompt .field[hidden],
+    #mate-connector-prompt label[hidden],
+    #mate-connector-prompt button[hidden],
+    #mate-connector-prompt p[hidden] {
+      display: none;
+    }
+    #mate-connector-prompt label.check {
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      color: var(--ink);
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #mate-connector-prompt .picks {
+      display: flex;
+      gap: 8px;
+    }
+    #mate-connector-prompt .picks button {
+      flex: 1;
+    }
+    #mate-connector-prompt .picks button[aria-pressed="true"] {
+      background: var(--bg-select);
+      color: var(--ink);
+    }
+    #mate-connector-prompt .choice {
+      min-height: 28px;
+      padding: 6px 8px;
+      border: 1px solid var(--border-input);
+      border-radius: 6px;
+      background: var(--bg-input);
+      color: var(--ink);
+      font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    }
+    #mate-connector-prompt .orient {
+      display: flex;
+      gap: 8px;
+    }
+    #mate-connector-prompt .orient button {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 28px;
+      padding: 0;
+    }
+    #mate-connector-prompt .orient svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+    #mate-connector-prompt .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #mate-connector-prompt button {
+      appearance: none;
+      flex: none;
+      border: 0;
+      border-radius: 7px;
+      background: var(--bg-hover);
+      color: var(--ink);
+      font: 600 13px/1 "Segoe UI", system-ui, sans-serif;
+      padding: 7px 10px;
+      cursor: pointer;
+    }
+    #mate-connector-prompt button:hover,
+    #mate-connector-prompt button:focus-visible {
+      background: var(--bg-hover-strong);
+      outline: none;
+    }
+    #mate-connector-prompt button.primary {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #mate-connector-prompt button.primary:hover,
+    #mate-connector-prompt button.primary:focus-visible {
+      background: #ff6a50;
+    }
+    #mate-connector-prompt button:disabled,
+    #mate-connector-prompt button:disabled:hover {
+      opacity: 0.4;
+      cursor: default;
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+    #mate-connector-prompt button.primary:disabled,
+    #mate-connector-prompt button.primary:disabled:hover {
+      background: #ff4d2e;
+      color: var(--on-accent);
+    }
+    #mate-connector-note {
+      color: var(--status);
+    }
+    #mate-connector-target {
+      color: var(--ink-muted);
+      font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
     #boolean-prompt,
     #mirror-prompt,
     #linear-pattern-prompt,
@@ -2683,6 +2815,14 @@
         <path d="M1.8 8 8 4.2 14.2 8 8 11.8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </svg>
     </button>
+    <button type="button" id="mate-connector-tool" aria-label="Mate connector" title="Mate connector. Place a coordinate frame on a vertex, edge, face, line, or point" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 8.2v5.2" fill="none" stroke="#6aa0e0" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M8 8.2 3.1 11.4" fill="none" stroke="#6aaf78" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M8 8.2 12.9 11.4" fill="none" stroke="#e07a6a" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="8" cy="8.2" r="1.15" fill="currentColor"/>
+      </svg>
+    </button>
     <button type="button" id="boolean-tool" aria-label="Boolean" title="Boolean. Add, subtract, or intersect tool parts with target parts" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2.1" y="3.4" width="7.4" height="7.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -3033,6 +3173,45 @@
       <div class="actions">
         <button type="button" id="plane-cancel">Cancel</button>
         <button type="submit" id="plane-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="mate-connector-prompt" hidden role="dialog" aria-labelledby="mate-connector-prompt-text">
+      <p id="mate-connector-prompt-text">Add a mate connector.</p>
+      <div class="picks">
+        <button type="button" id="mate-connector-pick-origin" aria-pressed="true">Origin</button>
+        <button type="button" id="mate-connector-pick-z" aria-pressed="false" hidden>Z axis</button>
+        <button type="button" id="mate-connector-pick-x" aria-pressed="false">X axis</button>
+      </div>
+      <p id="mate-connector-target">Select a vertex, edge, face, line, or point.</p>
+      <div class="field">Origin
+        <div id="mate-connector-origin" class="choice">None</div>
+      </div>
+      <label class="check"><input id="mate-connector-realign" type="checkbox"> Realign</label>
+      <div class="field" id="mate-connector-z-field" hidden>Z axis
+        <div id="mate-connector-z" class="choice">Select a line, edge, face, or plane</div>
+      </div>
+      <div class="field">X axis
+        <div id="mate-connector-x" class="choice">Automatic</div>
+      </div>
+      <div class="orient">
+        <button type="button" id="mate-connector-flip" title="Invert Z axis" aria-label="Invert Z axis" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 13.2V3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M5.1 6.2 8 3.2l2.9 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4.2 13.2h7.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" id="mate-connector-rotate" title="Rotate 90° about Z" aria-label="Rotate 90 degrees about Z">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M12.6 7.2A4.7 4.7 0 1 1 8 3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M8 1.6v3.4h3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+      <p id="mate-connector-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="mate-connector-cancel">Cancel</button>
+        <button type="submit" id="mate-connector-go" class="primary">OK</button>
       </div>
     </form>
     <form id="boolean-prompt" hidden role="dialog" aria-labelledby="boolean-prompt-text">

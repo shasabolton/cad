@@ -23,6 +23,7 @@ const tabButtons = [...document.querySelectorAll("#tabs button")];
 const addSketchButton = document.getElementById("add-sketch");
 const extrudeButton = document.getElementById("extrude-tool");
 const planeButton = document.getElementById("plane-tool");
+const mateConnectorButton = document.getElementById("mate-connector-tool");
 const booleanButton = document.getElementById("boolean-tool");
 const mirrorButton = document.getElementById("mirror-tool");
 const linearPatternButton = document.getElementById("linear-pattern-tool");
@@ -134,6 +135,21 @@ const planeAngleReverseInput = document.getElementById("plane-angle-reverse");
 const planeAngleReverseLabel = document.getElementById("plane-angle-reverse-label");
 const planeNote = document.getElementById("plane-note");
 const planeGoButton = document.getElementById("plane-go");
+const mateConnectorPrompt = document.getElementById("mate-connector-prompt");
+const mateConnectorPromptText = document.getElementById("mate-connector-prompt-text");
+const mateConnectorPickOriginButton = document.getElementById("mate-connector-pick-origin");
+const mateConnectorPickZButton = document.getElementById("mate-connector-pick-z");
+const mateConnectorPickXButton = document.getElementById("mate-connector-pick-x");
+const mateConnectorTargetNote = document.getElementById("mate-connector-target");
+const mateConnectorOriginText = document.getElementById("mate-connector-origin");
+const mateConnectorRealignInput = document.getElementById("mate-connector-realign");
+const mateConnectorZField = document.getElementById("mate-connector-z-field");
+const mateConnectorZText = document.getElementById("mate-connector-z");
+const mateConnectorXText = document.getElementById("mate-connector-x");
+const mateConnectorFlipButton = document.getElementById("mate-connector-flip");
+const mateConnectorRotateButton = document.getElementById("mate-connector-rotate");
+const mateConnectorNote = document.getElementById("mate-connector-note");
+const mateConnectorGoButton = document.getElementById("mate-connector-go");
 const booleanPrompt = document.getElementById("boolean-prompt");
 const booleanPromptText = document.getElementById("boolean-prompt-text");
 const booleanOperationSelect = document.getElementById("boolean-operation");
@@ -563,6 +579,7 @@ scene.add(extrudePreview);
 let selectedFeature = null;
 let extrudeSession = null;
 let planeSession = null;
+let mateConnectorSession = null;
 let booleanSession = null;
 let mirrorSession = null;
 let linearPatternSession = null;
@@ -782,6 +799,11 @@ const ORIGIN_PICK_PX = 14;
 const originGroup = new THREE.Group();
 originGroup.name = "origin";
 scene.add(originGroup);
+const mateConnectorsGroup = new THREE.Group();
+mateConnectorsGroup.name = "mate-connectors";
+scene.add(mateConnectorsGroup);
+const mateConnectorMeshes = [];
+let mateConnectorPreview = null;
 const originView = new THREE.Vector3();
 
 function makeOriginAxis(start, end, color) {
@@ -834,6 +856,7 @@ function layoutOrigin() {
 }
 
 layoutOrigin();
+layoutMateConnectors();
 
 function captureView() {
   return {
@@ -1185,6 +1208,7 @@ function setMode(next) {
   mode = next;
   planesGroup.visible = mode === "3d";
   originGroup.visible = mode === "3d" && !originHidden;
+  mateConnectorsGroup.visible = mode === "3d";
   topologyGroup.visible = mode === "3d";
   layoutOrigin();
   syncSketchChrome();
@@ -1318,6 +1342,7 @@ function paintObjectSelection() {
   }
   paintPlanes();
   paintOrigin();
+  paintMateConnectors();
 }
 
 function rememberExclusiveSelection() {
@@ -1485,6 +1510,7 @@ function clearDatumSelection() {
   selectedFeature = null;
   paintPlanes();
   paintOrigin();
+  paintMateConnectors();
   syncSketchChrome();
 }
 
@@ -1888,6 +1914,11 @@ function setFeatureVisible(feature, visible) {
   if (isPlaneFeature(feature)) {
     rebuildConstructionPlanes();
     paintPlanes();
+    rebuildTree();
+    return;
+  }
+  if (isMateConnectorFeature(feature)) {
+    rebuildMateConnectors();
     rebuildTree();
     return;
   }
@@ -2309,6 +2340,38 @@ function planeFeatureGlyph() {
   return svg;
 }
 
+function mateConnectorFeatureGlyph() {
+  const svg = svgEl("svg");
+  svg.setAttribute("class", "glyph feature");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const z = svgEl("path");
+  z.setAttribute("d", "M8 8.2v5.2");
+  z.setAttribute("fill", "none");
+  z.setAttribute("stroke", "#6aa0e0");
+  z.setAttribute("stroke-width", "1.5");
+  z.setAttribute("stroke-linecap", "round");
+  const y = svgEl("path");
+  y.setAttribute("d", "M8 8.2 3.1 11.4");
+  y.setAttribute("fill", "none");
+  y.setAttribute("stroke", "#6aaf78");
+  y.setAttribute("stroke-width", "1.5");
+  y.setAttribute("stroke-linecap", "round");
+  const x = svgEl("path");
+  x.setAttribute("d", "M8 8.2 12.9 11.4");
+  x.setAttribute("fill", "none");
+  x.setAttribute("stroke", "#e07a6a");
+  x.setAttribute("stroke-width", "1.5");
+  x.setAttribute("stroke-linecap", "round");
+  const dot = svgEl("circle");
+  dot.setAttribute("cx", "8");
+  dot.setAttribute("cy", "8.2");
+  dot.setAttribute("r", "1.15");
+  dot.setAttribute("fill", "currentColor");
+  svg.append(z, y, x, dot);
+  return svg;
+}
+
 function sketchGlyph() {
   const svg = svgEl("svg");
   svg.setAttribute("class", "glyph");
@@ -2492,6 +2555,7 @@ function rebuildTree() {
       name: feature.name,
       title: featureTitle(feature),
       glyph: isPlaneFeature(feature) ? planeFeatureGlyph()
+        : isMateConnectorFeature(feature) ? mateConnectorFeatureGlyph()
         : isBooleanFeature(feature) ? booleanFeatureGlyph()
         : isMirrorFeature(feature) ? mirrorFeatureGlyph()
         : isLinearPatternFeature(feature) ? linearPatternFeatureGlyph()
@@ -2579,6 +2643,7 @@ treeBody.addEventListener("click", (event) => {
     if (!event.target.closest(".label")) return;
     if (takeVariableMeasureTreePick(node)) return;
     if (planeSession && takePlaneSessionTreePick(node)) return;
+    if (mateConnectorSession && takeMateConnectorSessionTreePick(node)) return;
     if (booleanSession && takeBooleanSessionTreePick(node)) return;
     if (extrudeSession && takeExtrudeScopeTreePick(node)) return;
     if (mirrorSession && takeMirrorSessionTreePick(node)) return;
@@ -2626,7 +2691,9 @@ treeBody.addEventListener("contextmenu", (event) => {
   if (!node || !treeBody.contains(node)) {
     if (!treeBody.contains(event.target) && event.target !== treeBody) return;
     event.preventDefault();
-    menu.replaceChildren(treeRollItem("origin", ORIGIN_KEY));
+    const items = [treeRollItem("origin", ORIGIN_KEY)];
+    appendMateConnectorHideAllItem(items);
+    menu.replaceChildren(...items);
     placeMenu(event.clientX, event.clientY);
     return;
   }
@@ -2637,13 +2704,15 @@ treeBody.addEventListener("contextmenu", (event) => {
     const feature = features.find((item) => item.id === key);
     if (!feature) return;
     selectFeature(feature, { reveal: false });
-    menu.replaceChildren(
+    const items = [
       menuItem("Edit", () => beginFeatureEdit(feature)),
       menuItem(feature.hidden ? "Show" : "Hide", () => setFeatureVisible(feature, !!feature.hidden)),
       treeRollItem("feature", key),
       menuItem("Rename", () => renameFeature(feature)),
       menuItem("Delete", () => deleteFeature(feature), "danger"),
-    );
+    ];
+    appendMateConnectorHideAllItem(items);
+    menu.replaceChildren(...items);
     placeMenu(event.clientX, event.clientY);
     return;
   }
@@ -2669,6 +2738,7 @@ treeBody.addEventListener("contextmenu", (event) => {
       }),
       treeRollItem("origin", key),
     );
+    appendMateConnectorHideAllItem(menu);
     placeMenu(event.clientX, event.clientY);
     return;
   }
@@ -2694,6 +2764,7 @@ treeBody.addEventListener("contextmenu", (event) => {
       items.push(menuItem(plane.visible ? "Hide" : "Show", () => setDatumVisible(plane, !plane.visible)));
     }
     items.push(treeRollItem("plane", key, node.dataset.axis));
+    appendMateConnectorHideAllItem(items);
     menu.replaceChildren(...items);
     placeMenu(event.clientX, event.clientY);
     return;
@@ -2722,6 +2793,7 @@ treeBody.addEventListener("contextmenu", (event) => {
       menuItem("Rename", () => renamePart(mesh)),
       menuItem("Delete", () => deletePart(mesh), "danger"),
     );
+    appendMateConnectorHideAllItem(menu);
     placeMenu(event.clientX, event.clientY);
     return;
   }
@@ -2736,6 +2808,7 @@ treeBody.addEventListener("contextmenu", (event) => {
     menuItem("Rename", () => renameSketch(sketch)),
     menuItem("Delete", () => deleteSketch(sketch), "danger"),
   );
+  appendMateConnectorHideAllItem(menu);
   placeMenu(event.clientX, event.clientY);
 });
 
@@ -19232,6 +19305,7 @@ function beginSketchArm() {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   cancelSketchPlanePick();
   sketchArm = true;
   if (mode !== "3d") setMode("3d");
@@ -19412,6 +19486,7 @@ function beginSketchPlanePick() {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   cancelSketchArm();
   if (!sketchPlaneDraft) {
     sketchPlaneDraft = {
@@ -19538,6 +19613,7 @@ addSketchButton.addEventListener("click", () => {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   if (sketchArm) {
     cancelSketchArm();
     return;
@@ -20319,7 +20395,10 @@ function openImageMenu(event, hit) {
   appendVisibilityItems(mesh, "Hide image", "Show image");
   menu.append(
     menuItem("Show all", showAllParts),
-    menuItem("All opaque", makeAllOpaque),
+    menuItem("All opaque", makeAllOpaque)
+  );
+  appendMateConnectorHideAllItem(menu);
+  menu.append(
     document.createElement("hr"),
     menuItem("Delete image", () => deleteImage(mesh), "danger")
   );
@@ -20338,12 +20417,14 @@ function openPlaneMenu(event, plane, { reveal = true, point = null } = {}) {
     menuItem("Normal", () => lookNormalTo(plane, new THREE.Vector3(0, 0, 1), focus))
   );
   if (owner) appendPartSelectionVisibilityItems(owner);
+  appendMateConnectorHideAllItem(menu);
   placeMenu(event.clientX, event.clientY);
 }
 
 function openOriginMenu(event, { reveal = true } = {}) {
   selectOrigin({ reveal });
   menu.replaceChildren(menuItem("Look at", lookAtOrigin));
+  appendMateConnectorHideAllItem(menu);
   placeMenu(event.clientX, event.clientY);
 }
 
@@ -20398,6 +20479,7 @@ function openPartMenu(event, hit) {
   }
   if (mesh) appendPartSelectionVisibilityItems(mesh);
   menu.append(menuItem("Show all", showAllParts), menuItem("All opaque", makeAllOpaque));
+  appendMateConnectorHideAllItem(menu);
   placeMenu(event.clientX, event.clientY);
 }
 
@@ -20927,7 +21009,7 @@ const marqueeBox = new THREE.Box3();
 let boxSelect = null;
 
 function marqueeAllowed() {
-  if (mode === "svg" || placeState !== "idle" || sketchArm || sketchPlanePick || planeSession) return false;
+  if (mode === "svg" || placeState !== "idle" || sketchArm || sketchPlanePick || planeSession || mateConnectorSession) return false;
   if (extrudeSession) return extrudeScopePicking();
   if (booleanSession || mirrorSession || linearPatternSession) return true;
   if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || arcDrag || sketchDrag) return false;
@@ -21619,6 +21701,11 @@ function endDrag(event) {
     openPartMenu(event, null);
     return;
   }
+  const mateHit = pickMateConnector(event);
+  if (mateHit) {
+    openMateConnectorMenu(event, mateHit);
+    return;
+  }
   const hit = pickHit(event);
   if (hit && hit.kind === "origin") {
     if (sketchAcceptsOrigin()) openSketchOriginMenu(event);
@@ -21700,6 +21787,10 @@ function onViewClick(event) {
     pickPlaneSession(event);
     return;
   }
+  if (mateConnectorSession) {
+    pickMateConnectorSession(event);
+    return;
+  }
   if (booleanSession) {
     pickBooleanSession(event);
     return;
@@ -21753,6 +21844,11 @@ function onViewClick(event) {
       togglePartSelection(partMesh.userData.treeKey);
       return;
     }
+  }
+  const mateHit = pickMateConnector(event);
+  if (mateHit && !sketchEditActive()) {
+    selectFeature(mateHit);
+    return;
   }
   const topo = pickTopology(event);
   if (topo && !sketchEditActive()) {
@@ -21844,7 +21940,12 @@ view.addEventListener("dblclick", (event) => {
     if (feature) beginExtrudeEdit(feature);
     return;
   }
-  if (planeSession || booleanSession || mirrorSession || linearPatternSession || variableMeasureActive()) return;
+  if (planeSession || mateConnectorSession || booleanSession || mirrorSession || linearPatternSession || variableMeasureActive()) return;
+  const mateHit = pickMateConnector(event);
+  if (mateHit) {
+    beginMateConnectorEdit(mateHit);
+    return;
+  }
   const sketchHitItem = pickSketch(event);
   if (sketchHitItem) {
     editSketch(sketchHitItem);
@@ -22168,6 +22269,10 @@ window.addEventListener("keydown", (event) => {
     }
     if (planeSession) {
       cancelPlane();
+      return;
+    }
+    if (mateConnectorSession) {
+      cancelMateConnector();
       return;
     }
     if (booleanSession) {
@@ -23338,6 +23443,7 @@ function animate() {
   requestAnimationFrame(animate);
   if (mode === "svg") return;
   layoutOrigin();
+  layoutMateConnectors();
   if (selectedImage) layoutHandles();
   if (editingKey) layoutSketchOverlay();
   if (sketchEditActive()) layoutDesignSketch();
@@ -24166,6 +24272,7 @@ function clearSceneContent() {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   clearConstructionPlanes();
   clearPlanePreview();
   sketches.length = 0;
@@ -26847,6 +26954,7 @@ function faceHoverAllowed() {
   }
   if (mirrorSession) return mirrorSession.pick === "plane";
   if (linearPatternSession) return linearPatternSession.pick === "direction" || linearPatternSession.pick === "direction2";
+  if (mateConnectorSession) return true;
   return !booleanSession && !extrudeSession;
 }
 
@@ -27259,7 +27367,7 @@ function topologySummary() {
   };
 }
 
-const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds", "hidden", "operation", "startOffset", "startReverse", "offset", "offsetReverse", "method", "planeRef", "planeRefB", "lineRef", "pointRef", "angle", "offsetReverse", "depthVariable", "startOffsetVariable", "offsetVariable", "angleVariable", "depthExpression", "startOffsetExpression", "offsetExpression", "angleExpression", "toolIds", "targetIds", "keepTools", "sourceIds", "unite", "mergeAll", "mergeScope", "direction", "direction2", "distance", "distance2", "count", "count2", "reverse2", "second", "distanceVariable", "distance2Variable", "countVariable", "count2Variable", "distanceExpression", "distance2Expression", "countExpression", "count2Expression"]);
+const FEATURE_KEYS = new Set(["id", "name", "type", "sketchId", "end", "depth", "reverse", "target", "partIds", "hidden", "operation", "startOffset", "startReverse", "offset", "offsetReverse", "method", "planeRef", "planeRefB", "lineRef", "pointRef", "angle", "offsetReverse", "depthVariable", "startOffsetVariable", "offsetVariable", "angleVariable", "depthExpression", "startOffsetExpression", "offsetExpression", "angleExpression", "toolIds", "targetIds", "keepTools", "sourceIds", "unite", "mergeAll", "mergeScope", "direction", "direction2", "distance", "distance2", "count", "count2", "reverse2", "second", "distanceVariable", "distance2Variable", "countVariable", "count2Variable", "distanceExpression", "distance2Expression", "countExpression", "count2Expression", "originRef", "realign", "zRef", "xRef", "flipZ", "rotate"]);
 const PLANE_METHODS = new Set(["offset", "angle", "planePoint", "pointNormal", "mid"]);
 const EXTRUDE_ENDS = new Set(["blind", "midPlane", "upTo", "upToNext", "throughAll"]);
 const SOLID_OPERATIONS = new Set(["new", "add", "remove", "intersect"]);
@@ -28436,6 +28544,10 @@ function isPlaneFeature(feature) {
   return !!(feature && feature.type === "plane");
 }
 
+function isMateConnectorFeature(feature) {
+  return !!(feature && feature.type === "mateConnector");
+}
+
 function isBooleanFeature(feature) {
   return !!(feature && feature.type === "boolean");
 }
@@ -28460,6 +28572,13 @@ function nextPlaneName() {
   let n = 1;
   while (used.has(`Plane ${n}`)) n += 1;
   return `Plane ${n}`;
+}
+
+function nextMateConnectorName() {
+  const used = new Set(features.map((feature) => feature.name));
+  let n = 1;
+  while (used.has(`Mate connector ${n}`)) n += 1;
+  return `Mate connector ${n}`;
 }
 
 function nextBooleanName() {
@@ -28534,6 +28653,11 @@ function featureTitle(feature) {
     const error = feature.error ? ` · ${feature.error}` : "";
     return `${feature.name}, ${count} × ${distance} mm${second}${error}`;
   }
+  if (isMateConnectorFeature(feature)) {
+    const origin = feature.originRef && feature.originRef.label ? feature.originRef.label : "no origin";
+    const error = feature.error ? ` · ${feature.error}` : "";
+    return `${feature.name} on ${origin}${error}`;
+  }
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   const end = feature.end === "upTo" ? "up to selected"
     : feature.end === "upToNext" ? "up to next"
@@ -28566,6 +28690,11 @@ function featureDependsOn(feature, kind, id) {
       || planeRefDependsOn(feature.planeRefB, kind, id)
       || planeRefDependsOn(feature.lineRef, kind, id)
       || planeRefDependsOn(feature.pointRef, kind, id);
+  }
+  if (isMateConnectorFeature(feature)) {
+    return planeRefDependsOn(feature.originRef, kind, id)
+      || planeRefDependsOn(feature.zRef, kind, id)
+      || planeRefDependsOn(feature.xRef, kind, id);
   }
   if (isBooleanFeature(feature) || isMirrorFeature(feature) || isLinearPatternFeature(feature)) {
     if (isMirrorFeature(feature) && planeRefDependsOn(feature.planeRef, kind, id)) return true;
@@ -29188,6 +29317,9 @@ function rebuildFeature(feature) {
     applyLinearPatternFeature(feature);
     return;
   }
+  if (isMateConnectorFeature(feature)) {
+    return;
+  }
   rebuildTopology();
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   const profiles = sketchExtrudeProfiles(sketch);
@@ -29233,7 +29365,7 @@ function rebuildBooleanFeatures({ skipId = "" } = {}) {
   clearFeatureSolids();
   for (const feature of orderedFeatures()) {
     if (skipId && feature.id === skipId) continue;
-    if (isPlaneFeature(feature)) {
+    if (isPlaneFeature(feature) || isMateConnectorFeature(feature)) {
       rebuildFeature(feature);
       continue;
     }
@@ -29304,6 +29436,7 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
     if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
     restoreUserHiddenParts();
     rebuildTopology();
+    rebuildMateConnectors();
     resolveDependentSketches();
     paintObjectSelection();
   } finally {
@@ -29370,6 +29503,22 @@ function packFeature(feature) {
       else if (feature.count2Expression) packed.count2Expression = feature.count2Expression;
     }
     if (feature.partIds && feature.partIds.length) packed.partIds = feature.partIds.slice();
+    if (feature.hidden) packed.hidden = true;
+    return packed;
+  }
+  if (isMateConnectorFeature(feature)) {
+    const packed = {
+      ...(feature.extras || {}),
+      id: feature.id,
+      name: feature.name,
+      type: "mateConnector",
+      originRef: feature.originRef ? structuredClone(feature.originRef) : null,
+      realign: !!feature.realign,
+      flipZ: !!feature.flipZ,
+      rotate: ((Number(feature.rotate) || 0) % 4 + 4) % 4,
+    };
+    if (feature.zRef) packed.zRef = structuredClone(feature.zRef);
+    if (feature.xRef) packed.xRef = structuredClone(feature.xRef);
     if (feature.hidden) packed.hidden = true;
     return packed;
   }
@@ -29540,6 +29689,7 @@ function readFeature(record) {
   if (record.type === "boolean") return readBooleanFeature(record);
   if (record.type === "mirror") return readMirrorFeature(record);
   if (record.type === "linearPattern") return readLinearPatternFeature(record);
+  if (record.type === "mateConnector") return readMateConnectorFeature(record);
   const sketchId = typeof record.sketchId === "string" ? record.sketchId : "";
   if (!sketchId) return null;
   const end = EXTRUDE_ENDS.has(record.end) ? record.end : "blind";
@@ -29585,6 +29735,7 @@ function installFeatures(list, order) {
     seen.add(feature.id);
     if (!feature.name) {
       feature.name = isPlaneFeature(feature) ? nextPlaneName()
+        : isMateConnectorFeature(feature) ? nextMateConnectorName()
         : isBooleanFeature(feature) ? nextBooleanName()
         : isMirrorFeature(feature) ? nextMirrorName()
         : isLinearPatternFeature(feature) ? nextLinearPatternName()
@@ -29624,6 +29775,7 @@ function selectFeature(feature, { reveal = true } = {}) {
   selectedPlane = isPlaneFeature(feature) ? planeMeshByAxis(constructionPlaneAxis(feature.id)) : null;
   paintPlanes();
   paintOrigin();
+  paintMateConnectors();
   paintSvgSelection(null);
   rememberExclusiveSelection();
   if (mode !== "3d") setMode("3d");
@@ -29888,6 +30040,7 @@ function beginExtrude(sketch) {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   extrudeSession = {
@@ -29918,6 +30071,7 @@ function beginExtrudeEdit(feature) {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   if (!sketch) {
     status.textContent = "That extrude has no sketch.";
@@ -30220,6 +30374,7 @@ function planeDisplayName(axis) {
 function beginFeatureEdit(feature) {
   if (!feature) return;
   if (isPlaneFeature(feature)) beginPlaneEdit(feature);
+  else if (isMateConnectorFeature(feature)) beginMateConnectorEdit(feature);
   else if (isBooleanFeature(feature)) beginBooleanEdit(feature);
   else if (isMirrorFeature(feature)) beginMirrorEdit(feature);
   else if (isLinearPatternFeature(feature)) beginLinearPatternEdit(feature);
@@ -30383,6 +30538,7 @@ function beginPlane() {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (sketchEditActive()) exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
@@ -30410,6 +30566,7 @@ function beginPlaneEdit(feature) {
   cancelBoolean();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   planeSession = {
@@ -31313,6 +31470,7 @@ function beginBoolean() {
   cancelPlane();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (sketchEditActive()) exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
@@ -31343,6 +31501,7 @@ function beginBooleanEdit(feature) {
   cancelPlane();
   cancelMirror();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   booleanSession = {
@@ -31619,6 +31778,7 @@ function beginMirror() {
   cancelPlane();
   cancelBoolean();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (sketchEditActive()) exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
@@ -31649,6 +31809,7 @@ function beginMirrorEdit(feature) {
   cancelPlane();
   cancelBoolean();
   cancelLinearPattern();
+  cancelMateConnector();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   mirrorSession = {
@@ -32309,6 +32470,7 @@ function beginLinearPattern() {
   cancelPlane();
   cancelBoolean();
   cancelMirror();
+  cancelMateConnector();
   closeMenu();
   if (sketchEditActive()) exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
@@ -32341,6 +32503,7 @@ function beginLinearPatternEdit(feature) {
   cancelPlane();
   cancelBoolean();
   cancelMirror();
+  cancelMateConnector();
   closeMenu();
   if (mode !== "3d") setMode("3d");
   linearPatternSession = {
@@ -33341,6 +33504,921 @@ if (sketchLinearPatternButton) {
     if (!sketchEditActive()) return;
     if (sketchPatternSession) cancelSketchPattern();
     else beginSketchPattern();
+  });
+}
+
+function mateConnectorFeatures() {
+  return features.filter((feature) => isMateConnectorFeature(feature));
+}
+
+function mateConnectorLabel(ref, fallback) {
+  return ref && ref.label ? ref.label : fallback;
+}
+
+function loopSignedCentroid(points) {
+  const loop = uniqueLoopPoints(points);
+  if (loop.length < 3) {
+    if (!loop.length) return null;
+    let x = 0;
+    let y = 0;
+    for (const point of loop) {
+      x += point[0];
+      y += point[1];
+    }
+    return { area: 0, x: x / loop.length, y: y / loop.length };
+  }
+  let twice = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i];
+    const b = loop[(i + 1) % loop.length];
+    const cross = a[0] * b[1] - b[0] * a[1];
+    twice += cross;
+    cx += (a[0] + b[0]) * cross;
+    cy += (a[1] + b[1]) * cross;
+  }
+  if (Math.abs(twice) < 1e-12) {
+    let x = 0;
+    let y = 0;
+    for (const point of loop) {
+      x += point[0];
+      y += point[1];
+    }
+    return { area: 0, x: x / loop.length, y: y / loop.length };
+  }
+  return { area: twice / 2, x: cx / (3 * twice), y: cy / (3 * twice) };
+}
+
+function partCapCentroid(part, cap) {
+  if (!part || !part.plane) return null;
+  let area = 0;
+  let cx = 0;
+  let cy = 0;
+  for (const loop of part.loops || []) {
+    const centroid = loopSignedCentroid(loop && loop.points);
+    if (!centroid) continue;
+    const signed = loop.kind === "hole" ? -Math.abs(centroid.area) : centroid.area;
+    if (Math.abs(signed) < 1e-12) continue;
+    area += signed;
+    cx += centroid.x * signed;
+    cy += centroid.y * signed;
+  }
+  if (Math.abs(area) < 1e-12) return null;
+  return partCapWorld(part, [cx / area, cy / area], cap);
+}
+
+function triangleCentroid(triangles) {
+  let area = 0;
+  const acc = new THREE.Vector3();
+  for (const tri of triangles || []) {
+    if (!tri || !tri.a || !tri.b || !tri.c) continue;
+    const cross = new THREE.Vector3().subVectors(tri.b, tri.a).cross(new THREE.Vector3().subVectors(tri.c, tri.a));
+    const next = cross.length() * 0.5;
+    if (next < 1e-12) continue;
+    const center = tri.a.clone().add(tri.b).add(tri.c).multiplyScalar(1 / 3);
+    acc.addScaledVector(center, next);
+    area += next;
+  }
+  if (area < 1e-12) return null;
+  return acc.multiplyScalar(1 / area);
+}
+
+function meshFaceCentroid(mesh, frame) {
+  if (!mesh || !frame) return null;
+  const analysis = meshFeatureAnalysis(mesh);
+  let best = null;
+  let bestScore = Infinity;
+  for (const cluster of analysis.clusters || []) {
+    if (!cluster || !cluster.normal) continue;
+    if (Math.abs(cluster.normal.dot(frame.normal)) < 0.98) continue;
+    const sample = cluster.points && cluster.points[0];
+    if (!sample) continue;
+    const dist = Math.abs(frame.normal.dot(sample) - frame.normal.dot(frame.origin));
+    if (dist < bestScore) {
+      bestScore = dist;
+      best = cluster;
+    }
+  }
+  if (!best || bestScore > 1.5) return null;
+  return triangleCentroid(best.triangles);
+}
+
+function mateFaceCentroid(ref) {
+  const frame = resolvePlaneRef(ref);
+  if (!frame) return null;
+  const axis = ref && ref.axis;
+  const partId = (ref && ref.partId) || featurePlanePartId(axis);
+  const mesh = partId ? meshByPartId(partId) : null;
+  const part = mesh && mesh.userData.part;
+  if (part && typeof axis === "string" && axis.endsWith(":start")) {
+    const centroid = partCapCentroid(part, "start");
+    if (centroid) return centroid;
+  }
+  if (part && typeof axis === "string" && axis.endsWith(":end")) {
+    const centroid = partCapCentroid(part, "end");
+    if (centroid) return centroid;
+  }
+  if (mesh && mesh.userData.meshSolid) {
+    const centroid = meshFaceCentroid(mesh, frame);
+    if (centroid) return centroid;
+  }
+  const plane = axis ? planeMeshByAxis(axis) : null;
+  if (plane) return plane.getWorldPosition(new THREE.Vector3());
+  return frame.origin.clone();
+}
+
+function samplesMidpoint(samples) {
+  if (!samples || !samples.length) return null;
+  if (samples.length === 1) return samples[0].clone();
+  let total = 0;
+  const lengths = [];
+  for (let i = 0; i < samples.length - 1; i++) {
+    const length = samples[i].distanceTo(samples[i + 1]);
+    lengths.push(length);
+    total += length;
+  }
+  if (total < 1e-12) return samples[0].clone();
+  let walk = total / 2;
+  for (let i = 0; i < lengths.length; i++) {
+    if (walk <= lengths[i] || i === lengths.length - 1) {
+      const t = lengths[i] < 1e-12 ? 0 : walk / lengths[i];
+      return samples[i].clone().lerp(samples[i + 1], Math.max(0, Math.min(1, t)));
+    }
+    walk -= lengths[i];
+  }
+  return samples[samples.length - 1].clone();
+}
+
+function samplesTangent(samples, at) {
+  if (!samples || samples.length < 2) return null;
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < samples.length - 1; i++) {
+    const mid = samples[i].clone().add(samples[i + 1]).multiplyScalar(0.5);
+    const dist = at ? mid.distanceTo(at) : 0;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  const dir = samples[best + 1].clone().sub(samples[best]);
+  if (dir.lengthSq() < 1e-12) return null;
+  return dir.normalize();
+}
+
+function resolveMateEdge(ref) {
+  if (!ref || ref.kind !== "edge") return null;
+  const edge = topologyEdge(ref.id) || topologyFromRecipe(ref.recipe || ref);
+  if (!edge) {
+    const a = readVec3(ref.a);
+    const b = readVec3(ref.b);
+    if (a && b) return { origin: a.clone().add(b).multiplyScalar(0.5), tangent: b.clone().sub(a).normalize(), a, b };
+    return null;
+  }
+  const samples = edge.worldSamples && edge.worldSamples.length > 1
+    ? edge.worldSamples
+    : [edge.worldA, edge.worldB].filter(Boolean);
+  const origin = samplesMidpoint(samples);
+  if (!origin) return null;
+  const tangent = samplesTangent(samples, origin) || (edge.worldB && edge.worldA ? edge.worldB.clone().sub(edge.worldA).normalize() : null);
+  return { origin, tangent, a: edge.worldA, b: edge.worldB, edge };
+}
+
+function resolveMateSketchArc(ref) {
+  if (!ref || ref.kind !== "sketchArc") return null;
+  const sketch = sketches.find((item) => item.id === ref.sketchId);
+  const arc = sketch && sketchArcById(sketch, ref.arcId);
+  if (!sketch || !arc) return null;
+  const samples = sketchSamplesWorld(sketch, sketchArcSamples(sketch, arc));
+  if (arc.full) {
+    const center = sketchPointById(sketch, arc.center);
+    if (center && center.at) {
+      const origin = splineWorldAt(sketch.plane, center.at[0], center.at[1], new THREE.Vector3());
+      const frame = planeFrame(sketch.plane);
+      return { origin, tangent: frame.normal.clone().normalize() };
+    }
+  }
+  const origin = samplesMidpoint(samples);
+  if (!origin) return null;
+  return { origin, tangent: samplesTangent(samples, origin) };
+}
+
+function resolveMateOrigin(ref) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "origin") return new THREE.Vector3(0, 0, 0);
+  if (ref.kind === "point" || ref.kind === "solidVertex" || ref.kind === "vertex") return resolvePointRef(ref);
+  if (ref.kind === "sketchLine") {
+    const line = resolveLineRef(ref);
+    return line ? line.a.clone().add(line.b).multiplyScalar(0.5) : null;
+  }
+  if (ref.kind === "sketchArc") {
+    const arc = resolveMateSketchArc(ref);
+    return arc ? arc.origin : null;
+  }
+  if (ref.kind === "edge") {
+    const edge = resolveMateEdge(ref);
+    return edge ? edge.origin : null;
+  }
+  if (ref.kind === "face" || ref.kind === "plane" || ref.axis) return mateFaceCentroid(ref);
+  return resolvePointRef(ref);
+}
+
+function mateAxisDirection(ref) {
+  if (!ref || typeof ref !== "object") return null;
+  if (ref.kind === "axis" && isDatumAxis(ref.axis)) {
+    return ref.axis === "x" ? new THREE.Vector3(1, 0, 0)
+      : ref.axis === "y" ? new THREE.Vector3(0, 1, 0)
+      : new THREE.Vector3(0, 0, 1);
+  }
+  if (ref.kind === "sketchLine") {
+    const line = resolveLineRef(ref);
+    if (!line) return null;
+    const dir = line.b.clone().sub(line.a);
+    return dir.lengthSq() < 1e-12 ? null : dir.normalize();
+  }
+  if (ref.kind === "sketchArc") {
+    const arc = resolveMateSketchArc(ref);
+    return arc && arc.tangent ? arc.tangent.clone() : null;
+  }
+  if (ref.kind === "edge") {
+    const edge = resolveMateEdge(ref);
+    return edge && edge.tangent ? edge.tangent.clone() : null;
+  }
+  if (ref.kind === "face" || ref.kind === "plane" || ref.axis) {
+    const frame = resolvePlaneRef(ref);
+    return frame ? frame.normal.clone().normalize() : null;
+  }
+  return null;
+}
+
+function orthonormalFromZ(z, xHint) {
+  const normal = z.clone().normalize();
+  let x = xHint ? xHint.clone() : new THREE.Vector3(1, 0, 0);
+  x.addScaledVector(normal, -x.dot(normal));
+  if (x.lengthSq() < 1e-10) {
+    x = new THREE.Vector3(0, 1, 0);
+    x.addScaledVector(normal, -x.dot(normal));
+  }
+  if (x.lengthSq() < 1e-10) {
+    x = new THREE.Vector3(0, 0, 1);
+    x.addScaledVector(normal, -x.dot(normal));
+  }
+  x.normalize();
+  const y = new THREE.Vector3().crossVectors(normal, x).normalize();
+  x.crossVectors(y, normal).normalize();
+  return { x, y, z: normal };
+}
+
+function applyMateFlipRotate(frame, flipZ, rotate) {
+  const next = {
+    x: frame.x.clone(),
+    y: frame.y.clone(),
+    z: frame.z.clone(),
+  };
+  if (flipZ) {
+    next.z.negate();
+    next.y.negate();
+  }
+  const turns = ((Math.round(Number(rotate) || 0) % 4) + 4) % 4;
+  for (let i = 0; i < turns; i++) {
+    const x = next.y.clone();
+    const y = next.x.clone().negate();
+    next.x = x;
+    next.y = y;
+  }
+  return next;
+}
+
+function resolveMateConnectorFeature(feature) {
+  if (!feature) return null;
+  feature.error = "";
+  const origin = resolveMateOrigin(feature.originRef);
+  if (!origin) {
+    feature.error = "Select a vertex, edge, face, line, or point.";
+    return null;
+  }
+  let z = new THREE.Vector3(0, 0, 1);
+  if (feature.realign) {
+    const dir = mateAxisDirection(feature.zRef);
+    if (!dir) {
+      feature.error = "Select a Z axis.";
+      return null;
+    }
+    z = dir;
+  }
+  let xHint = new THREE.Vector3(1, 0, 0);
+  if (feature.xRef) {
+    if (feature.xRef.kind === "point" || feature.xRef.kind === "solidVertex" || feature.xRef.kind === "vertex" || feature.xRef.kind === "origin") {
+      const point = resolveMateOrigin(feature.xRef) || resolvePointRef(feature.xRef);
+      if (!point) {
+        feature.error = "The X axis reference is missing.";
+        return null;
+      }
+      xHint = point.clone().sub(origin);
+    } else {
+      const dir = mateAxisDirection(feature.xRef);
+      if (!dir) {
+        feature.error = "The X axis reference is missing.";
+        return null;
+      }
+      xHint = dir;
+    }
+  } else if (feature.realign) {
+    xHint = Math.abs(z.dot(new THREE.Vector3(1, 0, 0))) > 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  }
+  if (xHint.lengthSq() < 1e-12) {
+    feature.error = "The X axis needs a direction.";
+    return null;
+  }
+  const basis = orthonormalFromZ(z, xHint);
+  const oriented = applyMateFlipRotate(basis, !!feature.flipZ, feature.rotate);
+  return { origin, x: oriented.x, y: oriented.y, z: oriented.z };
+}
+
+function makeMateConnectorAxis(end, color) {
+  const axis = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const direction = end.clone().normalize();
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.72, 10), material);
+  shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  shaft.position.copy(direction).multiplyScalar(0.36);
+  shaft.frustumCulled = false;
+  shaft.renderOrder = 6;
+  shaft.raycast = () => {};
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 10), material);
+  head.quaternion.copy(shaft.quaternion);
+  head.position.copy(direction).multiplyScalar(0.86);
+  head.frustumCulled = false;
+  head.renderOrder = 6;
+  head.raycast = () => {};
+  axis.add(shaft, head);
+  axis.userData.baseColor = new THREE.Color(color);
+  axis.userData.material = material;
+  return axis;
+}
+
+function makeMateConnectorMesh(feature, frame, { preview = false } = {}) {
+  const group = new THREE.Group();
+  group.position.copy(frame.origin);
+  const basis = new THREE.Matrix4().makeBasis(frame.x, frame.y, frame.z);
+  group.quaternion.setFromRotationMatrix(basis);
+  const axes = [
+    makeMateConnectorAxis(new THREE.Vector3(1, 0, 0), "#e23b2f"),
+    makeMateConnectorAxis(new THREE.Vector3(0, 1, 0), "#2fad4a"),
+    makeMateConnectorAxis(new THREE.Vector3(0, 0, 1), "#2f7de1"),
+  ];
+  for (const axis of axes) group.add(axis);
+  const origin = new THREE.Points(
+    new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3)),
+    new THREE.PointsMaterial({
+      color: preview ? "#e0b15a" : "#f4f1ea",
+      map: sketchPointTexture,
+      size: 6,
+      sizeAttenuation: false,
+      transparent: true,
+      alphaTest: 0.5,
+      depthTest: false,
+      depthWrite: false,
+    })
+  );
+  origin.frustumCulled = false;
+  origin.renderOrder = 7;
+  origin.raycast = () => {};
+  group.add(origin);
+  group.userData.kind = "mateConnector";
+  group.userData.featureId = feature && feature.id;
+  group.userData.preview = preview;
+  group.userData.axes = axes;
+  group.userData.originDot = origin;
+  group.userData.origin = frame.origin.clone();
+  mateConnectorsGroup.add(group);
+  return group;
+}
+
+function clearMateConnectors() {
+  for (const group of mateConnectorMeshes) {
+    mateConnectorsGroup.remove(group);
+    group.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+    });
+  }
+  mateConnectorMeshes.length = 0;
+  if (mateConnectorPreview) {
+    mateConnectorsGroup.remove(mateConnectorPreview);
+    mateConnectorPreview.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+    });
+    mateConnectorPreview = null;
+  }
+}
+
+function layoutMateConnectors() {
+  if (!mateConnectorsGroup) return;
+  const distance = perspectiveOn
+    ? Math.max(camera.position.length(), 1e-3)
+    : Math.max(camera.position.distanceTo(target), 1e-3);
+  const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * distance;
+  const pixels = Math.max(viewport.clientHeight, 1);
+  const scale = (halfH * 2 / pixels) * 34;
+  for (const group of mateConnectorMeshes) group.scale.setScalar(scale);
+  if (mateConnectorPreview) mateConnectorPreview.scale.setScalar(scale);
+}
+
+function paintMateConnectors() {
+  const selectedId = selectedFeature && isMateConnectorFeature(selectedFeature) ? selectedFeature.id : "";
+  const picked = new Set(objectSelection.filter((item) => item.kind === "feature").map((item) => item.key));
+  for (const group of mateConnectorMeshes) {
+    const on = group.userData.featureId === selectedId || picked.has(group.userData.featureId);
+    for (const axis of group.userData.axes || []) {
+      const material = axis.userData.material || axis.material;
+      if (!material) continue;
+      material.color.copy(axis.userData.baseColor);
+      material.opacity = on ? 1 : 0.94;
+    }
+    if (group.userData.originDot) {
+      group.userData.originDot.material.color.set(on ? "#ffb199" : (group.userData.preview ? "#e0b15a" : "#f4f1ea"));
+      group.userData.originDot.material.size = on ? 8 : 6;
+    }
+  }
+}
+
+function rebuildMateConnectors() {
+  clearMateConnectors();
+  mateConnectorsGroup.visible = mode === "3d";
+  for (const feature of orderedFeatures()) {
+    if (!isMateConnectorFeature(feature)) continue;
+    if (itemIsRolled("feature", feature.id)) continue;
+    if (feature.hidden) continue;
+    if (mateConnectorSession && mateConnectorSession.featureId === feature.id) continue;
+    const frame = resolveMateConnectorFeature(feature);
+    if (!frame) continue;
+    mateConnectorMeshes.push(makeMateConnectorMesh(feature, frame));
+  }
+  if (mateConnectorSession) {
+    const draft = currentMateConnectorDraft();
+    const frame = draft ? resolveMateConnectorFeature(draft) : null;
+    if (frame) mateConnectorPreview = makeMateConnectorMesh({ id: "preview" }, frame, { preview: true });
+  }
+  layoutMateConnectors();
+  paintMateConnectors();
+}
+
+function pickMateConnector(event) {
+  if (!event || mode !== "3d" || mateConnectorSession) return null;
+  let best = null;
+  let bestDist = 16;
+  for (const group of mateConnectorMeshes) {
+    if (!group.visible) continue;
+    const feature = featureById(group.userData.featureId);
+    if (!feature || feature.hidden) continue;
+    const origin = group.userData.origin;
+    const at = screenOfWorld(origin, event);
+    if (at) {
+      const dist = Math.hypot(event.clientX - at.x, event.clientY - at.y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = feature;
+      }
+    }
+    const reach = group.scale.x || 1;
+    for (const axis of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)]) {
+      const tip = origin.clone().add(axis.applyQuaternion(group.quaternion).multiplyScalar(reach));
+      const samples = [origin, tip];
+      const dist = screenDistanceToWorldSamples(event, samples);
+      if (dist <= 8 && dist <= bestDist + 4) {
+        bestDist = dist;
+        best = feature;
+      }
+    }
+  }
+  return best;
+}
+
+function openMateConnectorMenu(event, feature) {
+  if (!feature) return;
+  selectFeature(feature, { reveal: true });
+  const items = [
+    menuItem("Edit", () => beginMateConnectorEdit(feature)),
+    menuItem(feature.hidden ? "Show" : "Hide", () => setFeatureVisible(feature, !!feature.hidden)),
+    menuItem("Rename", () => renameFeature(feature)),
+    menuItem("Delete", () => deleteFeature(feature), "danger"),
+  ];
+  appendMateConnectorHideAllItem(items);
+  menu.replaceChildren(...items);
+  placeMenu(event.clientX, event.clientY);
+}
+
+function appendMateConnectorHideAllItem(host) {
+  const connectors = mateConnectorFeatures();
+  if (!connectors.length) return;
+  const allHidden = connectors.every((feature) => feature.hidden);
+  const item = menuItem(allHidden ? "Show all mate connectors" : "Hide all mate connectors", () => {
+    setAllMateConnectorsVisible(allHidden);
+  });
+  if (Array.isArray(host)) host.push(item);
+  else if (host) host.append(item);
+}
+
+function setAllMateConnectorsVisible(visible) {
+  const connectors = mateConnectorFeatures();
+  if (!connectors.length) return;
+  historyNote();
+  for (const feature of connectors) feature.hidden = !visible;
+  rebuildMateConnectors();
+  rebuildTree();
+}
+
+function readMateConnectorFeature(record) {
+  if (!record || typeof record !== "object") return null;
+  const rotate = Math.round(Number(record.rotate));
+  return {
+    id: typeof record.id === "string" && record.id ? record.id : newId(),
+    name: typeof record.name === "string" && record.name.trim() ? record.name.trim() : "",
+    type: "mateConnector",
+    originRef: record.originRef && typeof record.originRef === "object" ? structuredClone(record.originRef) : null,
+    realign: !!record.realign,
+    zRef: record.zRef && typeof record.zRef === "object" ? structuredClone(record.zRef) : null,
+    xRef: record.xRef && typeof record.xRef === "object" ? structuredClone(record.xRef) : null,
+    flipZ: !!record.flipZ,
+    rotate: Number.isFinite(rotate) ? ((rotate % 4) + 4) % 4 : 0,
+    extras: splitRecord(record, FEATURE_KEYS),
+    error: "",
+    hidden: !!record.hidden,
+  };
+}
+
+function setMateConnectorNote(text) {
+  if (!mateConnectorNote) return;
+  mateConnectorNote.hidden = !text;
+  mateConnectorNote.textContent = text || "";
+}
+
+function currentMateConnectorDraft() {
+  if (!mateConnectorSession) return null;
+  return {
+    id: mateConnectorSession.featureId || "preview",
+    name: mateConnectorSession.name,
+    type: "mateConnector",
+    originRef: mateConnectorSession.originRef,
+    realign: !!(mateConnectorRealignInput && mateConnectorRealignInput.checked),
+    zRef: mateConnectorSession.zRef,
+    xRef: mateConnectorSession.xRef,
+    flipZ: !!mateConnectorSession.flipZ,
+    rotate: mateConnectorSession.rotate || 0,
+  };
+}
+
+function mateConnectorPromptTextFor(session) {
+  if (!session) return "Select a vertex, edge, face, line, or point.";
+  if (session.pick === "z") return "Select a line, edge, face, or plane for the Z axis.";
+  if (session.pick === "x") return "Select a line, edge, face, plane, or point for the X axis.";
+  return "Select a vertex, edge, face, line, or point.";
+}
+
+function syncMateConnectorPrompt() {
+  if (!mateConnectorSession || !mateConnectorPrompt) return;
+  const realign = !!(mateConnectorRealignInput && mateConnectorRealignInput.checked);
+  if (mateConnectorPickZButton) mateConnectorPickZButton.hidden = !realign;
+  if (mateConnectorZField) mateConnectorZField.hidden = !realign;
+  if (!realign && mateConnectorSession.pick === "z") mateConnectorSession.pick = "origin";
+  if (mateConnectorPickOriginButton) mateConnectorPickOriginButton.setAttribute("aria-pressed", String(mateConnectorSession.pick === "origin"));
+  if (mateConnectorPickZButton) mateConnectorPickZButton.setAttribute("aria-pressed", String(mateConnectorSession.pick === "z"));
+  if (mateConnectorPickXButton) mateConnectorPickXButton.setAttribute("aria-pressed", String(mateConnectorSession.pick === "x"));
+  if (mateConnectorOriginText) mateConnectorOriginText.textContent = mateConnectorLabel(mateConnectorSession.originRef, "None");
+  if (mateConnectorZText) mateConnectorZText.textContent = mateConnectorLabel(mateConnectorSession.zRef, "Select a line, edge, face, or plane");
+  if (mateConnectorXText) mateConnectorXText.textContent = mateConnectorLabel(mateConnectorSession.xRef, "Automatic");
+  if (mateConnectorFlipButton) mateConnectorFlipButton.setAttribute("aria-pressed", String(!!mateConnectorSession.flipZ));
+  if (mateConnectorTargetNote) mateConnectorTargetNote.textContent = mateConnectorPromptTextFor(mateConnectorSession);
+  const draft = currentMateConnectorDraft();
+  const resolved = resolveMateConnectorFeature(draft);
+  rebuildMateConnectors();
+  if (resolved) {
+    setMateConnectorNote("");
+    if (mateConnectorGoButton) mateConnectorGoButton.disabled = false;
+  } else {
+    setMateConnectorNote(draft.error || mateConnectorPromptTextFor(mateConnectorSession));
+    if (mateConnectorGoButton) mateConnectorGoButton.disabled = true;
+  }
+}
+
+function hideMateConnectorPrompt() {
+  if (mateConnectorPrompt) mateConnectorPrompt.hidden = true;
+  mateConnectorSession = null;
+  if (mateConnectorButton) mateConnectorButton.setAttribute("aria-pressed", "false");
+  rebuildMateConnectors();
+}
+
+function cancelMateConnector() {
+  if (!mateConnectorSession && (!mateConnectorPrompt || mateConnectorPrompt.hidden)) return;
+  hideMateConnectorPrompt();
+}
+
+function fillMateConnectorPrompt(feature) {
+  if (mateConnectorRealignInput) mateConnectorRealignInput.checked = !!(feature && feature.realign);
+}
+
+function seedMateConnectorOrigin() {
+  if (!mateConnectorSession || mateConnectorSession.originRef) return;
+  if (selectedTopology && selectedTopology.kind === "vertex") {
+    const vertex = topologyVertex(selectedTopology.id);
+    if (vertex) {
+      mateConnectorSession.originRef = {
+        kind: "solidVertex",
+        id: vertex.id,
+        recipe: vertex.recipe ? structuredClone(vertex.recipe) : null,
+        point: vertex.world.toArray(),
+        label: vertex.label || "Vertex",
+      };
+    }
+  } else if (selectedTopology && selectedTopology.kind === "edge") {
+    const edge = topologyEdge(selectedTopology.id);
+    if (edge) mateConnectorSession.originRef = mateRefFromEdge(edge);
+  } else if (selectedPlane && !selectedPlane.userData.preview) {
+    mateConnectorSession.originRef = planeRefFromMesh(selectedPlane);
+  }
+}
+
+function beginMateConnector() {
+  cancelSketchArm();
+  cancelExtrude();
+  cancelPlane();
+  cancelBoolean();
+  cancelMirror();
+  cancelLinearPattern();
+  closeMenu();
+  if (sketchEditActive()) exitDesignSketchEdit();
+  if (mode !== "3d") setMode("3d");
+  mateConnectorSession = {
+    featureId: "",
+    name: nextMateConnectorName(),
+    originRef: null,
+    zRef: null,
+    xRef: null,
+    flipZ: false,
+    rotate: 0,
+    pick: "origin",
+  };
+  if (mateConnectorPromptText) mateConnectorPromptText.textContent = "Add a mate connector.";
+  fillMateConnectorPrompt(null);
+  seedMateConnectorOrigin();
+  if (mateConnectorSession.originRef) mateConnectorSession.pick = "origin";
+  if (mateConnectorPrompt) mateConnectorPrompt.hidden = false;
+  if (mateConnectorButton) mateConnectorButton.setAttribute("aria-pressed", "true");
+  syncMateConnectorPrompt();
+}
+
+function beginMateConnectorEdit(feature) {
+  if (!isMateConnectorFeature(feature)) return;
+  cancelSketchArm();
+  cancelExtrude();
+  cancelPlane();
+  cancelBoolean();
+  cancelMirror();
+  cancelLinearPattern();
+  closeMenu();
+  if (mode !== "3d") setMode("3d");
+  mateConnectorSession = {
+    featureId: feature.id,
+    name: feature.name,
+    originRef: feature.originRef ? structuredClone(feature.originRef) : null,
+    zRef: feature.zRef ? structuredClone(feature.zRef) : null,
+    xRef: feature.xRef ? structuredClone(feature.xRef) : null,
+    flipZ: !!feature.flipZ,
+    rotate: feature.rotate || 0,
+    pick: "origin",
+  };
+  if (mateConnectorPromptText) mateConnectorPromptText.textContent = `Edit ${feature.name}.`;
+  fillMateConnectorPrompt(feature);
+  if (mateConnectorPrompt) mateConnectorPrompt.hidden = false;
+  if (mateConnectorButton) mateConnectorButton.setAttribute("aria-pressed", "true");
+  selectFeature(feature);
+  syncMateConnectorPrompt();
+}
+
+function commitMateConnector() {
+  if (!mateConnectorSession) return;
+  const draft = currentMateConnectorDraft();
+  const resolved = resolveMateConnectorFeature(draft);
+  if (!resolved) {
+    setMateConnectorNote(draft.error || "Could not make that mate connector.");
+    return;
+  }
+  historyNote();
+  let feature = mateConnectorSession.featureId ? featureById(mateConnectorSession.featureId) : null;
+  if (!feature) {
+    feature = {
+      id: newId(),
+      name: nextMateConnectorName(),
+      type: "mateConnector",
+      extras: {},
+      error: "",
+      hidden: false,
+    };
+    features.push(feature);
+    rememberDesignItem("feature", feature.id);
+  }
+  feature.originRef = draft.originRef ? structuredClone(draft.originRef) : null;
+  feature.realign = !!draft.realign;
+  feature.zRef = draft.zRef ? structuredClone(draft.zRef) : null;
+  feature.xRef = draft.xRef ? structuredClone(draft.xRef) : null;
+  feature.flipZ = !!draft.flipZ;
+  feature.rotate = draft.rotate || 0;
+  hideMateConnectorPrompt();
+  rebuildFeatures({ fromId: feature.id });
+  rebuildTree();
+  selectFeature(feature);
+}
+
+function mateRefFromEdge(edge) {
+  if (!edge) return null;
+  return {
+    kind: "edge",
+    id: edge.id,
+    partId: edge.partId,
+    featureId: edge.featureId || "",
+    recipe: edge.recipe ? structuredClone(edge.recipe) : null,
+    label: edge.label || "Edge",
+    a: edge.worldA ? edge.worldA.toArray() : null,
+    b: edge.worldB ? edge.worldB.toArray() : null,
+  };
+}
+
+function mateRefFromSketchArc(sketch, arc) {
+  return {
+    kind: "sketchArc",
+    sketchId: sketch.id,
+    arcId: arc.id,
+    label: `${sketch.name} ${arc.full ? "circle" : "arc"}`,
+  };
+}
+
+function pickMateConnectorEdge(event) {
+  const topo = pickTopology(event);
+  if (topo && topo.kind === "edge") return mateRefFromEdge(topo.item);
+  const sketchLine = pickSketchLine(event);
+  if (sketchLine) return lineRefFromSketchLine(sketchLine.sketch, sketchLine.line);
+  const sketchArc = pickSketchArc(event);
+  if (sketchArc) return mateRefFromSketchArc(sketchArc.sketch, sketchArc.arc);
+  return pickOriginAxis(event);
+}
+
+function pickMateConnectorFace(event) {
+  const hit = pickHit(event, { images: false, planes: true });
+  if (hit && hit.kind === "plane") {
+    if (hit.mesh.userData.preview) return null;
+    return planeRefFromMesh(hit.mesh);
+  }
+  return hit && hit.kind === "part" ? planeRefFromFaceHit(hit) : null;
+}
+
+function assignMateConnectorPick(kind, ref) {
+  if (!mateConnectorSession || !ref) return;
+  if (kind === "origin") {
+    mateConnectorSession.originRef = ref;
+    mateConnectorSession.pick = mateConnectorSession.originRef && mateConnectorRealignInput && mateConnectorRealignInput.checked && !mateConnectorSession.zRef
+      ? "z"
+      : "origin";
+  } else if (kind === "z") {
+    mateConnectorSession.zRef = ref;
+    mateConnectorSession.pick = mateConnectorSession.xRef ? "z" : "x";
+  } else if (kind === "x") {
+    mateConnectorSession.xRef = ref;
+  }
+  syncMateConnectorPrompt();
+}
+
+function pickMateConnectorSession(event) {
+  if (!mateConnectorSession) return;
+  const pick = mateConnectorSession.pick || "origin";
+  if (pick === "origin") {
+    const point = pickPlanePoint(event);
+    if (point) {
+      if (point.kind === "solidVertex") {
+        const vertex = topologyVertex(point.id);
+        if (vertex && vertex.recipe) point.recipe = structuredClone(vertex.recipe);
+      }
+      assignMateConnectorPick("origin", point);
+      return;
+    }
+    const edge = pickMateConnectorEdge(event);
+    if (edge) {
+      assignMateConnectorPick("origin", edge);
+      return;
+    }
+    const face = pickMateConnectorFace(event);
+    if (face) assignMateConnectorPick("origin", face);
+    return;
+  }
+  const axis = pickMateConnectorEdge(event);
+  if (axis) {
+    assignMateConnectorPick(pick, axis);
+    return;
+  }
+  if (pick === "x") {
+    const point = pickPlanePoint(event);
+    if (point) {
+      assignMateConnectorPick("x", point);
+      return;
+    }
+  }
+  const face = pickMateConnectorFace(event);
+  if (face) assignMateConnectorPick(pick, face);
+}
+
+function takeMateConnectorSessionTreePick(node) {
+  if (!mateConnectorSession || !node) return false;
+  const pick = mateConnectorSession.pick || "origin";
+  if (node.dataset.kind === "origin") {
+    const ref = { kind: "origin", key: ORIGIN_KEY, point: [0, 0, 0], label: "Origin" };
+    assignMateConnectorPick(pick === "origin" || pick === "x" ? pick : "origin", ref);
+    return true;
+  }
+  let plane = null;
+  if (node.dataset.kind === "plane") plane = planeMeshByAxis(node.dataset.axis);
+  if (node.dataset.kind === "feature") {
+    const feature = featureById(node.dataset.partId);
+    if (isPlaneFeature(feature)) plane = planeMeshByAxis(constructionPlaneAxis(feature.id));
+  }
+  if (!plane) return pick !== "origin";
+  const ref = planeRefFromMesh(plane);
+  if (pick === "origin" || pick === "z" || pick === "x") assignMateConnectorPick(pick, ref);
+  return true;
+}
+
+function bindMateConnectorPrompt() {
+  if (!mateConnectorPrompt) return;
+  mateConnectorPrompt.addEventListener("submit", (event) => {
+    event.preventDefault();
+    commitMateConnector();
+  });
+  const cancel = document.getElementById("mate-connector-cancel");
+  if (cancel) cancel.addEventListener("click", () => cancelMateConnector());
+  if (mateConnectorPickOriginButton) {
+    mateConnectorPickOriginButton.addEventListener("click", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.pick = "origin";
+      syncMateConnectorPrompt();
+    });
+  }
+  if (mateConnectorPickZButton) {
+    mateConnectorPickZButton.addEventListener("click", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.pick = "z";
+      syncMateConnectorPrompt();
+    });
+  }
+  if (mateConnectorPickXButton) {
+    mateConnectorPickXButton.addEventListener("click", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.pick = "x";
+      syncMateConnectorPrompt();
+    });
+  }
+  if (mateConnectorRealignInput) {
+    mateConnectorRealignInput.addEventListener("change", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.pick = mateConnectorRealignInput.checked ? "z" : "origin";
+      syncMateConnectorPrompt();
+    });
+  }
+  if (mateConnectorFlipButton) {
+    mateConnectorFlipButton.addEventListener("click", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.flipZ = !mateConnectorSession.flipZ;
+      syncMateConnectorPrompt();
+    });
+  }
+  if (mateConnectorRotateButton) {
+    mateConnectorRotateButton.addEventListener("click", () => {
+      if (!mateConnectorSession) return;
+      mateConnectorSession.rotate = ((mateConnectorSession.rotate || 0) + 1) % 4;
+      syncMateConnectorPrompt();
+    });
+  }
+}
+
+bindMateConnectorPrompt();
+
+function toggleMateConnector() {
+  if (mateConnectorSession) {
+    cancelMateConnector();
+    return;
+  }
+  beginMateConnector();
+}
+
+if (mateConnectorButton) {
+  mateConnectorButton.addEventListener("click", () => {
+    closeMenu();
+    toggleMateConnector();
   });
 }
 
