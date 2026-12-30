@@ -1050,7 +1050,8 @@
       color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
     }
-    #mate-connector-prompt {
+    #mate-connector-prompt,
+    #transform-prompt {
       position: absolute;
       z-index: 6;
       top: 14px;
@@ -1071,14 +1072,19 @@
       font: 14px/1.3 "Segoe UI", system-ui, sans-serif;
     }
     #mate-connector-prompt[hidden],
-    #mate-connector-prompt [hidden] {
+    #mate-connector-prompt [hidden],
+    #transform-prompt[hidden],
+    #transform-prompt [hidden] {
       display: none;
     }
-    #mate-connector-prompt p {
+    #mate-connector-prompt p,
+    #transform-prompt p {
       margin: 0;
     }
     #mate-connector-prompt label,
-    #mate-connector-prompt .field {
+    #mate-connector-prompt .field,
+    #transform-prompt label,
+    #transform-prompt .field {
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -1088,28 +1094,37 @@
     #mate-connector-prompt .field[hidden],
     #mate-connector-prompt label[hidden],
     #mate-connector-prompt button[hidden],
-    #mate-connector-prompt p[hidden] {
+    #mate-connector-prompt p[hidden],
+    #transform-prompt .field[hidden],
+    #transform-prompt label[hidden],
+    #transform-prompt button[hidden],
+    #transform-prompt p[hidden] {
       display: none;
     }
-    #mate-connector-prompt label.check {
+    #mate-connector-prompt label.check,
+    #transform-prompt label.check {
       flex-direction: row;
       align-items: center;
       gap: 8px;
       color: var(--ink);
       font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
     }
-    #mate-connector-prompt .picks {
+    #mate-connector-prompt .picks,
+    #transform-prompt .picks {
       display: flex;
       gap: 8px;
     }
-    #mate-connector-prompt .picks button {
+    #mate-connector-prompt .picks button,
+    #transform-prompt .picks button {
       flex: 1;
     }
-    #mate-connector-prompt .picks button[aria-pressed="true"] {
+    #mate-connector-prompt .picks button[aria-pressed="true"],
+    #transform-prompt .picks button[aria-pressed="true"] {
       background: var(--bg-select);
       color: var(--ink);
     }
-    #mate-connector-prompt .choice {
+    #mate-connector-prompt .choice,
+    #transform-prompt .choice {
       min-height: 28px;
       padding: 6px 8px;
       border: 1px solid var(--border-input);
@@ -1118,28 +1133,33 @@
       color: var(--ink);
       font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
     }
-    #mate-connector-prompt .orient {
+    #mate-connector-prompt .orient,
+    #transform-prompt .orient {
       display: flex;
       gap: 8px;
     }
-    #mate-connector-prompt .orient button {
+    #mate-connector-prompt .orient button,
+    #transform-prompt .orient button {
       display: grid;
       place-items: center;
       width: 32px;
       height: 28px;
       padding: 0;
     }
-    #mate-connector-prompt .orient svg {
+    #mate-connector-prompt .orient svg,
+    #transform-prompt .orient svg {
       display: block;
       width: 16px;
       height: 16px;
     }
-    #mate-connector-prompt .actions {
+    #mate-connector-prompt .actions,
+    #transform-prompt .actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
     }
-    #mate-connector-prompt button {
+    #mate-connector-prompt button,
+    #transform-prompt button {
       appearance: none;
       flex: none;
       border: 0;
@@ -1151,36 +1171,50 @@
       cursor: pointer;
     }
     #mate-connector-prompt button:hover,
-    #mate-connector-prompt button:focus-visible {
+    #mate-connector-prompt button:focus-visible,
+    #transform-prompt button:hover,
+    #transform-prompt button:focus-visible {
       background: var(--bg-hover-strong);
       outline: none;
     }
-    #mate-connector-prompt button.primary {
+    #mate-connector-prompt button.primary,
+    #transform-prompt button.primary {
       background: #ff4d2e;
       color: var(--on-accent);
     }
     #mate-connector-prompt button.primary:hover,
-    #mate-connector-prompt button.primary:focus-visible {
+    #mate-connector-prompt button.primary:focus-visible,
+    #transform-prompt button.primary:hover,
+    #transform-prompt button.primary:focus-visible {
       background: #ff6a50;
     }
     #mate-connector-prompt button:disabled,
-    #mate-connector-prompt button:disabled:hover {
+    #mate-connector-prompt button:disabled:hover,
+    #transform-prompt button:disabled,
+    #transform-prompt button:disabled:hover {
       opacity: 0.4;
       cursor: default;
       background: var(--bg-hover);
       color: var(--ink);
     }
     #mate-connector-prompt button.primary:disabled,
-    #mate-connector-prompt button.primary:disabled:hover {
+    #mate-connector-prompt button.primary:disabled:hover,
+    #transform-prompt button.primary:disabled,
+    #transform-prompt button.primary:disabled:hover {
       background: #ff4d2e;
       color: var(--on-accent);
     }
-    #mate-connector-note {
+    #mate-connector-note,
+    #transform-note {
       color: var(--status);
     }
-    #mate-connector-target {
+    #mate-connector-target,
+    #transform-pick-note {
       color: var(--ink-muted);
       font: 12px/1.35 "Segoe UI", system-ui, sans-serif;
+    }
+    #transform-prompt .choice {
+      cursor: pointer;
     }
     #boolean-prompt,
     #mirror-prompt,
@@ -1245,7 +1279,8 @@
       color: var(--ink);
       font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
     }
-    #boolean-prompt select {
+    #boolean-prompt select,
+    #transform-prompt select {
       height: 28px;
       border: 1px solid var(--border-input);
       border-radius: 6px;
@@ -1256,6 +1291,8 @@
     #boolean-prompt select:focus-visible,
     #boolean-prompt input:focus-visible,
     #boolean-prompt button:focus-visible,
+    #transform-prompt select:focus-visible,
+    #transform-prompt input:focus-visible,
     #mirror-prompt input:focus-visible,
     #mirror-prompt button:focus-visible,
     #linear-pattern-prompt input:focus-visible,
@@ -1299,7 +1336,8 @@
     #boolean-prompt .bin,
     #extrude-prompt .bin,
     #linear-pattern-prompt .bin,
-    #sketch-linear-pattern-prompt .bin {
+    #sketch-linear-pattern-prompt .bin,
+    #transform-prompt .bin {
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -1321,12 +1359,16 @@
     #boolean-prompt .bin:focus-visible,
     #extrude-prompt .bin:focus-visible,
     #linear-pattern-prompt .bin:focus-visible,
-    #sketch-linear-pattern-prompt .bin:focus-visible {
+    #sketch-linear-pattern-prompt .bin:focus-visible,
+    #transform-prompt .bin:focus-visible,
+    #transform-prompt .choice:focus-visible {
       outline: none;
     }
     #boolean-prompt .bin.tools.active,
     #linear-pattern-prompt .bin.entities.active,
-    #sketch-linear-pattern-prompt .bin.entities.active {
+    #sketch-linear-pattern-prompt .bin.entities.active,
+    #transform-prompt .bin.entities.active,
+    #transform-prompt .choice.active {
       border-color: #4da3ff;
       box-shadow: 0 0 0 1px #4da3ff;
       background: var(--bg-select-blue);
@@ -1348,7 +1390,8 @@
     #boolean-prompt .bin .empty,
     #extrude-prompt .bin .empty,
     #linear-pattern-prompt .bin .empty,
-    #sketch-linear-pattern-prompt .bin .empty {
+    #sketch-linear-pattern-prompt .bin .empty,
+    #transform-prompt .bin .empty {
       margin: auto;
       color: var(--ink-muted);
       font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
@@ -1356,7 +1399,8 @@
     #boolean-prompt .bin-item,
     #extrude-prompt .bin-item,
     #linear-pattern-prompt .bin-item,
-    #sketch-linear-pattern-prompt .bin-item {
+    #sketch-linear-pattern-prompt .bin-item,
+    #transform-prompt .bin-item {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -1368,13 +1412,15 @@
     #boolean-prompt .bin-item:hover,
     #extrude-prompt .bin-item:hover,
     #linear-pattern-prompt .bin-item:hover,
-    #sketch-linear-pattern-prompt .bin-item:hover {
+    #sketch-linear-pattern-prompt .bin-item:hover,
+    #transform-prompt .bin-item:hover {
       background: var(--bg-hover);
     }
     #boolean-prompt .bin-item span,
     #extrude-prompt .bin-item span,
     #linear-pattern-prompt .bin-item span,
-    #sketch-linear-pattern-prompt .bin-item span {
+    #sketch-linear-pattern-prompt .bin-item span,
+    #transform-prompt .bin-item span {
       flex: 1;
       min-width: 0;
       overflow: hidden;
@@ -1384,7 +1430,8 @@
     #boolean-prompt .bin-item button,
     #extrude-prompt .bin-item button,
     #linear-pattern-prompt .bin-item button,
-    #sketch-linear-pattern-prompt .bin-item button {
+    #sketch-linear-pattern-prompt .bin-item button,
+    #transform-prompt .bin-item button {
       width: 22px;
       height: 22px;
       padding: 0;
@@ -1399,7 +1446,9 @@
     #linear-pattern-prompt .bin-item button:hover,
     #linear-pattern-prompt .bin-item button:focus-visible,
     #sketch-linear-pattern-prompt .bin-item button:hover,
-    #sketch-linear-pattern-prompt .bin-item button:focus-visible {
+    #sketch-linear-pattern-prompt .bin-item button:focus-visible,
+    #transform-prompt .bin-item button:hover,
+    #transform-prompt .bin-item button:focus-visible {
       background: var(--bg-hover-strong);
       color: var(--ink);
     }
@@ -2823,6 +2872,14 @@
         <circle cx="8" cy="8.2" r="1.15" fill="currentColor"/>
       </svg>
     </button>
+    <button type="button" id="transform-tool" aria-label="Transform" title="Transform. Move or copy parts by mate connector" aria-pressed="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.8" y="6.2" width="5.4" height="5.4" rx="0.7" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        <path d="M8.4 4.1h4.4v4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M12.6 4.3 7.3 9.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        <path d="M10.4 12.4h3.4M12.1 10.7v3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      </svg>
+    </button>
     <button type="button" id="boolean-tool" aria-label="Boolean" title="Boolean. Add, subtract, or intersect tool parts with target parts" aria-pressed="false">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <rect x="2.1" y="3.4" width="7.4" height="7.4" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -3212,6 +3269,50 @@
       <div class="actions">
         <button type="button" id="mate-connector-cancel">Cancel</button>
         <button type="submit" id="mate-connector-go" class="primary">OK</button>
+      </div>
+    </form>
+    <form id="transform-prompt" hidden role="dialog" aria-labelledby="transform-prompt-text">
+      <p id="transform-prompt-text">Transform parts.</p>
+      <label>Method
+        <select id="transform-method">
+          <option value="mateConnector">By mate connector</option>
+        </select>
+      </label>
+      <div class="picks">
+        <button type="button" id="transform-pick-parts" aria-pressed="true">Parts</button>
+        <button type="button" id="transform-pick-from" aria-pressed="false">From</button>
+        <button type="button" id="transform-pick-to" aria-pressed="false">To</button>
+      </div>
+      <p id="transform-pick-note">Click parts to put them in the bin.</p>
+      <div class="field">Parts
+        <div id="transform-parts" class="bin entities" role="group" aria-label="Parts" tabindex="0"></div>
+      </div>
+      <div class="field">From
+        <div id="transform-from" class="choice" tabindex="0">None</div>
+      </div>
+      <div class="field">To
+        <div id="transform-to" class="choice" tabindex="0">None</div>
+      </div>
+      <div class="orient">
+        <button type="button" id="transform-flip" title="Invert Z axis" aria-label="Invert Z axis" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 13.2V3.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M5.1 6.2 8 3.2l2.9 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4.2 13.2h7.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" id="transform-rotate" title="Rotate 90° about Z" aria-label="Rotate 90 degrees about Z">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M12.6 7.2A4.7 4.7 0 1 1 8 3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M8 1.6v3.4h3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+      <label class="check"><input id="transform-copy" type="checkbox"> Copy</label>
+      <p id="transform-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="transform-cancel">Cancel</button>
+        <button type="submit" id="transform-go" class="primary">OK</button>
       </div>
     </form>
     <form id="boolean-prompt" hidden role="dialog" aria-labelledby="boolean-prompt-text">
