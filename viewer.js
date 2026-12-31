@@ -1325,9 +1325,11 @@ function paintObjectSelection() {
     if (!feature) continue;
     for (const mesh of meshesOfFeature(feature)) featureKeys.add(mesh.userData.treeKey);
   }
-  const toolKeys = new Set(booleanSession ? booleanSession.toolIds : mirrorSession ? mirrorSession.sourceIds : linearPatternSession ? linearPatternSession.sourceIds : transformSession ? transformSession.sourceIds : []);
+  const toolSourceIds = booleanSession ? booleanSession.toolIds : mirrorSession ? mirrorSession.sourceIds : linearPatternSession ? linearPatternSession.sourceIds : transformSession ? transformSession.sourceIds : [];
+  const toolKeys = new Set(meshesByPartIds(toolSourceIds).map((mesh) => mesh.userData.treeKey));
   const scoping = !booleanSession && extrudeSession && extrudeScopeField && !extrudeScopeField.hidden;
-  const targetKeys = new Set(booleanSession ? booleanSession.targetIds : scoping ? extrudeSession.mergeScope : []);
+  const targetSourceIds = booleanSession ? booleanSession.targetIds : scoping ? extrudeSession.mergeScope : [];
+  const targetKeys = new Set(meshesByPartIds(targetSourceIds).map((mesh) => mesh.userData.treeKey));
   const picking = !!(booleanSession || mirrorSession || linearPatternSession || transformSession);
   for (const mesh of meshes) {
     const editingThis = editingKey && mesh.userData.treeKey === editingKey;
@@ -27467,16 +27469,91 @@ function meshByPartId(id) {
   return meshes.find((mesh) => mesh.userData.treeKey === id || (mesh.userData.part && mesh.userData.part.id === id)) || null;
 }
 
+function isPartSourceFeature(feature) {
+  return !!(feature && !isPlaneFeature(feature) && !isMateConnectorFeature(feature));
+}
+
+function liveMeshesForPartSource(id) {
+  if (!id) return [];
+  const feature = featureById(id);
+  if (feature) return isPartSourceFeature(feature) ? meshesOfFeature(feature) : [];
+  const mesh = meshByPartId(id);
+  return mesh ? [mesh] : [];
+}
+
 function meshesByPartIds(ids) {
   const found = [];
   const seen = new Set();
   for (const id of ids || []) {
+    for (const mesh of liveMeshesForPartSource(id)) {
+      if (!mesh || seen.has(mesh)) continue;
+      seen.add(mesh);
+      found.push(mesh);
+    }
+  }
+  return found;
+}
+
+function resolvePartSourceMeshes(ids, missingMessage) {
+  const list = Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id) : [];
+  const found = [];
+  const seen = new Set();
+  for (const id of list) {
+    const feature = featureById(id);
+    if (feature) {
+      if (!isPartSourceFeature(feature)) return { error: "That feature has no parts.", meshes: [] };
+      const caused = meshesOfFeature(feature);
+      if (!caused.length) return { error: `${feature.name || "A feature"} has no parts.`, meshes: [] };
+      for (const mesh of caused) {
+        if (!mesh || seen.has(mesh)) continue;
+        seen.add(mesh);
+        found.push(mesh);
+      }
+      continue;
+    }
     const mesh = meshByPartId(id);
-    if (!mesh || seen.has(mesh)) continue;
+    if (!mesh) return { error: missingMessage, meshes: [] };
+    if (seen.has(mesh)) continue;
     seen.add(mesh);
     found.push(mesh);
   }
-  return found;
+  return { error: "", meshes: found };
+}
+
+function partSourceDisplayName(id) {
+  const feature = featureById(id);
+  if (feature) return feature.name || id || "Feature";
+  return partDisplayName(id);
+}
+
+function partSourcesShareMesh(idsA, idsB) {
+  const left = new Set(meshesByPartIds(idsA));
+  return meshesByPartIds(idsB).some((mesh) => left.has(mesh));
+}
+
+function canUseFeatureAsPartSource(feature, consumerId) {
+  if (!isPartSourceFeature(feature)) return false;
+  if (consumerId && feature.id === consumerId) return false;
+  return meshesOfFeature(feature).length > 0;
+}
+
+function togglePartSourceId(list, id) {
+  if (!list || !id) return;
+  const index = list.indexOf(id);
+  if (index >= 0) {
+    list.splice(index, 1);
+    return;
+  }
+  const feature = featureById(id);
+  if (feature && isPartSourceFeature(feature)) {
+    const caused = new Set(meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey).filter(Boolean));
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (caused.has(list[i])) list.splice(i, 1);
+    }
+    list.push(id);
+    return;
+  }
+  if (meshByPartId(id)) list.push(id);
 }
 
 function solidCsgEvaluator() {
@@ -27919,31 +27996,23 @@ function booleanFeatureInputs(feature) {
   const toolIds = Array.isArray(feature && feature.toolIds) ? feature.toolIds.filter((id) => typeof id === "string" && id) : [];
   const targetIds = Array.isArray(feature && feature.targetIds) ? feature.targetIds.filter((id) => typeof id === "string" && id) : [];
   if (booleanOperation(feature) === "add" && !targetIds.length) {
-    if (toolIds.length < 2) return { error: "Select at least two parts to add." };
-    const parts = [];
-    for (const id of toolIds) {
-      const mesh = meshByPartId(id);
-      if (!mesh) return { error: "A tool part is missing." };
-      parts.push(mesh);
-    }
-    return { tools: parts.slice(1), targets: parts.slice(0, 1), consumeTools: true, error: "" };
+    const resolved = resolvePartSourceMeshes(toolIds, "A tool part is missing.");
+    if (resolved.error) return { error: resolved.error };
+    if (resolved.meshes.length < 2) return { error: "Select at least two parts to add." };
+    return { tools: resolved.meshes.slice(1), targets: resolved.meshes.slice(0, 1), consumeTools: true, error: "" };
   }
   if (!toolIds.length) return { error: "Select at least one tool part." };
   if (!targetIds.length) return { error: "Select at least one target part." };
-  if (toolIds.some((id) => targetIds.includes(id))) return { error: "A part cannot be both a tool and a target." };
-  const tools = [];
-  for (const id of toolIds) {
-    const mesh = meshByPartId(id);
-    if (!mesh) return { error: "A tool part is missing." };
-    tools.push(mesh);
+  const toolsResolved = resolvePartSourceMeshes(toolIds, "A tool part is missing.");
+  if (toolsResolved.error) return { error: toolsResolved.error };
+  const targetsResolved = resolvePartSourceMeshes(targetIds, "A target part is missing.");
+  if (targetsResolved.error) return { error: targetsResolved.error };
+  if (!toolsResolved.meshes.length) return { error: "Select at least one tool part." };
+  if (!targetsResolved.meshes.length) return { error: "Select at least one target part." };
+  if (toolsResolved.meshes.some((mesh) => targetsResolved.meshes.includes(mesh))) {
+    return { error: "A part cannot be both a tool and a target." };
   }
-  const targets = [];
-  for (const id of targetIds) {
-    const mesh = meshByPartId(id);
-    if (!mesh) return { error: "A target part is missing." };
-    targets.push(mesh);
-  }
-  return { tools, targets, error: "" };
+  return { tools: toolsResolved.meshes, targets: targetsResolved.meshes, error: "" };
 }
 
 function evaluateBooleanFeature(feature, tools, targets) {
@@ -28177,10 +28246,10 @@ function mirrorFeatureInputs(feature) {
   const ids = Array.isArray(feature && feature.sourceIds) ? feature.sourceIds.filter((id) => typeof id === "string" && id) : [];
   if (!ids.length) return { error: "Select at least one part to mirror." };
   if (!feature.planeRef) return { error: "Select a mirror plane." };
+  const resolved = resolvePartSourceMeshes(ids, "A part to mirror is missing.");
+  if (resolved.error) return { error: resolved.error };
   const sources = [];
-  for (const id of ids) {
-    const mesh = meshByPartId(id);
-    if (!mesh) return { error: "A part to mirror is missing." };
+  for (const mesh of resolved.meshes) {
     if (!mesh.userData.part || !mesh.userData.part.plane) return { error: "That part cannot be mirrored." };
     if (!sources.includes(mesh)) sources.push(mesh);
   }
@@ -28789,6 +28858,7 @@ function featureDependsOn(feature, kind, id) {
     const ids = feature.sourceIds || [];
     if (kind === "part" && ids.includes(id)) return true;
     if (kind === "feature") {
+      if (ids.includes(id)) return true;
       return ids.some((partId) => {
         const mesh = meshByPartId(partId);
         return !!(mesh && mesh.userData.featureId === id);
@@ -28804,6 +28874,7 @@ function featureDependsOn(feature, kind, id) {
       : [...(feature.toolIds || []), ...(feature.targetIds || [])];
     if (kind === "part" && ids.includes(id)) return true;
     if (kind === "feature") {
+      if (ids.includes(id)) return true;
       return ids.some((partId) => {
         const mesh = meshByPartId(partId);
         return !!(mesh && mesh.userData.featureId === id);
@@ -28815,10 +28886,13 @@ function featureDependsOn(feature, kind, id) {
   if (solidOperation(feature) !== "new" && !extrudeMergesWithAll(feature)) {
     const scope = feature.mergeScope || [];
     if (kind === "part" && scope.includes(id)) return true;
-    if (kind === "feature" && scope.some((partId) => {
-      const mesh = meshByPartId(partId);
-      return !!(mesh && mesh.userData.featureId === id);
-    })) return true;
+    if (kind === "feature") {
+      if (scope.includes(id)) return true;
+      if (scope.some((partId) => {
+        const mesh = meshByPartId(partId);
+        return !!(mesh && mesh.userData.featureId === id);
+      })) return true;
+    }
   }
   const target = feature.target;
   if (!target) return false;
@@ -30113,12 +30187,12 @@ function setExtrudePick(pick) {
 function toggleExtrudeScopeParts(ids) {
   if (!extrudeSession) return;
   const list = extrudeSession.mergeScope;
-  const usable = ids.filter((id) => id && meshByPartId(id));
+  const usable = ids.filter((id) => id && (meshByPartId(id) || canUseFeatureAsPartSource(featureById(id), extrudeSession.featureId)));
   if (!usable.length) return;
   if (usable.every((id) => list.includes(id))) {
     for (const id of usable) list.splice(list.indexOf(id), 1);
   } else {
-    for (const id of usable) if (!list.includes(id)) list.push(id);
+    for (const id of usable) if (!list.includes(id)) togglePartSourceId(list, id);
   }
   syncExtrudePrompt();
 }
@@ -30136,8 +30210,8 @@ function takeExtrudeScopeTreePick(node) {
   }
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (feature && !isPlaneFeature(feature)) {
-      toggleExtrudeScopeParts(meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey));
+    if (canUseFeatureAsPartSource(feature, extrudeSession.featureId)) {
+      toggleExtrudeScopeParts([feature.id]);
       return true;
     }
   }
@@ -30173,6 +30247,7 @@ function cancelExtrude() {
   restoreEditedFeatureVisibility();
   hideExtrudePrompt();
   if (features.length) rebuildFeatures();
+  rebuildTree();
 }
 
 function beginExtrude(sketch) {
@@ -31516,7 +31591,7 @@ function fillPartBin(host, ids, onRemove) {
     const item = document.createElement("div");
     item.className = "bin-item";
     const name = document.createElement("span");
-    name.textContent = partDisplayName(id);
+    name.textContent = partSourceDisplayName(id);
     name.title = name.textContent;
     const remove = document.createElement("button");
     remove.type = "button";
@@ -31560,8 +31635,8 @@ function syncBooleanPrompt() {
   paintBooleanBins();
   if (booleanPickNote) {
     booleanPickNote.textContent = unite
-      ? "Click parts to add them together."
-      : "Click a bin, then click parts to put them in it.";
+      ? "Click parts or features to add them together."
+      : "Click a bin, then click parts or features to put them in it.";
   }
   fillBooleanPickList(booleanToolsList, booleanSession.toolIds, "tools");
   fillBooleanPickList(booleanTargetsList, booleanSession.targetIds, "targets");
@@ -31589,6 +31664,7 @@ function cancelBoolean() {
   if (!booleanSession && (!booleanPrompt || booleanPrompt.hidden)) return;
   hideBooleanPrompt();
   if (features.length) rebuildFeatures();
+  rebuildTree();
   paintObjectSelection();
 }
 
@@ -31614,6 +31690,29 @@ function selectedPartIds() {
   return ids;
 }
 
+function selectedPartSourceIds() {
+  const ids = [];
+  const seen = new Set();
+  const addFeature = (id) => {
+    const feature = featureById(id);
+    if (!canUseFeatureAsPartSource(feature, "") || seen.has(id)) return;
+    seen.add(id);
+    ids.push(id);
+  };
+  const addPart = (id) => {
+    if (!id || seen.has(id) || !meshByPartId(id)) return;
+    seen.add(id);
+    ids.push(id);
+  };
+  for (const item of objectSelection) {
+    if (item.kind === "part") addPart(item.key);
+    if (item.kind === "feature") addFeature(item.key);
+  }
+  if (selected) addPart(selected.userData.treeKey);
+  if (selectedFeature) addFeature(selectedFeature.id);
+  return ids;
+}
+
 function beginBoolean() {
   cancelSketchArm();
   cancelExtrude();
@@ -31629,7 +31728,7 @@ function beginBoolean() {
     status.textContent = "Create a solid before using Boolean.";
     return;
   }
-  const toolIds = selectedPartIds();
+  const toolIds = selectedPartSourceIds();
   booleanSession = {
     featureId: "",
     name: nextBooleanName(),
@@ -31711,37 +31810,24 @@ function toggleBooleanPart(id) {
   const pickingTools = booleanSession.pick !== "targets";
   const list = pickingTools ? booleanSession.toolIds : booleanSession.targetIds;
   const other = pickingTools ? booleanSession.targetIds : booleanSession.toolIds;
-  if (other.includes(id)) {
+  if (other.includes(id) || partSourcesShareMesh([id], other)) {
     setBooleanNote(pickingTools ? "That part is already a target." : "That part is already a tool.");
     return;
   }
-  const index = list.indexOf(id);
-  if (index >= 0) list.splice(index, 1);
-  else list.push(id);
+  togglePartSourceId(list, id);
   syncBooleanPrompt();
 }
 
 function toggleBooleanFeatureParts(feature) {
-  if (!booleanSession || !feature) return;
-  const ids = meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey).filter(Boolean);
-  if (!ids.length) return;
+  if (!booleanSession || !canUseFeatureAsPartSource(feature, booleanSession.featureId)) return;
   const pickingTools = booleanSession.pick !== "targets";
   const list = pickingTools ? booleanSession.toolIds : booleanSession.targetIds;
   const other = pickingTools ? booleanSession.targetIds : booleanSession.toolIds;
-  const usable = ids.filter((id) => !other.includes(id));
-  if (!usable.length) {
+  if (other.includes(feature.id) || partSourcesShareMesh([feature.id], other)) {
     setBooleanNote(pickingTools ? "Those parts are already targets." : "Those parts are already tools.");
     return;
   }
-  const allIn = usable.every((id) => list.includes(id));
-  if (allIn) {
-    for (const id of usable) {
-      const index = list.indexOf(id);
-      if (index >= 0) list.splice(index, 1);
-    }
-  } else {
-    for (const id of usable) if (!list.includes(id)) list.push(id);
-  }
+  togglePartSourceId(list, feature.id);
   syncBooleanPrompt();
 }
 
@@ -31758,7 +31844,7 @@ function takeBooleanSessionTreePick(node) {
   }
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (feature && !isPlaneFeature(feature)) {
+    if (canUseFeatureAsPartSource(feature, booleanSession.featureId)) {
       toggleBooleanFeatureParts(feature);
       return true;
     }
@@ -31780,7 +31866,7 @@ function applyBooleanMarquee(hits, gesture) {
     }
   } else {
     for (const id of ids) {
-      if (!other.includes(id) && !list.includes(id)) list.push(id);
+      if (!other.includes(id) && !partSourcesShareMesh([id], other) && !list.includes(id)) list.push(id);
     }
   }
   syncBooleanPrompt();
@@ -31848,7 +31934,7 @@ function fillMirrorPartList() {
   for (const id of mirrorSession.sourceIds) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = partDisplayName(id);
+    button.textContent = partSourceDisplayName(id);
     button.title = "Remove";
     button.addEventListener("click", () => {
       if (!mirrorSession) return;
@@ -31887,7 +31973,7 @@ function syncMirrorPrompt() {
   if (mirrorPickPlaneButton) mirrorPickPlaneButton.setAttribute("aria-pressed", pick === "plane" ? "true" : "false");
   if (mirrorPickNote) {
     mirrorPickNote.textContent = pick === "parts"
-      ? "Click parts to mirror them. Click a name to remove it."
+      ? "Click parts or features to mirror them. Click a name to remove it."
       : "Click a face or a plane in the view, or a plane in the tree, to mirror across.";
   }
   fillMirrorPartList();
@@ -31921,6 +32007,7 @@ function cancelMirror() {
   if (!mirrorSession && (!mirrorPrompt || mirrorPrompt.hidden)) return;
   hideMirrorPrompt();
   if (features.length) rebuildFeatures();
+  rebuildTree();
   paintObjectSelection();
 }
 
@@ -31939,7 +32026,7 @@ function beginMirror() {
     status.textContent = "Create a solid before using Mirror.";
     return;
   }
-  const sourceIds = selectedPartIds();
+  const sourceIds = selectedPartSourceIds();
   const planeRef = selectedPlane && !selectedPlane.userData.preview ? planeRefFromMesh(selectedPlane) : null;
   mirrorSession = {
     featureId: "",
@@ -32016,23 +32103,13 @@ function commitMirror() {
 
 function toggleMirrorPart(id) {
   if (!mirrorSession || !id || !meshByPartId(id)) return;
-  const list = mirrorSession.sourceIds;
-  const index = list.indexOf(id);
-  if (index >= 0) list.splice(index, 1);
-  else list.push(id);
+  togglePartSourceId(mirrorSession.sourceIds, id);
   syncMirrorPrompt();
 }
 
 function toggleMirrorFeatureParts(feature) {
-  if (!mirrorSession || !feature) return;
-  const ids = meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey).filter(Boolean);
-  if (!ids.length) return;
-  const list = mirrorSession.sourceIds;
-  if (ids.every((id) => list.includes(id))) {
-    for (const id of ids) list.splice(list.indexOf(id), 1);
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
+  if (!mirrorSession || !canUseFeatureAsPartSource(feature, mirrorSession.featureId)) return;
+  togglePartSourceId(mirrorSession.sourceIds, feature.id);
   syncMirrorPrompt();
 }
 
@@ -32069,7 +32146,7 @@ function takeMirrorSessionTreePick(node) {
       setMirrorPlane(planeRefFromMesh(planeMeshByAxis(constructionPlaneAxis(feature.id))));
       return true;
     }
-    if (feature) {
+    if (canUseFeatureAsPartSource(feature, mirrorSession.featureId)) {
       toggleMirrorFeatureParts(feature);
       return true;
     }
@@ -32196,10 +32273,10 @@ function linearPatternFeatureInputs(feature) {
   const ids = Array.isArray(feature && feature.sourceIds) ? feature.sourceIds.filter((id) => typeof id === "string" && id) : [];
   if (!ids.length) return { error: "Select at least one part to pattern." };
   if (!feature.direction) return { error: "Select a direction." };
+  const resolved = resolvePartSourceMeshes(ids, "A part to pattern is missing.");
+  if (resolved.error) return { error: resolved.error };
   const sources = [];
-  for (const id of ids) {
-    const mesh = meshByPartId(id);
-    if (!mesh) return { error: "A part to pattern is missing." };
+  for (const mesh of resolved.meshes) {
     if (!mesh.userData.part || !mesh.userData.part.plane) return { error: "That part cannot be patterned." };
     if (!sources.includes(mesh)) sources.push(mesh);
   }
@@ -32476,7 +32553,7 @@ function setLinearPatternPick(pick) {
   paintLinearPatternBins();
   if (linearPatternPickNote) {
     linearPatternPickNote.textContent = linearPatternSession.pick === "parts"
-      ? "Click parts to put them in the Entities bin."
+      ? "Click parts or features to put them in the Entities bin."
       : linearPatternSession.pick === "direction2"
         ? "Click an edge, sketch line, axis, face, or plane for the second direction."
         : "Click an edge, sketch line, axis, face, or plane for the direction.";
@@ -32536,7 +32613,7 @@ function syncLinearPatternPrompt() {
   paintLinearPatternBins();
   if (linearPatternPickNote) {
     linearPatternPickNote.textContent = pick === "parts"
-      ? "Click parts to put them in the Entities bin."
+      ? "Click parts or features to put them in the Entities bin."
       : pick === "direction2"
         ? "Click an edge, sketch line, axis, face, or plane for the second direction."
         : "Click an edge, sketch line, axis, face, or plane for the direction.";
@@ -32578,6 +32655,7 @@ function cancelLinearPattern() {
   if (!linearPatternSession && (!linearPatternPrompt || linearPatternPrompt.hidden)) return;
   hideLinearPatternPrompt();
   if (features.length) rebuildFeatures();
+  rebuildTree();
   paintObjectSelection();
 }
 
@@ -32633,7 +32711,7 @@ function beginLinearPattern() {
     status.textContent = "Create a solid before using Linear pattern.";
     return;
   }
-  const sourceIds = selectedPartIds();
+  const sourceIds = selectedPartSourceIds();
   linearPatternSession = {
     featureId: "",
     name: nextLinearPatternName(),
@@ -32747,23 +32825,13 @@ async function commitLinearPattern() {
 
 function toggleLinearPatternPart(id) {
   if (!linearPatternSession || !id || !meshByPartId(id)) return;
-  const list = linearPatternSession.sourceIds;
-  const index = list.indexOf(id);
-  if (index >= 0) list.splice(index, 1);
-  else list.push(id);
+  togglePartSourceId(linearPatternSession.sourceIds, id);
   syncLinearPatternPrompt();
 }
 
 function toggleLinearPatternFeatureParts(feature) {
-  if (!linearPatternSession || !feature) return;
-  const ids = meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey).filter(Boolean);
-  if (!ids.length) return;
-  const list = linearPatternSession.sourceIds;
-  if (ids.every((id) => list.includes(id))) {
-    for (const id of ids) list.splice(list.indexOf(id), 1);
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
+  if (!linearPatternSession || !canUseFeatureAsPartSource(feature, linearPatternSession.featureId)) return;
+  togglePartSourceId(linearPatternSession.sourceIds, feature.id);
   syncLinearPatternPrompt();
 }
 
@@ -32824,7 +32892,7 @@ function takeLinearPatternSessionTreePick(node) {
   }
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (feature) {
+    if (canUseFeatureAsPartSource(feature, linearPatternSession.featureId)) {
       toggleLinearPatternFeatureParts(feature);
       return true;
     }
@@ -34663,10 +34731,10 @@ function transformFeatureInputs(feature) {
   if (!ids.length) return { error: "Select at least one part to transform." };
   if (!feature.fromRef) return { error: "Select a from mate connector." };
   if (!feature.toRef) return { error: "Select a to mate connector." };
+  const resolved = resolvePartSourceMeshes(ids, "A part to transform is missing.");
+  if (resolved.error) return { error: resolved.error };
   const sources = [];
-  for (const id of ids) {
-    const mesh = meshByPartId(id);
-    if (!mesh) return { error: "A part to transform is missing." };
+  for (const mesh of resolved.meshes) {
     if (!mesh.userData.part || !mesh.userData.part.plane) return { error: "That part cannot be transformed." };
     if (!sources.includes(mesh)) sources.push(mesh);
   }
@@ -34805,10 +34873,10 @@ function currentTransformDraft() {
 }
 
 function transformPromptTextFor(session) {
-  if (!session) return "Click parts to put them in the bin.";
+  if (!session) return "Click parts or features to put them in the bin.";
   if (session.pick === "from") return "Click a mate connector for From.";
   if (session.pick === "to") return "Click a mate connector for To.";
-  return "Click parts to put them in the bin.";
+  return "Click parts or features to put them in the bin.";
 }
 
 function fillTransformPartList() {
@@ -34874,6 +34942,7 @@ function cancelTransform() {
   if (!transformSession && (!transformPrompt || transformPrompt.hidden)) return;
   hideTransformPrompt();
   if (features.length) rebuildFeatures();
+  rebuildTree();
   paintObjectSelection();
 }
 
@@ -34904,7 +34973,7 @@ function beginTransform() {
     status.textContent = "Create a solid before using Transform.";
     return;
   }
-  const sourceIds = selectedPartIds();
+  const sourceIds = selectedPartSourceIds();
   transformSession = {
     featureId: "",
     name: nextTransformName(),
@@ -34992,23 +35061,13 @@ function commitTransform() {
 
 function toggleTransformPart(id) {
   if (!transformSession || !id || !meshByPartId(id)) return;
-  const list = transformSession.sourceIds;
-  const index = list.indexOf(id);
-  if (index >= 0) list.splice(index, 1);
-  else list.push(id);
+  togglePartSourceId(transformSession.sourceIds, id);
   syncTransformPrompt();
 }
 
 function toggleTransformFeatureParts(feature) {
-  if (!transformSession || !feature) return;
-  const ids = meshesOfFeature(feature).map((mesh) => mesh.userData.treeKey).filter(Boolean);
-  if (!ids.length) return;
-  const list = transformSession.sourceIds;
-  if (ids.every((id) => list.includes(id))) {
-    for (const id of ids) list.splice(list.indexOf(id), 1);
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
+  if (!transformSession || !canUseFeatureAsPartSource(feature, transformSession.featureId)) return;
+  togglePartSourceId(transformSession.sourceIds, feature.id);
   syncTransformPrompt();
 }
 
@@ -35054,7 +35113,7 @@ function takeTransformSessionTreePick(node) {
   }
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (feature && !isMateConnectorFeature(feature) && !isPlaneFeature(feature)) {
+    if (canUseFeatureAsPartSource(feature, transformSession.featureId)) {
       toggleTransformFeatureParts(feature);
       return true;
     }
