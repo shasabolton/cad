@@ -124,7 +124,7 @@ Variables live in `parameters.variables` as `{ "id", "name", "value", "source" }
 
 ### Other features
 
-`plane`, `boolean` (`add` / `subtract` / `intersect`, with `toolIds` and `targetIds`), `mirror`, `linearPattern`, and `transform` exist but are mostly made through the app. `boolean`, `mirror`, `linearPattern`, `transform`, and an extrude `mergeScope` accept part IDs or feature IDs. A feature ID stands for every part that feature currently causes, and is resolved again on each rebuild, so a later change that produces more or fewer parts updates the result. They also reference generated part IDs and face keys, so build them in the app and copy the JSON out rather than writing them by hand.
+`plane`, `boolean` (`add` / `subtract` / `intersect`, with `toolIds` and `targetIds`), `mirror`, `linearPattern`, and `transform` exist but are mostly made through the app. Any part input accepts a part ID or a feature ID. A feature ID defaults to the bodies that feature currently results in, including the seed bodies of a pattern, a non-united mirror, or a transform copy, and is resolved again on each rebuild with `resolvePartSourceMeshes` or `meshesByPartIds`. A sketch feature that creates no bodies of its own defaults to Feature mode, which repeats that sketch and feature. The bin checkbox stores that choice in `sourceModes`, `toolModes`, `targetModes`, or `mergeModes`. A new part picker should be registered in `partInputSessions()`, read the active input from `currentPartInput()`, and store whatever ID was picked, including a feature ID. They also reference generated part IDs and face keys, so build them in the app and copy the JSON out rather than writing them by hand.
 
 ## Gotchas
 
