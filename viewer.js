@@ -1325,19 +1325,18 @@ function paintObjectSelection() {
     if (!feature) continue;
     for (const mesh of meshesOfFeature(feature)) featureKeys.add(mesh.userData.treeKey);
   }
-  const toolSourceIds = booleanSession ? booleanSession.toolIds : mirrorSession ? mirrorSession.sourceIds : linearPatternSession ? linearPatternSession.sourceIds : transformSession ? transformSession.sourceIds : [];
-  const toolKeys = new Set(meshesByPartIds(toolSourceIds).map((mesh) => mesh.userData.treeKey));
-  const scoping = !booleanSession && extrudeSession && extrudeScopeField && !extrudeScopeField.hidden;
-  const targetSourceIds = booleanSession ? booleanSession.targetIds : scoping ? extrudeSession.mergeScope : [];
-  const targetKeys = new Set(meshesByPartIds(targetSourceIds).map((mesh) => mesh.userData.treeKey));
-  const picking = !!(booleanSession || mirrorSession || linearPatternSession || transformSession);
+  const partInputs = highlightedPartInputs();
+  const toolKeys = new Set(partInputs.filter((input) => input.role !== "target").flatMap((input) => meshesByPartIds(input.ids).map((mesh) => mesh.userData.treeKey)));
+  const targetKeys = new Set(partInputs.filter((input) => input.role === "target").flatMap((input) => meshesByPartIds(input.ids).map((mesh) => mesh.userData.treeKey)));
+  const picking = partInputs.some((input) => input.role !== "target");
+  const scoping = partInputs.some((input) => input.role === "target");
   for (const mesh of meshes) {
     const editingThis = editingKey && mesh.userData.treeKey === editingKey;
     const key = mesh.userData.treeKey;
     if (picking && toolKeys.has(key) && !editingThis) {
       mesh.material.color.set("#4da3ff");
       mesh.material.emissive.set("#12324d");
-    } else if ((booleanSession || scoping) && targetKeys.has(key) && !editingThis) {
+    } else if (scoping && targetKeys.has(key) && !editingThis) {
       mesh.material.color.copy(SELECTED);
       mesh.material.emissive.set("#6e1c0c");
     } else if ((parts.has(key) || featureKeys.has(key)) && !editingThis) {
@@ -2697,10 +2696,11 @@ treeBody.addEventListener("click", (event) => {
     if (planeSession && takePlaneSessionTreePick(node)) return;
     if (mateConnectorSession && takeMateConnectorSessionTreePick(node)) return;
     if (transformSession && takeTransformSessionTreePick(node)) return;
-    if (booleanSession && takeBooleanSessionTreePick(node)) return;
-    if (extrudeSession && takeExtrudeScopeTreePick(node)) return;
     if (mirrorSession && takeMirrorSessionTreePick(node)) return;
     if (linearPatternSession && takeLinearPatternSessionTreePick(node)) return;
+    if (takeActivePartInputTreePick(node)) return;
+    if (booleanSession && takeBooleanSessionTreePick(node)) return;
+    if (extrudeSession && takeExtrudeScopeTreePick(node)) return;
     if (node.dataset.kind === "origin") selectOrigin({ reveal: false });
     else if (node.dataset.kind === "plane") choosePlane(node.dataset.axis, { reveal: false });
     else if (node.dataset.kind === "feature") {
@@ -21627,26 +21627,8 @@ function finishBoxSelect(event) {
   };
   const gesture = event.altKey ? "remove" : event.shiftKey ? "add" : "replace";
   const host = viewport.getBoundingClientRect();
-  if (booleanSession) {
-    applyBooleanMarquee(viewObjectsInRect(rect, host), gesture);
-    return true;
-  }
-  if (extrudeSession) {
-    if (extrudeScopePicking()) applyExtrudeScopeMarquee(viewObjectsInRect(rect, host), gesture);
-    return true;
-  }
-  if (mirrorSession) {
-    applyMirrorMarquee(viewObjectsInRect(rect, host), gesture);
-    return true;
-  }
-  if (linearPatternSession) {
-    applyLinearPatternMarquee(viewObjectsInRect(rect, host), gesture);
-    return true;
-  }
-  if (transformSession) {
-    applyTransformMarquee(viewObjectsInRect(rect, host), gesture);
-    return true;
-  }
+  if (applyActivePartInputMarquee(viewObjectsInRect(rect, host), gesture)) return true;
+  if (booleanSession || extrudeSession || mirrorSession || linearPatternSession || transformSession) return true;
   if (sketchPatternSession) {
     applySketchPatternMarquee(rect, host, gesture);
     return true;
@@ -21857,16 +21839,17 @@ function onViewClick(event) {
     pickTransformSession(event);
     return;
   }
-  if (booleanSession) {
-    pickBooleanSession(event);
-    return;
-  }
   if (mirrorSession) {
     pickMirrorSession(event);
     return;
   }
   if (linearPatternSession) {
     pickLinearPatternSession(event);
+    return;
+  }
+  if (pickActivePartInput(event)) return;
+  if (booleanSession) {
+    pickBooleanSession(event);
     return;
   }
   if (extrudeSession) {
@@ -27556,6 +27539,162 @@ function togglePartSourceId(list, id) {
   if (meshByPartId(id)) list.push(id);
 }
 
+// A part input is any list of part IDs a tool stores. Each ID may be a part
+// or a feature. A feature ID means every part that feature currently causes,
+// resolved again on rebuild. Register a new picker in partInputSessions()
+// and resolve stored IDs with resolvePartSourceMeshes() or meshesByPartIds()
+// so it accepts features automatically.
+function partInputSessions() {
+  const inputs = [];
+  if (booleanSession) {
+    const pickingTools = selectedBooleanOperation() === "add" || booleanSession.pick !== "targets";
+    const consumerId = booleanSession.featureId || "";
+    inputs.push({
+      role: "tool",
+      active: pickingTools,
+      ids: booleanSession.toolIds,
+      list: () => booleanSession.toolIds,
+      other: () => booleanSession.targetIds,
+      consumerId,
+      onChange: syncBooleanPrompt,
+      onConflict: () => setBooleanNote(pickingTools ? "That part is already a target." : "That part is already a tool."),
+    });
+    if (!pickingTools || selectedBooleanOperation() !== "add") {
+      inputs.push({
+        role: "target",
+        active: !pickingTools,
+        ids: booleanSession.targetIds,
+        list: () => booleanSession.targetIds,
+        other: () => booleanSession.toolIds,
+        consumerId,
+        onChange: syncBooleanPrompt,
+        onConflict: () => setBooleanNote("That part is already a tool."),
+      });
+    }
+  } else if (mirrorSession) {
+    inputs.push({
+      role: "tool",
+      active: mirrorSession.pick !== "plane",
+      ids: mirrorSession.sourceIds,
+      list: () => mirrorSession.sourceIds,
+      consumerId: mirrorSession.featureId || "",
+      onChange: syncMirrorPrompt,
+    });
+  } else if (linearPatternSession) {
+    inputs.push({
+      role: "tool",
+      active: linearPatternSession.pick !== "direction" && linearPatternSession.pick !== "direction2",
+      ids: linearPatternSession.sourceIds,
+      list: () => linearPatternSession.sourceIds,
+      consumerId: linearPatternSession.featureId || "",
+      onChange: syncLinearPatternPrompt,
+    });
+  } else if (transformSession) {
+    inputs.push({
+      role: "tool",
+      active: transformSession.pick !== "from" && transformSession.pick !== "to",
+      ids: transformSession.sourceIds,
+      list: () => transformSession.sourceIds,
+      consumerId: transformSession.featureId || "",
+      onChange: syncTransformPrompt,
+    });
+  } else if (extrudeSession && extrudeScopeField && !extrudeScopeField.hidden) {
+    inputs.push({
+      role: "target",
+      active: extrudeScopePicking(),
+      ids: extrudeSession.mergeScope,
+      list: () => extrudeSession.mergeScope,
+      consumerId: extrudeSession.featureId || "",
+      onChange: syncExtrudePrompt,
+    });
+  }
+  return inputs;
+}
+
+function highlightedPartInputs() {
+  return partInputSessions();
+}
+
+function currentPartInput() {
+  return partInputSessions().find((input) => input.active) || null;
+}
+
+function partInputAccepts(id, consumerId) {
+  if (!id) return false;
+  if (meshByPartId(id)) return true;
+  return canUseFeatureAsPartSource(featureById(id), consumerId || "");
+}
+
+function toggleActivePartInput(id) {
+  const input = currentPartInput();
+  if (!input || !partInputAccepts(id, input.consumerId)) return false;
+  const other = input.other ? input.other() : [];
+  if (other.length && (other.includes(id) || partSourcesShareMesh([id], other))) {
+    if (input.onConflict) input.onConflict(id);
+    return true;
+  }
+  togglePartSourceId(input.list(), id);
+  if (input.onChange) input.onChange();
+  return true;
+}
+
+function takeActivePartInputTreePick(node) {
+  if (!currentPartInput() || !node) return false;
+  if (node.dataset.kind === "part") return toggleActivePartInput(node.dataset.partId);
+  if (node.dataset.kind !== "feature") return false;
+  const feature = featureById(node.dataset.partId);
+  if (!isPartSourceFeature(feature)) return false;
+  return toggleActivePartInput(feature.id);
+}
+
+function pickActivePartInput(event) {
+  if (!currentPartInput()) return false;
+  const hit = pickHit(event, { images: false, planes: false });
+  if (hit && hit.kind === "part" && hit.mesh) toggleActivePartInput(hit.mesh.userData.treeKey);
+  return true;
+}
+
+function applyActivePartInputMarquee(hits, gesture) {
+  const input = currentPartInput();
+  if (!input) return false;
+  const ids = (hits || []).filter((item) => item.kind === "part").map((item) => item.key);
+  const list = input.list();
+  const other = input.other ? input.other() : [];
+  if (gesture === "replace") list.length = 0;
+  if (gesture === "remove") {
+    for (const id of ids) {
+      const index = list.indexOf(id);
+      if (index >= 0) list.splice(index, 1);
+    }
+  } else {
+    for (const id of ids) {
+      if (!id || list.includes(id)) continue;
+      if (other.length && (other.includes(id) || partSourcesShareMesh([id], other))) continue;
+      list.push(id);
+    }
+  }
+  if (input.onChange) input.onChange();
+  return true;
+}
+
+function partInputDependsOn(ids, kind, id) {
+  const list = Array.isArray(ids) ? ids : [];
+  if (!id || !list.length) return false;
+  if ((kind === "part" || kind === "feature") && list.includes(id)) return true;
+  if (kind === "part") {
+    return list.some((sourceId) => liveMeshesForPartSource(sourceId).some((mesh) => {
+      return mesh.userData.treeKey === id || (mesh.userData.part && mesh.userData.part.id === id);
+    }));
+  }
+  if (kind !== "feature") return false;
+  return list.some((sourceId) => {
+    const mesh = meshByPartId(sourceId);
+    if (mesh && mesh.userData.featureId === id) return true;
+    const feature = featureById(sourceId);
+    return !!(feature && meshesOfFeature(feature).some((item) => item.userData.featureId === id));
+  });
+}
+
 function solidCsgEvaluator() {
   if (solidEvaluator) return solidEvaluator;
   solidEvaluator = new Evaluator();
@@ -28855,15 +28994,7 @@ function featureDependsOn(feature, kind, id) {
   }
   if (isTransformFeature(feature)) {
     if (planeRefDependsOn(feature.fromRef, kind, id) || planeRefDependsOn(feature.toRef, kind, id)) return true;
-    const ids = feature.sourceIds || [];
-    if (kind === "part" && ids.includes(id)) return true;
-    if (kind === "feature") {
-      if (ids.includes(id)) return true;
-      return ids.some((partId) => {
-        const mesh = meshByPartId(partId);
-        return !!(mesh && mesh.userData.featureId === id);
-      });
-    }
+    if (partInputDependsOn(feature.sourceIds, kind, id)) return true;
     return false;
   }
   if (isBooleanFeature(feature) || isMirrorFeature(feature) || isLinearPatternFeature(feature)) {
@@ -28872,27 +29003,12 @@ function featureDependsOn(feature, kind, id) {
     const ids = isMirrorFeature(feature) || isLinearPatternFeature(feature)
       ? (feature.sourceIds || [])
       : [...(feature.toolIds || []), ...(feature.targetIds || [])];
-    if (kind === "part" && ids.includes(id)) return true;
-    if (kind === "feature") {
-      if (ids.includes(id)) return true;
-      return ids.some((partId) => {
-        const mesh = meshByPartId(partId);
-        return !!(mesh && mesh.userData.featureId === id);
-      });
-    }
+    if (partInputDependsOn(ids, kind, id)) return true;
     return false;
   }
   if (kind === "sketch" && feature.sketchId === id) return true;
   if (solidOperation(feature) !== "new" && !extrudeMergesWithAll(feature)) {
-    const scope = feature.mergeScope || [];
-    if (kind === "part" && scope.includes(id)) return true;
-    if (kind === "feature") {
-      if (scope.includes(id)) return true;
-      if (scope.some((partId) => {
-        const mesh = meshByPartId(partId);
-        return !!(mesh && mesh.userData.featureId === id);
-      })) return true;
-    }
+    if (partInputDependsOn(feature.mergeScope, kind, id)) return true;
   }
   const target = feature.target;
   if (!target) return false;
@@ -30184,54 +30300,13 @@ function setExtrudePick(pick) {
   syncExtrudePrompt();
 }
 
-function toggleExtrudeScopeParts(ids) {
-  if (!extrudeSession) return;
-  const list = extrudeSession.mergeScope;
-  const usable = ids.filter((id) => id && (meshByPartId(id) || canUseFeatureAsPartSource(featureById(id), extrudeSession.featureId)));
-  if (!usable.length) return;
-  if (usable.every((id) => list.includes(id))) {
-    for (const id of usable) list.splice(list.indexOf(id), 1);
-  } else {
-    for (const id of usable) if (!list.includes(id)) togglePartSourceId(list, id);
-  }
-  syncExtrudePrompt();
-}
-
 function pickExtrudeScope(event) {
-  const hit = pickHit(event, { images: false, planes: false });
-  if (hit && hit.kind === "part" && hit.mesh) toggleExtrudeScopeParts([hit.mesh.userData.treeKey]);
+  pickActivePartInput(event);
 }
 
 function takeExtrudeScopeTreePick(node) {
-  if (!extrudeScopePicking() || !node) return false;
-  if (node.dataset.kind === "part") {
-    toggleExtrudeScopeParts([node.dataset.partId]);
-    return true;
-  }
-  if (node.dataset.kind === "feature") {
-    const feature = featureById(node.dataset.partId);
-    if (canUseFeatureAsPartSource(feature, extrudeSession.featureId)) {
-      toggleExtrudeScopeParts([feature.id]);
-      return true;
-    }
-  }
-  return false;
-}
-
-function applyExtrudeScopeMarquee(hits, gesture) {
-  if (!extrudeSession) return;
-  const ids = hits.filter((item) => item.kind === "part").map((item) => item.key);
-  const list = extrudeSession.mergeScope;
-  if (gesture === "replace") list.length = 0;
-  for (const id of ids) {
-    const index = list.indexOf(id);
-    if (gesture === "remove") {
-      if (index >= 0) list.splice(index, 1);
-    } else if (index < 0) {
-      list.push(id);
-    }
-  }
-  syncExtrudePrompt();
+  if (!extrudeScopePicking()) return false;
+  return takeActivePartInputTreePick(node);
 }
 
 function restoreEditedFeatureVisibility() {
@@ -31671,28 +31746,6 @@ function cancelBoolean() {
 function selectedPartIds() {
   const ids = [];
   const seen = new Set();
-  const add = (id) => {
-    if (!id || seen.has(id) || !meshByPartId(id)) return;
-    seen.add(id);
-    ids.push(id);
-  };
-  for (const item of objectSelection) {
-    if (item.kind === "part") add(item.key);
-    if (item.kind === "feature") {
-      const feature = featureById(item.key);
-      for (const mesh of meshesOfFeature(feature)) add(mesh.userData.treeKey);
-    }
-  }
-  if (selected) add(selected.userData.treeKey);
-  if (selectedFeature) {
-    for (const mesh of meshesOfFeature(selectedFeature)) add(mesh.userData.treeKey);
-  }
-  return ids;
-}
-
-function selectedPartSourceIds() {
-  const ids = [];
-  const seen = new Set();
   const addFeature = (id) => {
     const feature = featureById(id);
     if (!canUseFeatureAsPartSource(feature, "") || seen.has(id)) return;
@@ -31711,6 +31764,10 @@ function selectedPartSourceIds() {
   if (selected) addPart(selected.userData.treeKey);
   if (selectedFeature) addFeature(selectedFeature.id);
   return ids;
+}
+
+function selectedPartSourceIds() {
+  return selectedPartIds();
 }
 
 function beginBoolean() {
@@ -31805,71 +31862,12 @@ function commitBoolean() {
   selectFeature(feature);
 }
 
-function toggleBooleanPart(id) {
-  if (!booleanSession || !id || !meshByPartId(id)) return;
-  const pickingTools = booleanSession.pick !== "targets";
-  const list = pickingTools ? booleanSession.toolIds : booleanSession.targetIds;
-  const other = pickingTools ? booleanSession.targetIds : booleanSession.toolIds;
-  if (other.includes(id) || partSourcesShareMesh([id], other)) {
-    setBooleanNote(pickingTools ? "That part is already a target." : "That part is already a tool.");
-    return;
-  }
-  togglePartSourceId(list, id);
-  syncBooleanPrompt();
-}
-
-function toggleBooleanFeatureParts(feature) {
-  if (!booleanSession || !canUseFeatureAsPartSource(feature, booleanSession.featureId)) return;
-  const pickingTools = booleanSession.pick !== "targets";
-  const list = pickingTools ? booleanSession.toolIds : booleanSession.targetIds;
-  const other = pickingTools ? booleanSession.targetIds : booleanSession.toolIds;
-  if (other.includes(feature.id) || partSourcesShareMesh([feature.id], other)) {
-    setBooleanNote(pickingTools ? "Those parts are already targets." : "Those parts are already tools.");
-    return;
-  }
-  togglePartSourceId(list, feature.id);
-  syncBooleanPrompt();
-}
-
 function pickBooleanSession(event) {
-  const hit = pickHit(event, { images: false, planes: false });
-  if (hit && hit.kind === "part" && hit.mesh) toggleBooleanPart(hit.mesh.userData.treeKey);
+  pickActivePartInput(event);
 }
 
 function takeBooleanSessionTreePick(node) {
-  if (!booleanSession || !node) return false;
-  if (node.dataset.kind === "part") {
-    toggleBooleanPart(node.dataset.partId);
-    return true;
-  }
-  if (node.dataset.kind === "feature") {
-    const feature = featureById(node.dataset.partId);
-    if (canUseFeatureAsPartSource(feature, booleanSession.featureId)) {
-      toggleBooleanFeatureParts(feature);
-      return true;
-    }
-  }
-  return false;
-}
-
-function applyBooleanMarquee(hits, gesture) {
-  if (!booleanSession) return;
-  const ids = hits.filter((item) => item.kind === "part").map((item) => item.key);
-  const pickingTools = booleanSession.pick !== "targets";
-  const list = pickingTools ? booleanSession.toolIds : booleanSession.targetIds;
-  const other = pickingTools ? booleanSession.targetIds : booleanSession.toolIds;
-  if (gesture === "replace") list.length = 0;
-  if (gesture === "remove") {
-    for (const id of ids) {
-      const index = list.indexOf(id);
-      if (index >= 0) list.splice(index, 1);
-    }
-  } else {
-    for (const id of ids) {
-      if (!other.includes(id) && !partSourcesShareMesh([id], other) && !list.includes(id)) list.push(id);
-    }
-  }
-  syncBooleanPrompt();
+  return takeActivePartInputTreePick(node);
 }
 
 function bindBooleanPrompt() {
@@ -32101,18 +32099,6 @@ function commitMirror() {
   selectFeature(feature);
 }
 
-function toggleMirrorPart(id) {
-  if (!mirrorSession || !id || !meshByPartId(id)) return;
-  togglePartSourceId(mirrorSession.sourceIds, id);
-  syncMirrorPrompt();
-}
-
-function toggleMirrorFeatureParts(feature) {
-  if (!mirrorSession || !canUseFeatureAsPartSource(feature, mirrorSession.featureId)) return;
-  togglePartSourceId(mirrorSession.sourceIds, feature.id);
-  syncMirrorPrompt();
-}
-
 function setMirrorPlane(ref) {
   if (!mirrorSession || !ref) return;
   mirrorSession.planeRef = ref;
@@ -32126,16 +32112,11 @@ function pickMirrorSession(event) {
     setMirrorPlane(pickPlaneSessionPlane(event));
     return;
   }
-  const hit = pickHit(event, { images: false, planes: false });
-  if (hit && hit.kind === "part" && hit.mesh) toggleMirrorPart(hit.mesh.userData.treeKey);
+  pickActivePartInput(event);
 }
 
 function takeMirrorSessionTreePick(node) {
   if (!mirrorSession || !node) return false;
-  if (node.dataset.kind === "part") {
-    toggleMirrorPart(node.dataset.partId);
-    return true;
-  }
   if (node.dataset.kind === "plane") {
     setMirrorPlane(planeRefFromMesh(planeMeshByAxis(node.dataset.axis)));
     return true;
@@ -32146,28 +32127,8 @@ function takeMirrorSessionTreePick(node) {
       setMirrorPlane(planeRefFromMesh(planeMeshByAxis(constructionPlaneAxis(feature.id))));
       return true;
     }
-    if (canUseFeatureAsPartSource(feature, mirrorSession.featureId)) {
-      toggleMirrorFeatureParts(feature);
-      return true;
-    }
   }
   return false;
-}
-
-function applyMirrorMarquee(hits, gesture) {
-  if (!mirrorSession) return;
-  const ids = hits.filter((item) => item.kind === "part").map((item) => item.key);
-  const list = mirrorSession.sourceIds;
-  if (gesture === "replace") list.length = 0;
-  if (gesture === "remove") {
-    for (const id of ids) {
-      const index = list.indexOf(id);
-      if (index >= 0) list.splice(index, 1);
-    }
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
-  syncMirrorPrompt();
 }
 
 function bindMirrorPrompt() {
@@ -32823,18 +32784,6 @@ async function commitLinearPattern() {
   selectFeature(feature);
 }
 
-function toggleLinearPatternPart(id) {
-  if (!linearPatternSession || !id || !meshByPartId(id)) return;
-  togglePartSourceId(linearPatternSession.sourceIds, id);
-  syncLinearPatternPrompt();
-}
-
-function toggleLinearPatternFeatureParts(feature) {
-  if (!linearPatternSession || !canUseFeatureAsPartSource(feature, linearPatternSession.featureId)) return;
-  togglePartSourceId(linearPatternSession.sourceIds, feature.id);
-  syncLinearPatternPrompt();
-}
-
 function pickLinearPatternPlane(event) {
   const hit = pickHit(event, { images: false, planes: true });
   if (hit && hit.kind === "plane") {
@@ -32866,54 +32815,24 @@ function pickLinearPatternSession(event) {
     setLinearPatternDirection(pickLinearPatternPlane(event));
     return;
   }
-  const hit = pickHit(event, { images: false, planes: false });
-  if (hit && hit.kind === "part" && hit.mesh) toggleLinearPatternPart(hit.mesh.userData.treeKey);
+  pickActivePartInput(event);
 }
 
 function takeLinearPatternSessionTreePick(node) {
   if (!linearPatternSession || !node) return false;
-  if (linearPatternSession.pick === "direction" || linearPatternSession.pick === "direction2") {
-    if (node.dataset.kind === "plane") {
-      setLinearPatternDirection(planeRefFromMesh(planeMeshByAxis(node.dataset.axis)));
-      return true;
-    }
-    if (node.dataset.kind === "feature") {
-      const feature = featureById(node.dataset.partId);
-      if (isPlaneFeature(feature)) {
-        setLinearPatternDirection(planeRefFromMesh(planeMeshByAxis(constructionPlaneAxis(feature.id))));
-        return true;
-      }
-    }
-    return false;
-  }
-  if (node.dataset.kind === "part") {
-    toggleLinearPatternPart(node.dataset.partId);
+  if (linearPatternSession.pick !== "direction" && linearPatternSession.pick !== "direction2") return false;
+  if (node.dataset.kind === "plane") {
+    setLinearPatternDirection(planeRefFromMesh(planeMeshByAxis(node.dataset.axis)));
     return true;
   }
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (canUseFeatureAsPartSource(feature, linearPatternSession.featureId)) {
-      toggleLinearPatternFeatureParts(feature);
+    if (isPlaneFeature(feature)) {
+      setLinearPatternDirection(planeRefFromMesh(planeMeshByAxis(constructionPlaneAxis(feature.id))));
       return true;
     }
   }
   return false;
-}
-
-function applyLinearPatternMarquee(hits, gesture) {
-  if (!linearPatternSession || linearPatternSession.pick !== "parts") return;
-  const ids = hits.filter((item) => item.kind === "part").map((item) => item.key);
-  const list = linearPatternSession.sourceIds;
-  if (gesture === "replace") list.length = 0;
-  if (gesture === "remove") {
-    for (const id of ids) {
-      const index = list.indexOf(id);
-      if (index >= 0) list.splice(index, 1);
-    }
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
-  syncLinearPatternPrompt();
 }
 
 function bindLinearPatternMeasure(input, spec) {
@@ -35059,18 +34978,6 @@ function commitTransform() {
   selectFeature(feature);
 }
 
-function toggleTransformPart(id) {
-  if (!transformSession || !id || !meshByPartId(id)) return;
-  togglePartSourceId(transformSession.sourceIds, id);
-  syncTransformPrompt();
-}
-
-function toggleTransformFeatureParts(feature) {
-  if (!transformSession || !canUseFeatureAsPartSource(feature, transformSession.featureId)) return;
-  togglePartSourceId(transformSession.sourceIds, feature.id);
-  syncTransformPrompt();
-}
-
 function assignTransformConnector(feature) {
   if (!transformSession || !isMateConnectorFeature(feature)) return;
   const ref = mateConnectorRef(feature);
@@ -35091,50 +34998,20 @@ function pickTransformSession(event) {
     if (mateHit) assignTransformConnector(mateHit);
     return;
   }
-  const hit = pickHit(event, { images: false, planes: false });
-  if (hit && hit.kind === "part" && hit.mesh) toggleTransformPart(hit.mesh.userData.treeKey);
+  pickActivePartInput(event);
 }
 
 function takeTransformSessionTreePick(node) {
   if (!transformSession || !node) return false;
-  if (transformSession.pick === "from" || transformSession.pick === "to") {
-    if (node.dataset.kind === "feature") {
-      const feature = featureById(node.dataset.partId);
-      if (isMateConnectorFeature(feature)) {
-        assignTransformConnector(feature);
-        return true;
-      }
-    }
-    return true;
-  }
-  if (node.dataset.kind === "part") {
-    toggleTransformPart(node.dataset.partId);
-    return true;
-  }
+  if (transformSession.pick !== "from" && transformSession.pick !== "to") return false;
   if (node.dataset.kind === "feature") {
     const feature = featureById(node.dataset.partId);
-    if (canUseFeatureAsPartSource(feature, transformSession.featureId)) {
-      toggleTransformFeatureParts(feature);
+    if (isMateConnectorFeature(feature)) {
+      assignTransformConnector(feature);
       return true;
     }
   }
-  return false;
-}
-
-function applyTransformMarquee(hits, gesture) {
-  if (!transformSession || transformSession.pick !== "parts") return;
-  const ids = hits.filter((item) => item.kind === "part").map((item) => item.key);
-  const list = transformSession.sourceIds;
-  if (gesture === "replace") list.length = 0;
-  if (gesture === "remove") {
-    for (const id of ids) {
-      const index = list.indexOf(id);
-      if (index >= 0) list.splice(index, 1);
-    }
-  } else {
-    for (const id of ids) if (!list.includes(id)) list.push(id);
-  }
-  syncTransformPrompt();
+  return true;
 }
 
 function bindTransformPrompt() {
