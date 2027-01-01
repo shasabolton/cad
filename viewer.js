@@ -1,7 +1,22 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { ADDITION, SUBTRACTION, INTERSECTION, Brush, Evaluator } from "three-bvh-csg";
 import { buildJpegPdf, canvasToJpeg, closedLoopsFromSegments, paintImageTile } from "./tile-pdf.js";
+import {
+  loadKernel,
+  kernelReady,
+  extrudePartShape,
+  tessellateShape,
+  cloneShape,
+  deleteShape,
+  fuseShapes,
+  cutShapes,
+  commonShapes,
+  transformShape,
+  translateShape,
+  mirrorShape,
+  shapeIsEmpty,
+  shapeSolidCount,
+} from "./kernel.js";
 import {
   clearToken as clearGithubToken,
   cleanProjectPath as cleanGithubPath,
@@ -936,6 +951,54 @@ function objectColorFor(part, index) {
   return new THREE.Color(OBJECT_COLORS[(hash >>> 0) % OBJECT_COLORS.length]);
 }
 
+function geometryFromTessellation(data) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(data.positions, 3));
+  if (data.normals && data.normals.length) {
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(data.normals, 3));
+  } else {
+    geometry.computeVertexNormals();
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function edgeGeometryFromTessellation(data) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(data && data.edges ? data.edges : [], 3));
+  return geometry;
+}
+
+function planeMatrixOf(part) {
+  const { origin, x, y, normal } = part.plane;
+  const basis = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(x[0], x[1], x[2]),
+    new THREE.Vector3(y[0], y[1], y[2]),
+    new THREE.Vector3(normal[0], normal[1], normal[2])
+  );
+  basis.setPosition(origin[0], origin[1], origin[2]);
+  return basis;
+}
+
+function releaseMeshBrep(mesh) {
+  if (mesh && mesh.userData && mesh.userData.brep) {
+    deleteShape(mesh.userData.brep);
+    mesh.userData.brep = null;
+  }
+}
+
+function setMeshBrep(mesh, shape, { localPart = null } = {}) {
+  releaseMeshBrep(mesh);
+  mesh.userData.brep = shape;
+  const inverse = localPart ? planeMatrixOf(localPart).elements : null;
+  const data = tessellateShape(shape, inverse);
+  const previous = mesh.geometry;
+  mesh.geometry = geometryFromTessellation(data);
+  if (previous && previous !== mesh.geometry) previous.dispose();
+  mesh.userData.brepEdges = data.edges;
+}
+
 function attachPartEdges(mesh) {
   if (!mesh || !mesh.geometry) return;
   const previous = mesh.userData.edges;
@@ -943,9 +1006,11 @@ function attachPartEdges(mesh) {
     mesh.remove(previous);
     if (previous.geometry) previous.geometry.dispose();
   }
-  const geometry = mesh.userData.meshSolid
-    ? meshFeatureEdgeGeometry(mesh)
-    : new THREE.EdgesGeometry(mesh.geometry, 18);
+  const geometry = mesh.userData.brepEdges && mesh.userData.brepEdges.length
+    ? edgeGeometryFromTessellation({ edges: mesh.userData.brepEdges })
+    : mesh.userData.meshSolid
+      ? meshFeatureEdgeGeometry(mesh)
+      : new THREE.EdgesGeometry(mesh.geometry, 18);
   const edges = new THREE.LineSegments(geometry, PART_EDGE_MATERIAL);
   edges.raycast = () => {};
   edges.renderOrder = 1;
@@ -954,12 +1019,20 @@ function attachPartEdges(mesh) {
 }
 
 function meshFromPart(part, index) {
-  const shape = shapeFromPart(part);
-  if (!shape) return null;
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: part.thickness,
-    bevelEnabled: false,
-  });
+  if (!part || !part.plane) return null;
+  if (!kernelReady()) throw new Error("The solid kernel is not loaded.");
+  let shape;
+  try {
+    shape = extrudePartShape(part);
+  } catch (error) {
+    if (part.profileCurves) {
+      const fallback = { ...part, profileCurves: null };
+      shape = extrudePartShape(fallback);
+    } else {
+      throw error;
+    }
+  }
+  const basis = planeMatrixOf(part);
   const color = objectColorFor(part, index);
   const material = new THREE.MeshStandardMaterial({
     color,
@@ -970,15 +1043,7 @@ function meshFromPart(part, index) {
     polygonOffsetFactor: SOLID_DEPTH_OFFSET,
     polygonOffsetUnits: SOLID_DEPTH_OFFSET,
   });
-  const mesh = new THREE.Mesh(geometry, material);
-  attachPartEdges(mesh);
-  const { origin, x, y, normal } = part.plane;
-  const basis = new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(x[0], x[1], x[2]),
-    new THREE.Vector3(y[0], y[1], y[2]),
-    new THREE.Vector3(normal[0], normal[1], normal[2])
-  );
-  basis.setPosition(origin[0], origin[1], origin[2]);
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
   mesh.matrixAutoUpdate = false;
   mesh.matrix.copy(basis);
   mesh.userData.part = part;
@@ -986,6 +1051,8 @@ function meshFromPart(part, index) {
   mesh.userData.assemblyMatrix = mesh.matrix.clone();
   mesh.userData.treeKey = String(part.id || `part-${index}`);
   if (part.featureId) mesh.userData.featureId = part.featureId;
+  setMeshBrep(mesh, shape, { localPart: part });
+  attachPartEdges(mesh);
   return mesh;
 }
 
@@ -3212,21 +3279,13 @@ function rebuildPartGeometry(mesh) {
   const part = mesh.userData.part;
   if (!part) return;
   for (const loop of part.loops || []) sampleLoopPoints(loop);
-  let geometry;
   try {
-    const shape = shapeFromPart(part);
-    if (!shape) return;
-    geometry = new THREE.ExtrudeGeometry(shape, {
-      depth: part.thickness,
-      bevelEnabled: false,
-    });
+    const shape = extrudePartShape(part);
+    setMeshBrep(mesh, shape, { localPart: part });
   } catch (error) {
     console.error(error);
     return;
   }
-  const previous = mesh.geometry;
-  mesh.geometry = geometry;
-  previous.dispose();
   attachPartEdges(mesh);
 }
 
@@ -23870,6 +23929,7 @@ function disposePartMesh(mesh) {
   partsGroup.remove(mesh);
   const index = meshes.indexOf(mesh);
   if (index >= 0) meshes.splice(index, 1);
+  releaseMeshBrep(mesh);
   mesh.geometry.dispose();
   mesh.material.dispose();
   if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
@@ -24381,6 +24441,7 @@ function clearSceneContent() {
   }
   for (const mesh of meshes) {
     partsGroup.remove(mesh);
+    releaseMeshBrep(mesh);
     mesh.geometry.dispose();
     mesh.material.dispose();
     if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
@@ -24602,6 +24663,7 @@ async function installProject(doc) {
   historySuspend();
   historyReset();
   try {
+    await loadKernel();
     const token = ++projectToken;
     clearSceneContent();
     rememberProject(doc);
@@ -25264,6 +25326,16 @@ async function main() {
   resize();
   animate();
   rebuildTree();
+  status.textContent = "Loading the solid kernel…";
+  try {
+    await loadKernel();
+  } catch (error) {
+    console.error(error);
+    status.textContent = "Could not load the solid kernel.";
+    markProject("error", "Could not load the solid kernel.");
+    return;
+  }
+  status.textContent = "";
   const requested = new URLSearchParams(location.search).get("project");
   if (requested) {
     const opened = await openWorkspaceProject(requested);
@@ -27642,9 +27714,34 @@ function canUseFeatureAsPartSource(feature, consumerId) {
 
 function disposeLooseMesh(mesh) {
   if (!mesh) return;
+  releaseMeshBrep(mesh);
   mesh.geometry.dispose();
   mesh.material.dispose();
   if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
+}
+
+function meshWorldShape(mesh) {
+  if (!mesh) return null;
+  if (mesh.userData.brep) return mesh.userData.brep;
+  const part = mesh.userData.part;
+  if (!part) return null;
+  const shape = extrudePartShape(part);
+  mesh.userData.brep = shape;
+  return shape;
+}
+
+function worldPreviewFromShape(shape, part) {
+  const data = tessellateShape(shape);
+  paintWorldPreview(geometryFromTessellation(data), part, data.edges);
+}
+
+function matrixElements(matrix) {
+  return (matrix && matrix.elements) ? Array.from(matrix.elements) : [
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+  ];
 }
 
 function buildFeatureToolMeshes(feature) {
@@ -27664,16 +27761,21 @@ function buildFeatureToolMeshes(feature) {
 }
 
 function placeFeatureToolMesh(mesh, placement) {
-  const world = partWorldGeometry(mesh);
-  const placed = placement.reflect ? reflectGeometry(world, placement.reflect) : translateGeometry(world, placement.offset || new THREE.Vector3());
-  world.dispose();
-  mesh.geometry.dispose();
-  mesh.geometry = placed;
+  const source = cloneShape(meshWorldShape(mesh));
+  let shape = source;
+  if (placement.reflect) {
+    shape = transformShape(source, matrixElements(placement.reflect));
+    deleteShape(source);
+  } else if (placement.offset) {
+    shape = translateShape(source, placement.offset.x, placement.offset.y, placement.offset.z);
+    deleteShape(source);
+  }
   const identity = new THREE.Matrix4();
   mesh.matrixAutoUpdate = false;
   mesh.matrix.copy(identity);
   mesh.userData.assemblyMatrix = identity.clone();
   mesh.userData.meshSolid = true;
+  setMeshBrep(mesh, shape);
   mesh.updateMatrixWorld(true);
 }
 
@@ -27683,27 +27785,35 @@ function applyFeatureToolMeshes(source, toolMeshes) {
   const { targets, error } = extrudeMergeTargets(source, toolMeshes);
   if (error) return { error };
   try {
-    const toolBrush = unionBrushes(toolMeshes.map((mesh) => brushFromMesh(mesh)));
-    const evaluator = solidCsgEvaluator();
+    const toolShape = fuseShapes(toolMeshes.map((mesh) => meshWorldShape(mesh)));
     if (operation === "remove") {
       for (const mesh of targets) {
-        const result = evaluator.evaluate(brushFromMesh(mesh), toolBrush, SUBTRACTION);
-        if (geometryIsEmpty(result.geometry)) {
+        const result = cutShapes(meshWorldShape(mesh), [toolShape]);
+        if (shapeIsEmpty(result)) {
+          deleteShape(result);
           disposePartMesh(mesh);
           continue;
         }
-        adoptSolidGeometry(mesh, result.geometry);
+        adoptSolidShape(mesh, result);
       }
     } else {
-      let body = brushFromMesh(targets[0]);
-      for (let i = 1; i < targets.length; i++) body = evaluator.evaluate(body, brushFromMesh(targets[i]), ADDITION);
-      const result = evaluator.evaluate(body, toolBrush, csgOperation(operation));
-      if (geometryIsEmpty(result.geometry)) {
+      let body = cloneShape(meshWorldShape(targets[0]));
+      for (let i = 1; i < targets.length; i++) {
+        const fused = fuseShapes([body, meshWorldShape(targets[i])]);
+        deleteShape(body);
+        body = fused;
+      }
+      const result = operation === "intersect" ? commonShapes(body, toolShape) : fuseShapes([body, toolShape]);
+      deleteShape(body);
+      if (shapeIsEmpty(result)) {
+        deleteShape(result);
+        deleteShape(toolShape);
         return { error: operation === "intersect" ? "The intersect left no solid." : "The add left no solid." };
       }
-      adoptSolidGeometry(targets[0], result.geometry);
+      adoptSolidShape(targets[0], result);
       for (let i = 1; i < targets.length; i++) disposePartMesh(targets[i]);
     }
+    deleteShape(toolShape);
     return { error: "" };
   } catch (error) {
     console.error(error);
@@ -27727,9 +27837,9 @@ function replayFeatureSource(source, placement, owner) {
       part.id = `${owner.id}-${source.id}-${placement.key || "copy"}-${index}`;
       part.featureId = owner.id;
       part.name = profileName(owner, (owner.partIds || []).length + index);
-      const world = partWorldGeometry(mesh);
+      const shape = cloneShape(mesh.userData.brep);
       disposeLooseMesh(mesh);
-      const installed = meshFromPatternSolid(part, adoptFinishedGeometry(world), meshes.length);
+      const installed = meshFromPatternShape(part, shape, meshes.length);
       partsGroup.add(installed);
       meshes.push(installed);
       created.push(part);
@@ -28197,19 +28307,21 @@ function unionBrushes(brushes) {
   return result;
 }
 
-function adoptSolidGeometry(mesh, geometry) {
-  const cleaned = adoptFinishedGeometry(geometry);
-  const previous = mesh.geometry;
-  mesh.geometry = cleaned;
-  if (previous && previous !== cleaned) previous.dispose();
+function adoptSolidShape(mesh, shape) {
   const identity = new THREE.Matrix4();
   mesh.matrix.copy(identity);
   mesh.matrixAutoUpdate = false;
   mesh.userData.assemblyMatrix = identity.clone();
-  mesh.updateMatrixWorld(true);
   mesh.userData.meshSolid = true;
   mesh.userData.booleaned = true;
+  setMeshBrep(mesh, shape);
+  mesh.updateMatrixWorld(true);
   attachPartEdges(mesh);
+}
+
+function adoptSolidGeometry(mesh, geometry) {
+  adoptSolidShape(mesh, mesh.userData.brep);
+  if (geometry && geometry.dispose && geometry !== mesh.geometry) geometry.dispose();
 }
 
 function restoreImportedMesh(mesh, part, index) {
@@ -28221,6 +28333,10 @@ function restoreImportedMesh(mesh, part, index) {
   mesh.matrix.copy(next.matrix);
   mesh.userData.assemblyMatrix = next.matrix.clone();
   mesh.userData.part = part;
+  releaseMeshBrep(mesh);
+  mesh.userData.brep = next.userData.brep;
+  mesh.userData.brepEdges = next.userData.brepEdges;
+  next.userData.brep = null;
   delete mesh.userData.meshSolid;
   delete mesh.userData.booleaned;
   if (part.featureId) mesh.userData.featureId = part.featureId;
@@ -28315,22 +28431,18 @@ function applyBooleanOperation(feature, toolParts) {
   if (targetError) {
     feature.error = targetError;
     feature.partIds = [];
-    for (const mesh of toolMeshes) {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    }
+    for (const mesh of toolMeshes) disposeLooseMesh(mesh);
     return;
   }
   try {
-    const toolBrush = unionBrushes(toolMeshes.map((mesh) => brushFromMesh(mesh)));
-    const targetBrushes = targets.map((mesh) => brushFromMesh(mesh));
-    const evaluator = solidCsgEvaluator();
+    const toolShape = fuseShapes(toolMeshes.map((mesh) => meshWorldShape(mesh)));
     const operation = solidOperation(feature);
     if (operation === "remove") {
       const kept = [];
-      targets.forEach((mesh, index) => {
-        const result = evaluator.evaluate(targetBrushes[index], toolBrush, SUBTRACTION);
-        if (geometryIsEmpty(result.geometry)) {
+      targets.forEach((mesh) => {
+        const result = cutShapes(meshWorldShape(mesh), [toolShape]);
+        if (shapeIsEmpty(result)) {
+          deleteShape(result);
           disposePartMesh(mesh);
           const listed = partsDocument.parts || [];
           const partId = mesh.userData.part && mesh.userData.part.id;
@@ -28339,24 +28451,28 @@ function applyBooleanOperation(feature, toolParts) {
           }
           return;
         }
-        adoptSolidGeometry(mesh, result.geometry);
+        adoptSolidShape(mesh, result);
         kept.push(mesh.userData.part.id);
       });
       feature.partIds = kept;
     } else {
-      let body = targetBrushes[0];
-      for (let i = 1; i < targetBrushes.length; i++) {
-        body = evaluator.evaluate(body, targetBrushes[i], ADDITION);
+      let body = cloneShape(meshWorldShape(targets[0]));
+      for (let i = 1; i < targets.length; i++) {
+        const fused = fuseShapes([body, meshWorldShape(targets[i])]);
+        deleteShape(body);
+        body = fused;
       }
-      const result = evaluator.evaluate(body, toolBrush, csgOperation(operation));
-      if (geometryIsEmpty(result.geometry)) {
+      const result = operation === "intersect" ? commonShapes(body, toolShape) : fuseShapes([body, toolShape]);
+      deleteShape(body);
+      if (shapeIsEmpty(result)) {
+        deleteShape(result);
         feature.error = operation === "intersect"
           ? "The intersect left no solid."
           : "The add left no solid.";
         feature.partIds = [];
       } else {
         const keep = targets[0];
-        adoptSolidGeometry(keep, result.geometry);
+        adoptSolidShape(keep, result);
         for (let i = 1; i < targets.length; i++) {
           const extra = targets[i];
           const partId = extra.userData.part && extra.userData.part.id;
@@ -28369,17 +28485,14 @@ function applyBooleanOperation(feature, toolParts) {
         feature.partIds = [keep.userData.part.id];
       }
     }
+    deleteShape(toolShape);
     if (!feature.error) feature.error = "";
   } catch (error) {
     console.error(error);
     feature.error = "Could not combine that solid.";
     feature.partIds = [];
   }
-  for (const mesh of toolMeshes) {
-    mesh.geometry.dispose();
-    mesh.material.dispose();
-    if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
-  }
+  for (const mesh of toolMeshes) disposeLooseMesh(mesh);
 }
 
 function booleanFeatureInputs(feature) {
@@ -28425,32 +28538,39 @@ function resolveBooleanTools(ids, modes) {
 }
 
 function evaluateBooleanFeature(feature, tools, targets) {
-  const toolBrush = unionBrushes(tools.map((mesh) => brushFromMesh(mesh)));
-  const targetBrushes = targets.map((mesh) => brushFromMesh(mesh));
-  const evaluator = solidCsgEvaluator();
+  const toolShape = fuseShapes(tools.map((mesh) => meshWorldShape(mesh)));
   const operation = booleanOperation(feature);
   const results = [];
   if (operation === "subtract") {
-    targets.forEach((mesh, index) => {
-      const result = evaluator.evaluate(targetBrushes[index], toolBrush, SUBTRACTION);
-      results.push({ mesh, geometry: result.geometry, empty: geometryIsEmpty(result.geometry) });
+    targets.forEach((mesh) => {
+      const shape = cutShapes(meshWorldShape(mesh), [toolShape]);
+      results.push({ mesh, shape, empty: shapeIsEmpty(shape) });
     });
-    if (results.every((item) => item.empty)) return { error: "The subtract left no solid.", results: [] };
+    deleteShape(toolShape);
+    if (results.every((item) => item.empty)) {
+      for (const item of results) deleteShape(item.shape);
+      return { error: "The subtract left no solid.", results: [] };
+    }
     return { error: "", results };
   }
-  let body = targetBrushes[0];
-  for (let i = 1; i < targetBrushes.length; i++) {
-    body = evaluator.evaluate(body, targetBrushes[i], ADDITION);
+  let body = cloneShape(meshWorldShape(targets[0]));
+  for (let i = 1; i < targets.length; i++) {
+    const fused = fuseShapes([body, meshWorldShape(targets[i])]);
+    deleteShape(body);
+    body = fused;
   }
-  const result = evaluator.evaluate(body, toolBrush, booleanCsgOperation(operation));
-  if (geometryIsEmpty(result.geometry)) {
+  const shape = operation === "intersect" ? commonShapes(body, toolShape) : fuseShapes([body, toolShape]);
+  deleteShape(body);
+  deleteShape(toolShape);
+  if (shapeIsEmpty(shape)) {
+    deleteShape(shape);
     return {
       error: operation === "intersect" ? "The intersect left no solid." : "The add left no solid.",
       results: [],
     };
   }
-  results.push({ mesh: targets[0], geometry: result.geometry, empty: false });
-  for (let i = 1; i < targets.length; i++) results.push({ mesh: targets[i], geometry: null, empty: true });
+  results.push({ mesh: targets[0], shape, empty: false });
+  for (let i = 1; i < targets.length; i++) results.push({ mesh: targets[i], shape: null, empty: true });
   return { error: "", results };
 }
 
@@ -28473,10 +28593,11 @@ function applyBooleanFeature(feature) {
     const kept = [];
     for (const item of evaluated.results) {
       if (item.empty) {
+        if (item.shape) deleteShape(item.shape);
         disposePartMesh(item.mesh);
         continue;
       }
-      adoptSolidGeometry(item.mesh, item.geometry);
+      adoptSolidShape(item.mesh, item.shape);
       if (item.mesh.userData.part && item.mesh.userData.part.id) kept.push(item.mesh.userData.part.id);
     }
     const temporary = new Set(inputs.temporaryTools || []);
@@ -28508,7 +28629,10 @@ function previewBooleanFeature(feature) {
     if (inputs.consumeTools || feature.keepTools === false) hide.push(...inputs.tools.filter((mesh) => !(inputs.temporaryTools || []).includes(mesh)));
     hideBooleanPreviewTargets(hide);
     for (const item of evaluated.results) {
-      if (!item.empty && item.geometry) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.mesh.userData.part);
+      if (!item.empty && item.shape) {
+        worldPreviewFromShape(item.shape, item.mesh.userData.part);
+        deleteShape(item.shape);
+      }
     }
     for (const mesh of inputs.temporaryTools || []) disposeLooseMesh(mesh);
     return { error: "" };
@@ -28555,6 +28679,7 @@ function mirrorPartRecord(source, reflect, feature, index) {
       ...loop,
       points: (loop.points || []).map((point) => [point[0], -point[1]]),
     })),
+    profileCurves: mirrorProfileCurves(source.profileCurves),
   };
 }
 
@@ -28684,40 +28809,21 @@ function evaluateMirrorFeature(feature, inputs) {
   const reflect = mirrorMatrix(inputs.frame);
   const results = inputs.sources.map((mesh, index) => {
     const part = mirrorPartRecord(mesh.userData.part, reflect, feature, index);
-    let geometry = null;
-    if (mesh.userData.meshSolid) {
-      const world = partWorldGeometry(mesh);
-      geometry = reflectGeometry(world, reflect);
-      world.dispose();
-    }
-    return { mesh, part, geometry, united: null };
+    const shape = transformShape(meshWorldShape(mesh), matrixElements(reflect));
+    return { mesh, part, shape, united: null };
   });
   if (!feature.unite) return { error: "", results };
-  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(inputs.frame.normal.clone().normalize(), inputs.frame.origin);
-  const evaluator = solidCsgEvaluator();
   for (const item of results) {
-    const world = partWorldGeometry(item.mesh);
-    const mirrored = reflectGeometry(world, reflect);
-    if (sameVertexSet(world, mirrored)) {
-      if (item.geometry) item.geometry.dispose();
-      item.geometry = null;
-      item.united = world.clone();
-    } else if (mirrorHalvesMeet(world, plane)) {
-      if (item.geometry) item.geometry.dispose();
-      item.geometry = null;
-      if (geometryCrossesPlane(world, plane)) {
-        const sourceBrush = brushFromWorldGeometry(world);
-        const mirrorBrush = brushFromWorldGeometry(mirrored);
-        item.united = evaluator.evaluate(sourceBrush, mirrorBrush, ADDITION).geometry;
-        sourceBrush.geometry.dispose();
-        mirrorBrush.geometry.dispose();
-      } else {
-        item.united = joinMirrorHalves([world, mirrored], plane);
-      }
+    const source = meshWorldShape(item.mesh);
+    const united = fuseShapes([source, item.shape]);
+    if (shapeIsEmpty(united)) {
+      deleteShape(united);
+      return { error: "The unite left no solid.", results: [] };
     }
-    world.dispose();
-    mirrored.dispose();
-    if (item.united && geometryIsEmpty(item.united)) return { error: "The unite left no solid.", results: [] };
+    // Unite only when the two halves become one solid. Parts that miss the
+    // plane stay separate, matching the previous mirror behaviour.
+    if (shapeSolidCount(united) <= 1) item.united = united;
+    else deleteShape(united);
   }
   return { error: "", results };
 }
@@ -28745,7 +28851,9 @@ function applyMirrorFeature(feature) {
           copies.push(item);
           continue;
         }
-        adoptSolidGeometry(item.mesh, item.united);
+        adoptSolidShape(item.mesh, item.united);
+        if (item.shape) deleteShape(item.shape);
+        item.shape = null;
         const id = item.mesh.userData.part && item.mesh.userData.part.id;
         if (id) partIds.push(id);
       }
@@ -28755,10 +28863,15 @@ function applyMirrorFeature(feature) {
     if (copies.length) {
       installFeatureParts(feature, copies.map((item) => item.part));
       for (const item of copies) {
-        if (!item.geometry) continue;
+        if (!item.shape) continue;
         const mesh = meshByPartId(item.part.id);
-        if (mesh) adoptSolidGeometry(mesh, item.geometry);
-        else item.geometry.dispose();
+        if (item.mesh && item.mesh.userData.meshSolid) {
+          if (mesh) adoptSolidShape(mesh, item.shape);
+          else deleteShape(item.shape);
+        } else {
+          deleteShape(item.shape);
+        }
+        item.shape = null;
       }
       for (const item of copies) partIds.push(item.part.id);
     } else if (feature.unite) {
@@ -28791,11 +28904,20 @@ function previewMirrorFeature(feature) {
     if (evaluated.error) return evaluated;
     const united = feature.unite ? evaluated.results.filter((item) => item.united) : [];
     const copies = feature.unite ? evaluated.results.filter((item) => !item.united) : evaluated.results;
-    paintExtrudePreview(copies.filter((item) => !item.geometry).map((item) => item.part));
+    const simpleCopies = copies.filter((item) => !(item.mesh && item.mesh.userData.meshSolid));
+    const solidCopies = copies.filter((item) => item.mesh && item.mesh.userData.meshSolid);
+    paintExtrudePreview(simpleCopies.map((item) => item.part));
     if (united.length) hideBooleanPreviewTargets(united.map((item) => item.mesh));
-    for (const item of united) paintWorldPreview(adoptFinishedGeometry(item.united), item.mesh.userData.part);
+    for (const item of united) {
+      worldPreviewFromShape(item.united, item.mesh.userData.part);
+      deleteShape(item.united);
+      if (item.shape) deleteShape(item.shape);
+    }
+    for (const item of solidCopies) {
+      if (item.shape) worldPreviewFromShape(item.shape, item.part);
+    }
     for (const item of copies) {
-      if (item.geometry) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.part);
+      if (item.shape) deleteShape(item.shape);
     }
     const reflect = mirrorMatrix(inputs.frame);
     for (const source of inputs.featureSources || []) {
@@ -29463,6 +29585,135 @@ function sketchExtrudeProfiles(sketch) {
   return nestSketchLoops(sketchClosedLoops(sketch));
 }
 
+function sameSketchUv(a, b, tol = 0.05) {
+  return !!(a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol);
+}
+
+function openSketchLoop(loop) {
+  const points = (loop || []).map((point) => [point[0], point[1]]);
+  if (points.length > 2 && sameSketchUv(points[0], points[points.length - 1], 1e-4)) points.pop();
+  return points;
+}
+
+function pointOnSketchCircle(point, center, radius, tol = 0.08) {
+  return Math.abs(Math.hypot(point[0] - center[0], point[1] - center[1]) - radius) <= tol;
+}
+
+function sketchExactLoop(sketch, loop) {
+  const points = openSketchLoop(loop);
+  if (points.length < 2) return [];
+  const arcs = (sketch && sketch.arcs ? sketch.arcs : []).filter((arc) => arc && !arc.construction);
+  for (const arc of arcs) {
+    if (!arc.full) continue;
+    const center = sketchEndpoint(sketch, arc.center);
+    const start = sketchEndpoint(sketch, arc.start);
+    if (!center || !start) continue;
+    const radius = Math.hypot(start[0] - center[0], start[1] - center[1]);
+    if (radius > 1e-6 && points.every((point) => pointOnSketchCircle(point, center, radius))) {
+      return [{ type: "circle", center: [center[0], center[1]], radius, start: [start[0], start[1]] }];
+    }
+  }
+  if (points.length >= 8) {
+    let cx = 0;
+    let cy = 0;
+    for (const point of points) {
+      cx += point[0];
+      cy += point[1];
+    }
+    cx /= points.length;
+    cy /= points.length;
+    const radius = points.reduce((sum, point) => sum + Math.hypot(point[0] - cx, point[1] - cy), 0) / points.length;
+    if (radius > 1e-6 && points.every((point) => pointOnSketchCircle(point, [cx, cy], radius, 0.12))) {
+      return [{ type: "circle", center: [cx, cy], radius, start: points[0] }];
+    }
+  }
+  const curves = [];
+  const n = points.length;
+  let i = 0;
+  while (i < n) {
+    let matched = null;
+    for (const arc of arcs) {
+      if (arc.full) continue;
+      const start = sketchEndpoint(sketch, arc.start);
+      const end = sketchEndpoint(sketch, arc.end);
+      const center = sketchEndpoint(sketch, arc.center);
+      if (!start || !end || !center) continue;
+      const radius = Math.hypot(start[0] - center[0], start[1] - center[1]);
+      const fromStart = sameSketchUv(points[i], start);
+      const fromEnd = sameSketchUv(points[i], end);
+      if (!fromStart && !fromEnd) continue;
+      if (!pointOnSketchCircle(points[i], center, radius)) continue;
+      const target = fromStart ? end : start;
+      for (let step = 1; step <= n; step++) {
+        const j = (i + step) % n;
+        if (!pointOnSketchCircle(points[j], center, radius)) break;
+        if (sameSketchUv(points[j], target)) {
+          matched = {
+            j,
+            center: [center[0], center[1]],
+            start: [points[i][0], points[i][1]],
+            end: [points[j][0], points[j][1]],
+            clockwise: fromStart ? !!arc.clockwise : !arc.clockwise,
+          };
+          break;
+        }
+      }
+      if (matched) break;
+    }
+    if (matched) {
+      curves.push({
+        type: "arc",
+        center: matched.center,
+        start: matched.start,
+        end: matched.end,
+        clockwise: matched.clockwise,
+      });
+      if (matched.j <= i) break;
+      i = matched.j;
+      continue;
+    }
+    const next = (i + 1) % n;
+    curves.push({ type: "line", a: [points[i][0], points[i][1]], b: [points[next][0], points[next][1]] });
+    if (next === 0) break;
+    i = next;
+  }
+  return curves;
+}
+
+function sketchExactProfile(sketch, profile) {
+  if (!profile) return null;
+  return {
+    outer: sketchExactLoop(sketch, profile.outer),
+    holes: (profile.holes || []).map((hole) => sketchExactLoop(sketch, hole)),
+  };
+}
+
+function mirrorProfileCurves(curves) {
+  if (!curves) return null;
+  const flip = (point) => [point[0], -point[1]];
+  const mirrorCurve = (curve) => {
+    if (!curve) return curve;
+    if (curve.type === "circle") {
+      return { ...curve, center: flip(curve.center), start: curve.start ? flip(curve.start) : curve.start };
+    }
+    if (curve.type === "arc") {
+      return {
+        ...curve,
+        center: flip(curve.center),
+        start: flip(curve.start),
+        end: flip(curve.end),
+        clockwise: !curve.clockwise,
+      };
+    }
+    if (curve.type === "polyline") return { ...curve, points: (curve.points || []).map(flip) };
+    return { ...curve, a: flip(curve.a), b: flip(curve.b) };
+  };
+  return {
+    outer: (curves.outer || []).map(mirrorCurve),
+    holes: (curves.holes || []).map((hole) => hole.map(mirrorCurve)),
+  };
+}
+
 function sketchPlaneBasis(sketch) {
   const frame = planeFrame(sketch.plane);
   return {
@@ -29772,6 +30023,7 @@ function partFromProfile(sketch, profile, depth, reverse, feature, index, partId
       normal: basis.normal.toArray(),
     },
     loops,
+    profileCurves: sketchExactProfile(sketch, profile),
   };
 }
 
@@ -29783,6 +30035,7 @@ function clearExtrudePreview() {
   restoreBooleanPreviewVisibility();
   for (const child of [...extrudePreview.children]) {
     extrudePreview.remove(child);
+    releaseMeshBrep(child);
     if (child.geometry) child.geometry.dispose();
     if (child.material) child.material.dispose();
     if (child.userData.edges && child.userData.edges.geometry) child.userData.edges.geometry.dispose();
@@ -29802,7 +30055,7 @@ function paintExtrudePreview(parts) {
   });
 }
 
-function paintWorldPreview(geometry, part) {
+function paintWorldPreview(geometry, part, edges) {
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
     color: objectColorFor(part, 0),
     roughness: 0.78,
@@ -29820,6 +30073,7 @@ function paintWorldPreview(geometry, part) {
   mesh.raycast = () => {};
   mesh.userData.part = part;
   mesh.userData.meshSolid = true;
+  if (edges && edges.length) mesh.userData.brepEdges = edges;
   mesh.updateMatrixWorld(true);
   attachPartEdges(mesh);
   extrudePreview.add(mesh);
@@ -29848,11 +30102,7 @@ function previewBooleanOperation(draft, toolParts) {
     if (mesh) toolMeshes.push(mesh);
   });
   const disposeTools = () => {
-    for (const mesh of toolMeshes) {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-      if (mesh.userData.edges && mesh.userData.edges.geometry) mesh.userData.edges.geometry.dispose();
-    }
+    for (const mesh of toolMeshes) disposeLooseMesh(mesh);
   };
   if (!toolMeshes.length) {
     disposeTools();
@@ -29864,35 +30114,44 @@ function previewBooleanOperation(draft, toolParts) {
     return { error: targetError };
   }
   try {
-    const toolBrush = unionBrushes(toolMeshes.map((mesh) => brushFromMesh(mesh)));
-    const targetBrushes = targets.map((mesh) => brushFromMesh(mesh));
-    const evaluator = solidCsgEvaluator();
+    const toolShape = fuseShapes(toolMeshes.map((mesh) => meshWorldShape(mesh)));
     const operation = solidOperation(draft);
     const results = [];
     if (operation === "remove") {
-      targets.forEach((mesh, index) => {
-        const result = evaluator.evaluate(targetBrushes[index], toolBrush, SUBTRACTION);
-        if (!geometryIsEmpty(result.geometry)) results.push({ geometry: result.geometry, part: mesh.userData.part });
+      targets.forEach((mesh) => {
+        const shape = cutShapes(meshWorldShape(mesh), [toolShape]);
+        if (!shapeIsEmpty(shape)) results.push({ shape, part: mesh.userData.part });
+        else deleteShape(shape);
       });
       if (!results.length) {
+        deleteShape(toolShape);
         disposeTools();
         return { error: "The remove left no solid." };
       }
     } else {
-      let body = targetBrushes[0];
-      for (let i = 1; i < targetBrushes.length; i++) {
-        body = evaluator.evaluate(body, targetBrushes[i], ADDITION);
+      let body = cloneShape(meshWorldShape(targets[0]));
+      for (let i = 1; i < targets.length; i++) {
+        const fused = fuseShapes([body, meshWorldShape(targets[i])]);
+        deleteShape(body);
+        body = fused;
       }
-      const result = evaluator.evaluate(body, toolBrush, csgOperation(operation));
-      if (geometryIsEmpty(result.geometry)) {
+      const shape = operation === "intersect" ? commonShapes(body, toolShape) : fuseShapes([body, toolShape]);
+      deleteShape(body);
+      if (shapeIsEmpty(shape)) {
+        deleteShape(shape);
+        deleteShape(toolShape);
         disposeTools();
         return { error: operation === "intersect" ? "The intersect left no solid." : "The add left no solid." };
       }
-      results.push({ geometry: result.geometry, part: targets[0].userData.part });
+      results.push({ shape, part: targets[0].userData.part });
     }
+    deleteShape(toolShape);
     clearExtrudePreview();
     hideBooleanPreviewTargets(targets);
-    for (const item of results) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.part);
+    for (const item of results) {
+      worldPreviewFromShape(item.shape, item.part);
+      deleteShape(item.shape);
+    }
     disposeTools();
     return { error: "" };
   } catch (error) {
@@ -30061,6 +30320,8 @@ function disposeSolidSnapshot(snapshot) {
   if (!snapshot) return;
   for (const record of snapshot.meshes || []) {
     if (record.geometry) record.geometry.dispose();
+    if (record.brep) deleteShape(record.brep);
+    record.brep = null;
   }
 }
 
@@ -30085,6 +30346,8 @@ function captureSolidSnapshot() {
       featureId: mesh.userData.featureId || "",
       part: structuredClone(mesh.userData.part),
       geometry: mesh.geometry.clone(),
+      brep: mesh.userData.brep ? cloneShape(mesh.userData.brep) : null,
+      brepEdges: mesh.userData.brepEdges ? mesh.userData.brepEdges.slice() : null,
       matrix: mesh.matrix.clone(),
       assemblyMatrix: (mesh.userData.assemblyMatrix || mesh.matrix).clone(),
       meshSolid: !!mesh.userData.meshSolid,
@@ -30117,6 +30380,8 @@ function meshFromSolidSnapshot(record, index) {
   if (record.featureId) mesh.userData.featureId = record.featureId;
   if (record.meshSolid) mesh.userData.meshSolid = true;
   if (record.booleaned) mesh.userData.booleaned = true;
+  if (record.brep) mesh.userData.brep = cloneShape(record.brep);
+  if (record.brepEdges) mesh.userData.brepEdges = record.brepEdges.slice();
   mesh.visible = record.visible !== false;
   attachPartEdges(mesh);
   return mesh;
@@ -32886,6 +33151,7 @@ function patternPartRecord(source, offset, feature, index, sourceId, i, j) {
       normal: plane.normal.slice(),
     },
     loops: structuredClone(source.loops || []),
+    profileCurves: structuredClone(source.profileCurves || null),
   };
 }
 
@@ -32932,25 +33198,28 @@ function evaluateLinearPatternFeature(feature, inputs) {
   for (const mesh of inputs.sources) {
     const source = mesh.userData.part;
     const sourceId = source.id || mesh.userData.treeKey;
-    const world = mesh.userData.meshSolid ? partWorldGeometry(mesh) : null;
+    const copyShapeFromMesh = !!mesh.userData.meshSolid;
     for (let i = 0; i < inputs.count; i++) {
       for (let j = 0; j < inputs.count2; j++) {
         if (i === 0 && j === 0) continue;
         const offset = inputs.direction.clone().multiplyScalar(inputs.distance * i);
         if (inputs.direction2) offset.addScaledVector(inputs.direction2, inputs.distance2 * j);
         const part = patternPartRecord(source, offset, feature, index, sourceId, i, j);
-        const geometry = world ? translateGeometry(world, offset) : null;
-        results.push({ part, geometry });
+        const shape = copyShapeFromMesh ? translateShape(meshWorldShape(mesh), offset.x, offset.y, offset.z) : null;
+        results.push({ part, shape });
         index += 1;
       }
     }
-    if (world) world.dispose();
   }
   if (!results.length && !(inputs.featureSources && inputs.featureSources.length)) return { error: "The pattern made no copies.", results: [] };
   return { error: "", results };
 }
 
 function meshFromPatternSolid(part, geometry, index) {
+  return meshFromPatternShape(part, null, index, geometry);
+}
+
+function meshFromPatternShape(part, shape, index, geometry = null) {
   const color = objectColorFor(part, index);
   const material = new THREE.MeshStandardMaterial({
     color,
@@ -32961,7 +33230,7 @@ function meshFromPatternSolid(part, geometry, index) {
     polygonOffsetFactor: SOLID_DEPTH_OFFSET,
     polygonOffsetUnits: SOLID_DEPTH_OFFSET,
   });
-  const mesh = new THREE.Mesh(geometry, material);
+  const mesh = new THREE.Mesh(geometry || new THREE.BufferGeometry(), material);
   const identity = new THREE.Matrix4();
   mesh.matrixAutoUpdate = false;
   mesh.matrix.copy(identity);
@@ -32972,6 +33241,7 @@ function meshFromPatternSolid(part, geometry, index) {
   mesh.userData.meshSolid = true;
   mesh.userData.booleaned = true;
   if (part.featureId) mesh.userData.featureId = part.featureId;
+  if (shape) setMeshBrep(mesh, shape);
   mesh.updateMatrixWorld(true);
   attachPartEdges(mesh);
   return mesh;
@@ -32983,10 +33253,9 @@ function installLinearPatternResults(feature, results) {
   results.forEach((item, index) => {
     let mesh = null;
     try {
-      if (item.geometry) {
-        const geometry = adoptFinishedGeometry(item.geometry);
-        item.geometry = null;
-        mesh = meshFromPatternSolid(item.part, geometry, meshes.length + index);
+      if (item.shape) {
+        mesh = meshFromPatternShape(item.part, item.shape, meshes.length + index);
+        item.shape = null;
       } else {
         mesh = meshFromPart(item.part, meshes.length + index);
       }
@@ -32994,7 +33263,7 @@ function installLinearPatternResults(feature, results) {
       console.error(error);
     }
     if (!mesh) {
-      if (item.geometry) item.geometry.dispose();
+      if (item.shape) deleteShape(item.shape);
       return;
     }
     partsGroup.add(mesh);
@@ -33060,9 +33329,12 @@ function previewLinearPatternFeature(feature) {
   try {
     const evaluated = evaluateLinearPatternFeature(feature, inputs);
     if (evaluated.error) return evaluated;
-    paintExtrudePreview(evaluated.results.filter((item) => !item.geometry).map((item) => item.part));
+    paintExtrudePreview(evaluated.results.filter((item) => !item.shape).map((item) => item.part));
     for (const item of evaluated.results) {
-      if (item.geometry) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.part);
+      if (item.shape) {
+        worldPreviewFromShape(item.shape, item.part);
+        deleteShape(item.shape);
+      }
     }
     for (const source of inputs.featureSources || []) {
       for (const placement of patternPlacements(inputs)) {
@@ -33437,7 +33709,7 @@ async function commitLinearPattern() {
     return;
   }
   for (const item of evaluated.results) {
-    if (item.geometry) item.geometry.dispose();
+    if (item.shape) deleteShape(item.shape);
   }
   historyNote();
   let feature = linearPatternSession.featureId ? featureById(linearPatternSession.featureId) : null;
@@ -35340,6 +35612,7 @@ function transformPartRecord(source, matrix, feature, index, sourceId) {
     transformOf: sourceId,
     plane: transformedPlane(source.plane, matrix),
     loops: structuredClone(source.loops || []),
+    profileCurves: structuredClone(source.profileCurves || null),
   };
 }
 
@@ -35371,14 +35644,10 @@ function evaluateTransformCopies(feature, inputs) {
     const source = mesh.userData.part;
     const sourceId = source.id || mesh.userData.treeKey;
     const part = transformPartRecord(source, inputs.matrix, feature, index, sourceId);
-    let geometry = null;
-    if (mesh.userData.meshSolid) {
-      const world = partWorldGeometry(mesh);
-      geometry = world.clone();
-      geometry.applyMatrix4(inputs.matrix);
-      world.dispose();
-    }
-    results.push({ part, geometry });
+    const shape = mesh.userData.meshSolid
+      ? transformShape(meshWorldShape(mesh), matrixElements(inputs.matrix))
+      : null;
+    results.push({ part, shape });
   });
   if (!results.length) return { error: "The transform made no copies.", results: [] };
   return { error: "", results };
@@ -35389,16 +35658,16 @@ function applyTransformMove(feature, inputs) {
   const moved = [];
   for (const mesh of inputs.sources) {
     const part = mesh.userData.part;
-    const world = partWorldGeometry(mesh);
-    world.applyMatrix4(inputs.matrix);
+    const moved = transformShape(meshWorldShape(mesh), matrixElements(inputs.matrix));
     const imported = !mesh.userData.featureId;
     if (mesh.userData.meshSolid || imported) {
       if (!imported) part.plane = transformedPlane(part.plane, inputs.matrix);
-      adoptSolidGeometry(mesh, world);
+      adoptSolidShape(mesh, moved);
     } else {
-      world.dispose();
       part.plane = transformedPlane(part.plane, inputs.matrix);
       applyPartPlaneMatrix(mesh);
+      setMeshBrep(mesh, moved, { localPart: part });
+      attachPartEdges(mesh);
     }
     if (part.id) moved.push(part.id);
   }
@@ -35449,17 +35718,23 @@ function previewTransformFeature(feature) {
     if (feature.copy) {
       const evaluated = evaluateTransformCopies(feature, inputs);
       if (evaluated.error) return evaluated;
-      paintExtrudePreview(evaluated.results.filter((item) => !item.geometry).map((item) => item.part));
+      paintExtrudePreview(evaluated.results.filter((item) => !item.shape).map((item) => item.part));
       for (const item of evaluated.results) {
-        if (item.geometry) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.part);
+        if (item.shape) {
+          worldPreviewFromShape(item.shape, item.part);
+          deleteShape(item.shape);
+        }
       }
       return { error: "" };
     }
     const copies = evaluateTransformCopies({ ...feature, id: feature.id || "preview", name: feature.name || "Transform" }, inputs);
     if (copies.error) return copies;
-    paintExtrudePreview(copies.results.filter((item) => !item.geometry).map((item) => item.part));
+    paintExtrudePreview(copies.results.filter((item) => !item.shape).map((item) => item.part));
     for (const item of copies.results) {
-      if (item.geometry) paintWorldPreview(adoptFinishedGeometry(item.geometry), item.part);
+      if (item.shape) {
+        worldPreviewFromShape(item.shape, item.part);
+        deleteShape(item.shape);
+      }
     }
     hideBooleanPreviewTargets(inputs.sources);
     return { error: "" };
