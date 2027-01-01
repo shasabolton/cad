@@ -206,35 +206,72 @@ function reverseWire(wire) {
   return oc.TopoDS.Wire(wire.Reversed());
 }
 
+function faceArea(face) {
+  const props = new oc.GProp_GProps();
+  oc.BRepGProp.SurfaceProperties(face, props, false, false);
+  const area = Math.abs(props.Mass());
+  drop(props);
+  return area;
+}
+
+function makePlanarFace(wire) {
+  const maker = new oc.BRepBuilderAPI_MakeFace(wire, true);
+  if (!maker.IsDone()) {
+    drop(maker);
+    return null;
+  }
+  const face = maker.Face();
+  drop(maker);
+  return face;
+}
+
+function addHoleToFace(face, holeWire) {
+  const before = faceArea(face);
+  const candidates = [holeWire, reverseWire(holeWire)];
+  for (const candidate of candidates) {
+    const maker = new oc.BRepBuilderAPI_MakeFace(face);
+    maker.Add(candidate);
+    if (maker.IsDone()) {
+      const next = maker.Face();
+      const area = faceArea(next);
+      drop(maker);
+      if (area > 1e-8 && area < before - 1e-6) {
+        if (candidate !== holeWire) drop(candidate);
+        return next;
+      }
+      drop(next);
+    } else {
+      drop(maker);
+    }
+    if (candidate !== holeWire) drop(candidate);
+  }
+  return null;
+}
+
 function faceFromProfile(outerCurves, holeCurves, outerPoints, holePoints) {
   const outerEdges = outerCurves && outerCurves.length ? edgesFromCurves(outerCurves) : edgesFromPoints(outerPoints);
   const outerWire = wireFromEdges(outerEdges);
   for (const edge of outerEdges) drop(edge);
-  const faceMaker = new oc.BRepBuilderAPI_MakeFace(outerWire, true);
+  let face = makePlanarFace(outerWire);
   drop(outerWire);
-  if (!faceMaker.IsDone()) {
-    drop(faceMaker);
-    throw new Error("Could not make a face from the sketch.");
-  }
+  if (!face) throw new Error("Could not make a face from the sketch.");
   const holes = holeCurves && holeCurves.length ? holeCurves : (holePoints || []).map((points) => [{ type: "polyline", points }]);
   for (const hole of holes) {
     const holeEdges = Array.isArray(hole) && hole[0] && hole[0].type
       ? edgesFromCurves(hole)
       : edgesFromPoints(hole);
     if (holeEdges.length < 1) continue;
-    let holeWire = wireFromEdges(holeEdges);
+    const holeWire = wireFromEdges(holeEdges);
     for (const edge of holeEdges) drop(edge);
-    const reversed = reverseWire(holeWire);
+    const next = addHoleToFace(face, holeWire);
     drop(holeWire);
-    faceMaker.Add(reversed);
-    drop(reversed);
+    if (!next) {
+      drop(face);
+      throw new Error("Could not cut holes in the sketch face.");
+    }
+    drop(face);
+    face = next;
   }
-  if (!faceMaker.IsDone()) {
-    drop(faceMaker);
-    throw new Error("Could not cut holes in the sketch face.");
-  }
-  const face = faceMaker.Face();
-  drop(faceMaker);
   return face;
 }
 
