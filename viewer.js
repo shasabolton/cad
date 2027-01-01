@@ -602,6 +602,12 @@ let mirrorSession = null;
 let linearPatternSession = null;
 let sketchPatternSession = null;
 let featureRebuildLock = 0;
+let editorRollback = null;
+let topologyStale = true;
+let solidStageCache = [];
+let importedSolidPrint = "";
+let displayedSolidStage = Number.NaN;
+let dependentSolidPass = 0;
 let variableMeasureRefs = [];
 let measuredSyncDepth = 0;
 let measuredTreeFrame = 0;
@@ -1487,7 +1493,7 @@ function paintPlanes() {
     }
     if (plane.userData.constructionPlane) {
       const feature = featureById(plane.userData.planeFeatureId);
-      const show = mode === "3d" && planesGroup.visible && !(feature && (feature.hidden || itemIsRolled("feature", feature.id)));
+      const show = mode === "3d" && planesGroup.visible && !(feature && (feature.hidden || itemIsUnbuilt("feature", feature.id)));
       plane.visible = !!show;
       if (plane.userData.edge) plane.userData.edge.visible = !!show;
     }
@@ -1630,9 +1636,11 @@ function selectPlane(plane, { reveal = true } = {}) {
 }
 
 function selectSketch(sketch, { reveal = true, edit = false } = {}) {
+  const wasEditing = sketchEditing;
   if (!sketch) {
     selectedSketch = null;
     sketchEditing = false;
+    if (wasEditing) endEditorRollback();
     rememberExclusiveSelection();
     syncTreeSelection(selectionKey());
     syncNameplate();
@@ -1664,6 +1672,8 @@ function selectSketch(sketch, { reveal = true, edit = false } = {}) {
   syncNameplate();
   syncSketchChrome();
   syncImages();
+  if (edit) beginSketchEditorRollback(sketch);
+  else if (wasEditing) endEditorRollback();
   rebuildSketchLines();
   paintTopology();
   markDesignSketching();
@@ -1685,6 +1695,7 @@ function exitDesignSketchEdit() {
   sketchSession = null;
   syncSketchChrome();
   syncImages();
+  endEditorRollback();
   rebuildSketchLines();
   rebuildTree();
   paintTopology();
@@ -1721,6 +1732,7 @@ function restoreSketchSession() {
     if (selectedImage && !imageMeshes.some((mesh) => mesh.userData.id === selectedImage.userData.id)) {
       selectedImage = null;
     }
+    clearEditorRollback();
     rebuildFeatures();
     rebuildTree();
     applyConsumedSketchVisibility();
@@ -4990,13 +5002,13 @@ function sketchEditActive() {
 }
 
 function sketchUsedByFeature(sketchId) {
-  return features.some((feature) => feature.sketchId === sketchId && !itemIsRolled("feature", feature.id));
+  return features.some((feature) => feature.sketchId === sketchId && !itemIsUnbuilt("feature", feature.id));
 }
 
 function sketchIsVisible(sketch) {
   if (!sketch) return false;
   if (sketchEditing && selectedSketch && selectedSketch.id === sketch.id) return true;
-  if (itemIsRolled("sketch", sketch.id)) return false;
+  if (itemIsUnbuilt("sketch", sketch.id)) return false;
   return !sketch.hidden;
 }
 
@@ -5100,18 +5112,28 @@ function rebuildSketchLines() {
     addSketchPointCloud(sketch, status.points);
   }
   sketchLines.visible = mode === "3d";
-  if (!featureRebuildLock && features.length) {
-    const before = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
-    rebuildFeatures({ skipId: editingFeatureSkipId() });
-    const after = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
-    if (before !== after) rebuildTree();
-  }
   if (extrudeSession) syncExtrudePrompt();
   if (booleanSession) syncBooleanPrompt();
   if (mirrorSession) syncMirrorPrompt();
   if (linearPatternSession) syncLinearPatternPrompt();
   if (transformSession) syncTransformPrompt();
-  if (!editingFeatureSkipId()) syncMeasuredVariables();
+}
+
+function sketchDragActive() {
+  return !!(pointDrag || lineDrag || arcDrag || splineDrag);
+}
+
+function rebuildSketchGeometry() {
+  rebuildSketchLines();
+  if (sketchDragActive() || featureRebuildLock) return;
+  if (features.length) {
+    const before = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
+    rebuildFeatures();
+    const after = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
+    if (before !== after) rebuildTree();
+  } else if (!editingFeatureSkipId()) {
+    syncMeasuredVariables();
+  }
 }
 
 function paintPasteRelationsOption() {
@@ -5312,7 +5334,7 @@ function placeSketchPoint(event) {
   applySnapRelations(selectedSketch, point.id, hit.relations);
   pointSelection = [point.id];
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -5583,7 +5605,7 @@ function toggleConstruction() {
       if (makeConstruction) line.construction = true;
       else delete line.construction;
     }
-    rebuildSketchLines();
+    rebuildSketchGeometry();
     layoutDesignSketch();
     paintSplineTool();
     return true;
@@ -6049,7 +6071,7 @@ function trimLineToConstruction(target) {
   liveLineSelection();
   trimTarget = null;
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
   return true;
@@ -6113,7 +6135,7 @@ function trimArcToConstruction(target) {
   liveArcSelection();
   trimTarget = null;
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
   return true;
@@ -6296,7 +6318,7 @@ function placeLinePoint(event) {
   selectedSketch.lines.push(line);
   lineSelection = [line.id];
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -6435,7 +6457,7 @@ function commitRound(spec) {
   sketch.arcs.push(arc);
   arcSelection = [arc.id];
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -7179,7 +7201,7 @@ function placeRectanglePoint(event) {
   rectangleAnchor = null;
   rectangleCursor = [hit.point[0], hit.point[1]];
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -7463,7 +7485,7 @@ function placeTracedSpline(rawPoints, closed, event) {
   curves.push(joined);
   ensureSplineArms(selectedSketch, joined);
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -8409,7 +8431,7 @@ function commitEdgeStroke(preview, corner, event) {
   }
   edgePreview = null;
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -8610,7 +8632,7 @@ function finishSplineDraft() {
     }
   }
   endSplineHistory();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -9783,7 +9805,7 @@ function onSplinePointerUp(event) {
     }
     if (nodeClick) return;
     fitDatumPlanes();
-    rebuildSketchLines();
+    rebuildSketchGeometry();
     layoutDesignSketch();
   } finally {
     historyClose();
@@ -10060,7 +10082,7 @@ function toggleSplineTangentLock(curve, index, refresh = true) {
   if (arm.locked !== false) removeSplineArmLock(selectedSketch, arm);
   else lockSplineArm(selectedSketch, curve, index);
   if (!refresh) return;
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -10128,7 +10150,7 @@ function deleteSplineNodes(nodes) {
     return;
   }
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -10197,7 +10219,7 @@ function openSplineNodeMenu(event, el) {
           if (!item || splineEndsOnly(item) || !splineKnotAt(selectedSketch, item, node.index) || splineNodeLocked(item, node.index) === wantLocked) continue;
           toggleSplineTangentLock(item, node.index, false);
         }
-        rebuildSketchLines();
+        rebuildSketchGeometry();
         layoutDesignSketch();
       }, null, locked ? "✓" : ""),
       document.createElement("hr")
@@ -14530,7 +14552,7 @@ function variableFitProblem(id, value) {
 
 function refreshSketchDisplay() {
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   designSketchSignature = "*";
   syncDesignSketchModel();
   layoutDesignSketch();
@@ -15750,7 +15772,7 @@ function askSketchDistance(message, current, relation) {
 function refreshSketchAfterRelation() {
   rememberSketchTopologyRefs(selectedSketch);
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -17425,7 +17447,7 @@ function onPointPointerUp(event) {
     }
     if (pointClick) return;
     fitDatumPlanes();
-    rebuildSketchLines();
+    rebuildSketchGeometry();
     layoutDesignSketch();
   } finally {
     historyClose();
@@ -17460,7 +17482,7 @@ function deleteSketchPoints(ids) {
   lineSelection = lineSelection.filter((id) => liveLines.has(id));
   pointSelection = pointSelection.filter((id) => !drop.has(id));
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -17814,7 +17836,7 @@ function onLinePointerUp(event) {
     }
     if (lineClick) return;
     fitDatumPlanes();
-    rebuildSketchLines();
+    rebuildSketchGeometry();
     layoutDesignSketch();
   } finally {
     historyClose();
@@ -17908,7 +17930,7 @@ function deleteSketchLines(ids, withPoints) {
     if (pointIds.length) deleteSketchPoints(pointIds);
   }
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -18230,7 +18252,7 @@ function onArcPointerUp(event) {
     }
     if (arcClick) return;
     fitDatumPlanes();
-    rebuildSketchLines();
+    rebuildSketchGeometry();
     layoutDesignSketch();
   } finally {
     historyClose();
@@ -18268,7 +18290,7 @@ function deleteSketchArcs(ids, withPoints) {
     if (pointIds.length) deleteSketchPoints(pointIds);
   }
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
 }
@@ -19513,8 +19535,7 @@ function refreshSketchAfterPlaneChange() {
   splineFrames.clear();
   solveSketchDistances(selectedSketch);
   refreshSketchImages(selectedSketch);
-  rebuildSketchLines();
-  rebuildFeatures();
+  rebuildSketchGeometry();
   rebuildTree();
   syncImages();
   paintTopology();
@@ -19873,6 +19894,7 @@ function settleImagePose(mesh) {
   mesh.userData.frame = frameForSketchImage(sketch, image);
   writeImageMatrix(mesh);
   layoutHandles();
+  rebuildSketchGeometry();
 }
 
 function sketchImagePlacement(sketch, aspect) {
@@ -20003,7 +20025,7 @@ function deleteImage(mesh) {
   } else if (sketch && selectedSketch === sketch) {
     syncDesignSketchModel();
     layoutDesignSketch();
-    rebuildSketchLines();
+    rebuildSketchGeometry();
   }
 }
 
@@ -24333,6 +24355,9 @@ function clearSceneContent() {
   features.length = 0;
   clearFeaturePlanes();
   designOrder.length = 0;
+  clearEditorRollback();
+  clearSolidStageCache();
+  markTopologyStale();
   topology.ready = false;
   topology.vertices.clear();
   topology.edges.clear();
@@ -25995,7 +26020,7 @@ function rebuildConstructionPlanes() {
   splineFrames.clear();
   for (const feature of orderedFeatures()) {
     if (!isPlaneFeature(feature)) continue;
-    if (itemIsRolled("feature", feature.id)) continue;
+    if (itemIsUnbuilt("feature", feature.id)) continue;
     if (planeSession && planeSession.featureId === feature.id) continue;
     const frame = resolvePlaneFeature(feature);
     if (!frame) continue;
@@ -26539,6 +26564,15 @@ function pickFeaturePlane(event) {
   return featurePlaneFromHit(hit);
 }
 
+function markTopologyStale() {
+  topologyStale = true;
+}
+
+function ensureTopology() {
+  if (!topologyStale && topology.ready) return;
+  rebuildTopology();
+}
+
 function rebuildTopology() {
   rebuildFeaturePlanes();
   topology.vertices.clear();
@@ -26557,6 +26591,7 @@ function rebuildTopology() {
     emitPartTopology(part, sketch);
   }
   topology.ready = true;
+  topologyStale = false;
   remapTopologyReferences();
   if (selectedTopology && !topologyItem(selectedTopology)) selectedTopology = null;
   if (hoverTopology && !topologyItem(hoverTopology)) hoverTopology = null;
@@ -27376,8 +27411,9 @@ function sketchPointStamp(sketch) {
 }
 
 function resolveDependentSketches() {
-  if (topologyFollowLock) return;
+  if (topologyFollowLock) return false;
   topologyFollowLock += 1;
+  let anyMoved = false;
   try {
     for (let pass = 0; pass < 3; pass++) {
       let moved = false;
@@ -27388,6 +27424,7 @@ function resolveDependentSketches() {
         if (sketchPointStamp(sketch) !== before) moved = true;
       }
       if (!moved) break;
+      anyMoved = true;
       rebuildSketchLines();
       rebuildTopology();
       if (selectedSketch) {
@@ -27398,6 +27435,7 @@ function resolveDependentSketches() {
   } finally {
     topologyFollowLock -= 1;
   }
+  return anyMoved;
 }
 
 function topologySummary() {
@@ -27437,7 +27475,7 @@ function solidOperation(feature) {
 }
 
 function booleanReplayNeeded() {
-  if (features.some((feature) => !itemIsRolled("feature", feature.id) && (isBooleanFeature(feature) || isMirrorFeature(feature) || isLinearPatternFeature(feature) || isTransformFeature(feature) || solidOperation(feature) !== "new"))) return true;
+  if (features.some((feature) => !itemIsUnbuilt("feature", feature.id) && (isBooleanFeature(feature) || isMirrorFeature(feature) || isLinearPatternFeature(feature) || isTransformFeature(feature) || solidOperation(feature) !== "new"))) return true;
   return meshes.some((mesh) => mesh.userData.booleaned || mesh.userData.meshSolid);
 }
 
@@ -28998,10 +29036,25 @@ function rollbackRecord() {
 }
 
 function rollbackIndex() {
-  const record = rollbackRecord();
+  return rollbackIndexOf(rollbackRecord());
+}
+
+function rollbackIndexOf(record) {
   if (!record) return designOrder.length - 1;
   if (record.kind === "start") return -1;
   return designOrder.findIndex((item) => item.kind === record.kind && item.id === record.id);
+}
+
+function effectiveRollbackRecord() {
+  const user = rollbackRecord();
+  const edit = editorRollback;
+  if (!user) return edit;
+  if (!edit) return user;
+  return rollbackIndexOf(edit) < rollbackIndexOf(user) ? edit : user;
+}
+
+function effectiveRollbackIndex() {
+  return rollbackIndexOf(effectiveRollbackRecord());
 }
 
 function itemIsRolled(kind, id) {
@@ -29010,6 +29063,52 @@ function itemIsRolled(kind, id) {
   const index = designOrder.findIndex((item) => item.kind === kind && item.id === id);
   if (index < 0) return false;
   return index > rollbackIndex();
+}
+
+function itemIsUnbuilt(kind, id) {
+  if (!effectiveRollbackRecord()) return false;
+  if (kind !== "sketch" && kind !== "feature") return false;
+  const index = designOrder.findIndex((item) => item.kind === kind && item.id === id);
+  if (index < 0) return false;
+  return index > effectiveRollbackIndex();
+}
+
+function designItemBefore(kind, id) {
+  const index = designOrder.findIndex((item) => item.kind === kind && item.id === id);
+  if (index <= 0) return { kind: "start", id: "" };
+  const previous = designOrder[index - 1];
+  return { kind: previous.kind, id: previous.id };
+}
+
+function setEditorRollback(record) {
+  editorRollback = record
+    ? (record.kind === "start" ? { kind: "start", id: "" } : { kind: record.kind, id: record.id })
+    : null;
+}
+
+function beginFeatureEditorRollback(feature) {
+  if (!feature) return;
+  setEditorRollback(designItemBefore("feature", feature.id));
+  rebuildFeatures();
+  rebuildTree();
+}
+
+function beginSketchEditorRollback(sketch) {
+  if (!sketch) return;
+  setEditorRollback({ kind: "sketch", id: sketch.id });
+  rebuildFeatures();
+  rebuildTree();
+}
+
+function endEditorRollback() {
+  if (!editorRollback) return;
+  editorRollback = null;
+  if (features.length) rebuildFeatures();
+  rebuildTree();
+}
+
+function clearEditorRollback() {
+  editorRollback = null;
 }
 
 function normalizeRollback() {
@@ -29072,7 +29171,7 @@ function rollTreeTo(kind, key, axis) {
 function refreshRolledSketches() {
   for (const sketch of sketches) {
     const consumed = sketchUsedByFeature(sketch.id);
-    const consumedByRolled = features.some((feature) => feature.sketchId === sketch.id && itemIsRolled("feature", feature.id));
+    const consumedByRolled = features.some((feature) => feature.sketchId === sketch.id && itemIsUnbuilt("feature", feature.id));
     if (!consumed && consumedByRolled) sketch.hidden = false;
   }
 }
@@ -29845,7 +29944,7 @@ function dropFeatureGeometry(feature) {
 }
 
 function rebuildFeature(feature) {
-  if (itemIsRolled("feature", feature.id)) {
+  if (itemIsUnbuilt("feature", feature.id)) {
     dropFeatureGeometry(feature);
     if (isPlaneFeature(feature)) {
       rebuildConstructionPlanes();
@@ -29877,7 +29976,7 @@ function rebuildFeature(feature) {
   if (isMateConnectorFeature(feature)) {
     return;
   }
-  rebuildTopology();
+  ensureTopology();
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   const profiles = sketchExtrudeProfiles(sketch);
   const resolved = resolveExtrudeDepth(feature, sketch, profiles);
@@ -29894,9 +29993,11 @@ function rebuildFeature(feature) {
   const parts = toolPartsFromFeature(feature, sketch, profiles, resolved.depth);
   if (solidOperation(feature) === "new") {
     installFeatureParts(feature, parts);
+    markTopologyStale();
     return;
   }
   applyBooleanOperation(feature, parts);
+  markTopologyStale();
 }
 
 function orderedFeatures() {
@@ -29917,65 +30018,263 @@ function orderedFeatures() {
   return ordered;
 }
 
-function rebuildBooleanFeatures({ skipId = "" } = {}) {
+function importedPartsFingerprint() {
+  const parts = (partsDocument.parts || []).filter((part) => part && !part.featureId);
+  return JSON.stringify(parts);
+}
+
+function sketchSolidFingerprint(sketch) {
+  if (!sketch) return "";
+  const packed = packSketch(sketch);
+  delete packed.name;
+  delete packed.hidden;
+  if (packed.images) {
+    packed.images = packed.images.map((image) => ({
+      id: image.id,
+      center: image.center,
+      angle: image.angle,
+      width: image.width,
+    }));
+  }
+  return JSON.stringify(packed);
+}
+
+function featureSolidFingerprint(feature) {
+  if (!feature) return "";
+  const packed = packFeature(feature);
+  delete packed.name;
+  delete packed.partIds;
+  delete packed.error;
+  return JSON.stringify(packed);
+}
+
+function featureSkipsWhenHidden(feature) {
+  return !!(feature && feature.hidden && (
+    isBooleanFeature(feature)
+    || (isTransformFeature(feature) && !feature.copy)
+    || (isMirrorFeature(feature) && feature.unite)
+    || solidOperation(feature) !== "new"
+  ));
+}
+
+function disposeSolidSnapshot(snapshot) {
+  if (!snapshot) return;
+  for (const record of snapshot.meshes || []) {
+    if (record.geometry) record.geometry.dispose();
+  }
+}
+
+function clearSolidStageCache() {
+  for (const stage of solidStageCache) disposeSolidSnapshot(stage && stage.snapshot);
+  solidStageCache = [];
+  importedSolidPrint = "";
+  displayedSolidStage = Number.NaN;
+}
+
+function captureSolidSnapshot() {
+  return {
+    parts: structuredClone(partsDocument.parts || []),
+    features: features.map((feature) => ({
+      id: feature.id,
+      error: feature.error || "",
+      partIds: (feature.partIds || []).slice(),
+      depthUsed: feature.depthUsed,
+    })),
+    meshes: meshes.map((mesh) => ({
+      treeKey: mesh.userData.treeKey,
+      featureId: mesh.userData.featureId || "",
+      part: structuredClone(mesh.userData.part),
+      geometry: mesh.geometry.clone(),
+      matrix: mesh.matrix.clone(),
+      assemblyMatrix: (mesh.userData.assemblyMatrix || mesh.matrix).clone(),
+      meshSolid: !!mesh.userData.meshSolid,
+      booleaned: !!mesh.userData.booleaned,
+      visible: mesh.visible,
+      baseColor: mesh.userData.baseColor ? mesh.userData.baseColor.clone() : null,
+    })),
+  };
+}
+
+function meshFromSolidSnapshot(record, index) {
+  if (!record || !record.geometry || !record.part) return null;
+  const color = record.baseColor ? record.baseColor.clone() : objectColorFor(record.part, index);
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.78,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: SOLID_DEPTH_OFFSET,
+    polygonOffsetUnits: SOLID_DEPTH_OFFSET,
+  });
+  const mesh = new THREE.Mesh(record.geometry.clone(), material);
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.copy(record.matrix);
+  mesh.userData.part = record.part;
+  mesh.userData.baseColor = color;
+  mesh.userData.assemblyMatrix = record.assemblyMatrix.clone();
+  mesh.userData.treeKey = record.treeKey;
+  if (record.featureId) mesh.userData.featureId = record.featureId;
+  if (record.meshSolid) mesh.userData.meshSolid = true;
+  if (record.booleaned) mesh.userData.booleaned = true;
+  mesh.visible = record.visible !== false;
+  attachPartEdges(mesh);
+  return mesh;
+}
+
+function restoreSolidSnapshot(snapshot) {
+  for (const mesh of [...meshes]) disposePartMesh(mesh);
+  partsDocument.parts = structuredClone(snapshot && snapshot.parts ? snapshot.parts : []);
+  const records = snapshot && snapshot.meshes ? snapshot.meshes : [];
+  records.forEach((record, index) => {
+    const livePart = (partsDocument.parts || []).find((part) => part && String(part.id) === String(record.part && record.part.id)) || record.part;
+    const mesh = meshFromSolidSnapshot({ ...record, part: livePart }, index);
+    if (!mesh) return;
+    partsGroup.add(mesh);
+    meshes.push(mesh);
+  });
+  for (const state of (snapshot && snapshot.features) || []) {
+    const feature = featureById(state.id);
+    if (!feature) continue;
+    feature.error = state.error || "";
+    feature.partIds = (state.partIds || []).slice();
+    if (state.depthUsed != null) feature.depthUsed = state.depthUsed;
+  }
+  markTopologyStale();
+}
+
+function resetSolidsToImported() {
   restoreImportedSolids();
   clearFeatureSolids();
-  for (const feature of orderedFeatures()) {
-    if (skipId && feature.id === skipId) continue;
-    if (isPlaneFeature(feature) || isMateConnectorFeature(feature)) {
-      rebuildFeature(feature);
-      continue;
-    }
-    if (itemIsRolled("feature", feature.id)) {
-      dropFeatureGeometry(feature);
-      continue;
-    }
-    if (feature.hidden && (isBooleanFeature(feature) || (isTransformFeature(feature) && !feature.copy) || (isMirrorFeature(feature) && feature.unite) || solidOperation(feature) !== "new")) continue;
-    rebuildFeature(feature);
+  markTopologyStale();
+}
+
+function stageFingerprint(featureIndex, ordered) {
+  const feature = ordered[featureIndex];
+  if (!feature) return "";
+  const orderIndex = designOrder.findIndex((item) => item.kind === "feature" && item.id === feature.id);
+  const prefix = orderIndex >= 0 ? designOrder.slice(0, orderIndex + 1) : designOrder.concat([{ kind: "feature", id: feature.id }]);
+  const sketchPrints = [];
+  for (const item of prefix) {
+    if (item.kind !== "sketch") continue;
+    const sketch = sketches.find((entry) => entry.id === item.id);
+    sketchPrints.push(sketchSolidFingerprint(sketch));
   }
+  const featurePrints = [];
+  for (let i = 0; i <= featureIndex; i++) featurePrints.push(featureSolidFingerprint(ordered[i]));
+  return JSON.stringify({
+    imported: importedSolidPrint,
+    order: prefix,
+    sketches: sketchPrints,
+    features: featurePrints,
+  });
+}
+
+function lastBuiltFeatureIndex(ordered) {
+  const limit = effectiveRollbackIndex();
+  let last = -1;
+  for (let i = 0; i < ordered.length; i++) {
+    const feature = ordered[i];
+    const orderIndex = designOrder.findIndex((item) => item.kind === "feature" && item.id === feature.id);
+    if (orderIndex < 0 && effectiveRollbackRecord()) break;
+    if (orderIndex >= 0 && orderIndex > limit) break;
+    if (itemIsUnbuilt("feature", feature.id)) break;
+    last = i;
+  }
+  return last;
+}
+
+function applyCachedFeatureState(featureIndex, ordered) {
+  if (featureIndex < 0) {
+    for (const feature of features) {
+      feature.partIds = [];
+      if (!isPlaneFeature(feature) && !isMateConnectorFeature(feature)) feature.error = feature.error || "";
+    }
+    return;
+  }
+  const stage = solidStageCache[featureIndex];
+  if (!stage) return;
+  restoreSolidSnapshot(stage.snapshot);
+}
+
+function rebuildFeatureStage(feature) {
+  if (!feature) return;
+  if (isPlaneFeature(feature) || isMateConnectorFeature(feature)) {
+    rebuildFeature(feature);
+    return;
+  }
+  if (featureSkipsWhenHidden(feature)) return;
+  rebuildFeature(feature);
+  markTopologyStale();
+}
+
+function updateSolidStageCache(untilIndex) {
+  const ordered = orderedFeatures();
+  const importedPrint = importedPartsFingerprint();
+  if (importedPrint !== importedSolidPrint) {
+    clearSolidStageCache();
+    importedSolidPrint = importedPrint;
+  }
+  if (untilIndex < 0) {
+    if (displayedSolidStage !== -1) resetSolidsToImported();
+    displayedSolidStage = -1;
+    return;
+  }
+  let dirty = 0;
+  while (dirty <= untilIndex) {
+    const stage = solidStageCache[dirty];
+    const print = stageFingerprint(dirty, ordered);
+    if (stage && stage.fingerprint === print && stage.snapshot) {
+      dirty += 1;
+      continue;
+    }
+    break;
+  }
+  if (dirty > untilIndex) {
+    if (displayedSolidStage !== untilIndex) applyCachedFeatureState(untilIndex, ordered);
+    displayedSolidStage = untilIndex;
+    return;
+  }
+  if (dirty === 0) resetSolidsToImported();
+  else applyCachedFeatureState(dirty - 1, ordered);
+  for (let i = dirty; i <= untilIndex; i++) {
+    rebuildFeatureStage(ordered[i]);
+    if (solidStageCache[i]) disposeSolidSnapshot(solidStageCache[i].snapshot);
+    solidStageCache[i] = {
+      fingerprint: stageFingerprint(i, ordered),
+      snapshot: captureSolidSnapshot(),
+    };
+  }
+  displayedSolidStage = untilIndex;
+  if (solidStageCache.length > untilIndex + 1) {
+    for (let i = untilIndex + 1; i < solidStageCache.length; i++) {
+      const print = stageFingerprint(i, ordered);
+      if (!solidStageCache[i] || solidStageCache[i].fingerprint !== print) {
+        for (let j = i; j < solidStageCache.length; j++) {
+          if (solidStageCache[j]) disposeSolidSnapshot(solidStageCache[j].snapshot);
+        }
+        solidStageCache.length = i;
+        break;
+      }
+    }
+  }
+}
+
+function rebuildBooleanFeatures({ skipId = "" } = {}) {
+  rebuildFeatures({ skipId });
 }
 
 function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
   if (featureRebuildLock) return;
   featureRebuildLock += 1;
+  let sketchesMoved = false;
   try {
     restoreBooleanPreviewVisibility();
     ensureDesignOrder();
-    if (booleanReplayNeeded()) {
-      rebuildBooleanFeatures({ skipId });
-    } else {
-      if (skipId) removeFeatureMeshes(skipId);
-      let started = !fromId;
-      const keep = new Set();
-      for (const item of designOrder) {
-        if (item.kind === "feature" && item.id === fromId) started = true;
-        if (item.kind === "sketch" && item.id === fromId) {
-          started = true;
-          continue;
-        }
-        if (!started || item.kind !== "feature") continue;
-        const feature = featureById(item.id);
-        if (!feature) continue;
-        if (skipId && feature.id === skipId) continue;
-        if (itemIsRolled("feature", feature.id)) {
-          dropFeatureGeometry(feature);
-          continue;
-        }
-        rebuildFeature(feature);
-        keep.add(feature.id);
-      }
-      if (!fromId) {
-        for (const feature of features) {
-          if (keep.has(feature.id)) continue;
-          if (skipId && feature.id === skipId) continue;
-          if (itemIsRolled("feature", feature.id)) {
-            dropFeatureGeometry(feature);
-            continue;
-          }
-          rebuildFeature(feature);
-        }
-      }
-    }
+    if (skipId && !editorRollback) setEditorRollback(designItemBefore("feature", skipId));
+    const ordered = orderedFeatures();
+    const untilIndex = lastBuiltFeatureIndex(ordered);
+    updateSolidStageCache(untilIndex);
     for (const mesh of [...meshes]) {
       if (mesh.userData.featureId && !features.some((feature) => feature.id === mesh.userData.featureId)) {
         disposePartMesh(mesh);
@@ -29992,14 +30291,21 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
     fitDatumPlanes();
     if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
     restoreUserHiddenParts();
-    rebuildTopology();
+    rebuildConstructionPlanes();
+    refreshSketchPlaneFrames();
+    ensureTopology();
     rebuildMateConnectors();
-    resolveDependentSketches();
+    sketchesMoved = resolveDependentSketches();
     paintObjectSelection();
   } finally {
     featureRebuildLock -= 1;
   }
-  if (!skipId) syncMeasuredVariables();
+  if (!skipId && !editingFeatureSkipId()) syncMeasuredVariables();
+  if (sketchesMoved && dependentSolidPass < 2) {
+    dependentSolidPass += 1;
+    rebuildFeatures();
+    dependentSolidPass -= 1;
+  }
 }
 
 function packFeature(feature) {
@@ -30605,6 +30911,7 @@ function restoreEditedFeatureVisibility() {
 function cancelExtrude() {
   restoreEditedFeatureVisibility();
   hideExtrudePrompt();
+  clearEditorRollback();
   if (features.length) rebuildFeatures();
   rebuildTree();
 }
@@ -30683,7 +30990,7 @@ function beginExtrudeEdit(feature) {
   extrudeReverseInput.checked = !!feature.reverse;
   extrudePrompt.hidden = false;
   if (extrudeButton) extrudeButton.setAttribute("aria-pressed", "true");
-  rebuildFeatures({ skipId: feature.id });
+  beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncExtrudePrompt();
 }
@@ -30769,6 +31076,7 @@ async function commitExtrude() {
   hideExtrudePrompt();
   sketch.hidden = true;
   if (selectedSketch === sketch) sketchEditing = false;
+  clearEditorRollback();
   rebuildFeatures({ fromId: feature.id });
   rebuildTree();
   selectFeature(feature);
@@ -31097,6 +31405,8 @@ function hidePlanePrompt() {
 function cancelPlane() {
   if (!planeSession && (!planePrompt || planePrompt.hidden)) return;
   hidePlanePrompt();
+  clearEditorRollback();
+  if (features.length) rebuildFeatures();
 }
 
 function fillPlanePrompt(feature) {
@@ -31169,6 +31479,7 @@ function beginPlaneEdit(feature) {
   fillPlanePrompt(feature);
   if (planePrompt) planePrompt.hidden = false;
   if (planeButton) planeButton.setAttribute("aria-pressed", "true");
+  beginFeatureEditorRollback(feature);
   rebuildConstructionPlanes();
   selectFeature(feature);
   syncPlanePrompt();
@@ -31228,6 +31539,7 @@ async function commitPlane() {
   feature.angleExpression = draft.angleExpression || "";
   feature.reverse = !!draft.reverse;
   hidePlanePrompt();
+  clearEditorRollback();
   rebuildFeatures({ fromId: feature.id });
   rebuildTree();
   selectFeature(feature);
@@ -32051,6 +32363,7 @@ function hideBooleanPrompt() {
 function cancelBoolean() {
   if (!booleanSession && (!booleanPrompt || booleanPrompt.hidden)) return;
   hideBooleanPrompt();
+  clearEditorRollback();
   if (features.length) rebuildFeatures();
   rebuildTree();
   paintObjectSelection();
@@ -32141,7 +32454,7 @@ function beginBooleanEdit(feature) {
   if (booleanKeepToolsInput) booleanKeepToolsInput.checked = feature.keepTools !== false;
   if (booleanPrompt) booleanPrompt.hidden = false;
   if (booleanButton) booleanButton.setAttribute("aria-pressed", "true");
-  rebuildFeatures({ skipId: feature.id });
+  beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncBooleanPrompt();
 }
@@ -32176,6 +32489,7 @@ function commitBoolean() {
   feature.targetModes = packedSourceModes(feature.targetIds, draft.targetModes);
   feature.keepTools = draft.keepTools;
   hideBooleanPrompt();
+  clearEditorRollback();
   rebuildFeatures();
   rebuildTree();
   selectFeature(feature);
@@ -32344,6 +32658,7 @@ function hideMirrorPrompt() {
 function cancelMirror() {
   if (!mirrorSession && (!mirrorPrompt || mirrorPrompt.hidden)) return;
   hideMirrorPrompt();
+  clearEditorRollback();
   if (features.length) rebuildFeatures();
   rebuildTree();
   paintObjectSelection();
@@ -32404,7 +32719,7 @@ function beginMirrorEdit(feature) {
   if (mirrorUniteInput) mirrorUniteInput.checked = !!feature.unite;
   if (mirrorPrompt) mirrorPrompt.hidden = false;
   if (mirrorButton) mirrorButton.setAttribute("aria-pressed", "true");
-  rebuildFeatures({ skipId: feature.id });
+  beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncMirrorPrompt();
 }
@@ -32437,6 +32752,7 @@ function commitMirror() {
   feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
   feature.unite = draft.unite;
   hideMirrorPrompt();
+  clearEditorRollback();
   rebuildFeatures();
   rebuildTree();
   selectFeature(feature);
@@ -32696,7 +33012,7 @@ function installLinearPatternResults(feature, results) {
 
 function applyLinearPatternFeature(feature) {
   feature.error = "";
-  rebuildTopology();
+  ensureTopology();
   const inputs = linearPatternFeatureInputs(feature);
   if (inputs.error) {
     feature.error = inputs.error;
@@ -32990,6 +33306,7 @@ function hideLinearPatternPrompt() {
 function cancelLinearPattern() {
   if (!linearPatternSession && (!linearPatternPrompt || linearPatternPrompt.hidden)) return;
   hideLinearPatternPrompt();
+  clearEditorRollback();
   if (features.length) rebuildFeatures();
   rebuildTree();
   paintObjectSelection();
@@ -33090,7 +33407,7 @@ function beginLinearPatternEdit(feature) {
   fillLinearPatternPrompt(feature);
   if (linearPatternPrompt) linearPatternPrompt.hidden = false;
   if (linearPatternButton) linearPatternButton.setAttribute("aria-pressed", "true");
-  rebuildFeatures({ skipId: feature.id });
+  beginFeatureEditorRollback(feature);
   rebuildTree();
   selectFeature(feature);
   syncLinearPatternPrompt();
@@ -33157,6 +33474,7 @@ async function commitLinearPattern() {
   feature.count2Expression = draft.count2Expression || "";
   feature.reverse2 = draft.reverse2;
   hideLinearPatternPrompt();
+  clearEditorRollback();
   rebuildFeatures();
   rebuildTree();
   selectFeature(feature);
@@ -33713,7 +34031,7 @@ function applySketchLinearPattern() {
   solveSketchDistances(sketch, null, hold);
   hideSketchPatternPrompt();
   fitDatumPlanes();
-  rebuildSketchLines();
+  rebuildSketchGeometry();
   syncDesignSketchModel();
   layoutDesignSketch();
   paintSplineTool();
@@ -34480,7 +34798,7 @@ function rebuildMateConnectors() {
   mateConnectorsGroup.visible = mode === "3d";
   for (const feature of orderedFeatures()) {
     if (!isMateConnectorFeature(feature)) continue;
-    if (itemIsRolled("feature", feature.id)) continue;
+    if (itemIsUnbuilt("feature", feature.id)) continue;
     if (feature.hidden) continue;
     if (mateConnectorSession && mateConnectorSession.featureId === feature.id) continue;
     const frame = resolveMateConnectorFeature(feature);
@@ -34645,6 +34963,8 @@ function hideMateConnectorPrompt() {
 function cancelMateConnector() {
   if (!mateConnectorSession && (!mateConnectorPrompt || mateConnectorPrompt.hidden)) return;
   hideMateConnectorPrompt();
+  clearEditorRollback();
+  if (features.length) rebuildFeatures();
 }
 
 function fillMateConnectorPrompt(feature) {
@@ -34727,6 +35047,7 @@ function beginMateConnectorEdit(feature) {
   fillMateConnectorPrompt(feature);
   if (mateConnectorPrompt) mateConnectorPrompt.hidden = false;
   if (mateConnectorButton) mateConnectorButton.setAttribute("aria-pressed", "true");
+  beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncMateConnectorPrompt();
 }
@@ -34760,6 +35081,7 @@ function commitMateConnector() {
   feature.flipZ = !!draft.flipZ;
   feature.rotate = draft.rotate || 0;
   hideMateConnectorPrompt();
+  clearEditorRollback();
   rebuildFeatures({ fromId: feature.id });
   rebuildTree();
   selectFeature(feature);
@@ -34962,7 +35284,7 @@ function transformConnectorLabel(ref, fallback) {
 function resolveTransformConnector(ref) {
   if (!ref || ref.kind !== "mateConnector" || !ref.featureId) return null;
   const feature = featureById(ref.featureId);
-  if (!isMateConnectorFeature(feature) || itemIsRolled("feature", feature.id)) return null;
+  if (!isMateConnectorFeature(feature) || itemIsUnbuilt("feature", feature.id)) return null;
   return resolveMateConnectorFeature(feature);
 }
 
@@ -35085,7 +35407,7 @@ function applyTransformMove(feature, inputs) {
 
 function applyTransformFeature(feature) {
   feature.error = "";
-  rebuildTopology();
+  ensureTopology();
   const inputs = transformFeatureInputs(feature);
   if (inputs.error) {
     feature.error = inputs.error;
@@ -35245,6 +35567,7 @@ function hideTransformPrompt() {
 function cancelTransform() {
   if (!transformSession && (!transformPrompt || transformPrompt.hidden)) return;
   hideTransformPrompt();
+  clearEditorRollback();
   if (features.length) rebuildFeatures();
   rebuildTree();
   paintObjectSelection();
@@ -35324,7 +35647,7 @@ function beginTransformEdit(feature) {
   fillTransformPrompt(feature);
   if (transformPrompt) transformPrompt.hidden = false;
   if (transformButton) transformButton.setAttribute("aria-pressed", "true");
-  rebuildFeatures({ skipId: feature.id });
+  beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncTransformPrompt();
 }
@@ -35361,6 +35684,7 @@ function commitTransform() {
   feature.flipZ = !!draft.flipZ;
   feature.rotate = draft.rotate || 0;
   hideTransformPrompt();
+  clearEditorRollback();
   rebuildFeatures();
   rebuildTree();
   selectFeature(feature);
