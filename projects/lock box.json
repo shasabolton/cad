@@ -3157,7 +3157,7 @@
           "d": "125bcf2a-7380-4c30-a0d4-4134761c7938"
         }
       ],
-      "hidden": false
+      "hidden": true
     }
   ],
   "features": [
@@ -3841,11 +3841,16 @@
       "startReverse": false,
       "offset": 0,
       "offsetReverse": false,
-      "operation": "new",
+      "operation": "remove",
+      "mergeAll": false,
+      "mergeScope": [
+        "d8ec8492-b773-4f5e-8267-22737866d754"
+      ],
+      "mergeModes": {},
       "depth": 3.2,
       "depthVariable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5",
       "partIds": [
-        "c58ff620-986d-4c72-82fd-5e10cd4d0567"
+        "d8ec8492-b773-4f5e-8267-22737866d754"
       ]
     },
     {
@@ -3853,9 +3858,11 @@
       "name": "Linear pattern 3",
       "type": "linearPattern",
       "sourceIds": [
-        "c58ff620-986d-4c72-82fd-5e10cd4d0567"
+        "6618125d-ef8d-4324-b10e-d555dd3d70f3"
       ],
-      "sourceModes": {},
+      "sourceModes": {
+        "6618125d-ef8d-4324-b10e-d555dd3d70f3": "feature"
+      },
       "distance": 32.53333282470268,
       "count": 3,
       "reverse": true,
@@ -3866,31 +3873,7 @@
         "lineId": "5ccf8440-a0a6-4551-9311-01f15c550f27",
         "label": "Sketch 10 line"
       },
-      "distanceVariable": "c046e274-476d-4a2f-998d-899d8f7adfbb",
-      "partIds": [
-        "237bf379-16d2-4ad1-b653-d1cd849b3235-c58ff620-986d-4c72-82fd-5e10cd4d0567-1-0",
-        "237bf379-16d2-4ad1-b653-d1cd849b3235-c58ff620-986d-4c72-82fd-5e10cd4d0567-2-0"
-      ]
-    },
-    {
-      "id": "4ac2557c-ddc1-4c0e-a503-5ab4fee3d94a",
-      "name": "Boolean 5",
-      "type": "boolean",
-      "operation": "subtract",
-      "toolIds": [
-        "237bf379-16d2-4ad1-b653-d1cd849b3235"
-      ],
-      "targetIds": [
-        "d8ec8492-b773-4f5e-8267-22737866d754"
-      ],
-      "toolModes": {
-        "237bf379-16d2-4ad1-b653-d1cd849b3235": "bodies"
-      },
-      "targetModes": {},
-      "keepTools": false,
-      "partIds": [
-        "d8ec8492-b773-4f5e-8267-22737866d754"
-      ]
+      "distanceVariable": "c046e274-476d-4a2f-998d-899d8f7adfbb"
     }
   ],
   "order": [
@@ -4037,10 +4020,6 @@
     {
       "kind": "feature",
       "id": "237bf379-16d2-4ad1-b653-d1cd849b3235"
-    },
-    {
-      "kind": "feature",
-      "id": "4ac2557c-ddc1-4c0e-a503-5ab4fee3d94a"
     }
   ],
   "objects": [],
@@ -4085,19 +4064,19 @@
     "mode": "3d",
     "3d": {
       "position": [
-        88.94086847073493,
-        -332.7489383515342,
-        358.6941004717982
+        -12.542324867681703,
+        -222.26342822103055,
+        241.94878125603856
       ],
       "target": [
-        -17.40339239435347,
-        -11.831631841294694,
-        59.18410439554408
+        -18.003719782476537,
+        -15.076774830042812,
+        41.84544006085902
       ],
       "up": [
-        -0.06183046005546643,
-        0.6699697893131412,
-        0.7398090805180987
+        -0.0841697879783333,
+        0.691090187341138,
+        0.7178508199845377
       ],
       "near": 0.4038873605350879,
       "far": 19912.12695821318,
