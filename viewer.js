@@ -70,6 +70,8 @@ const sketchPasteRelationsLabel = document.getElementById("sketch-paste-relation
 const sketchPasteRelations = document.getElementById("sketch-paste-relations");
 const sketchSaveButton = document.getElementById("sketch-save");
 const sketchCancelButton = document.getElementById("sketch-cancel");
+const busyOverlay = document.getElementById("busy-overlay");
+const busyLabel = document.getElementById("busy-label");
 const pointButton = document.getElementById("point-tool");
 const lineButton = document.getElementById("line-tool");
 const constructionButton = document.getElementById("construction-tool");
@@ -632,6 +634,12 @@ const measuredErrors = new Map();
 let pointTool = false;
 let constraintMode = null;
 let relationSelection = null;
+let relationDrag = null;
+let suppressRelationClickId = null;
+const relationLabelOffsets = new Map();
+const relationLabelLayout = new Map();
+const relationLabelSizeCache = new Map();
+let busyWork = false;
 let constraintBusy = false;
 const CONSTRAINT_MODES = [
   { id: "coincident", label: "Coincident", key: "I", hint: "Select two points, a point and the origin, or a point and a line, circle, arc or spline." },
@@ -2281,11 +2289,103 @@ function restoreSketchSession() {
   paintTopology();
 }
 
+function sketchSessionUnchanged() {
+  if (!sketchSession || !selectedSketch || sketchSession.id !== selectedSketch.id) return false;
+  if (historyState.past.length !== sketchSession.past.length) return false;
+  return JSON.stringify(packSketch(selectedSketch)) === JSON.stringify(sketchSession.packed);
+}
+
+function sketchExitWillRebuildSolids() {
+  if (!features.length) return false;
+  const savedRollback = editorRollback;
+  editorRollback = null;
+  try {
+    ensureDesignOrder();
+    const ordered = orderedFeatures();
+    const untilIndex = lastBuiltFeatureIndex(ordered);
+    if (untilIndex < 0) return false;
+    if (importedPartsFingerprint() !== importedSolidPrint) return true;
+    for (let i = 0; i <= untilIndex; i++) {
+      const stage = solidStageCache[i];
+      if (!stage || !stage.snapshot || stage.fingerprint !== stageFingerprint(i, ordered)) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    editorRollback = savedRollback;
+  }
+}
+
+function runBusyUiAction({ label = "Updating model…", button = null, action }) {
+  if (busyWork) return;
+  busyWork = true;
+  if (button) button.setAttribute("data-busy", "true");
+  if (busyLabel) busyLabel.textContent = label;
+  if (busyOverlay) busyOverlay.hidden = false;
+  document.documentElement.dataset.busy = "true";
+  const finish = () => {
+    busyWork = false;
+    if (button) button.removeAttribute("data-busy");
+    if (busyOverlay) busyOverlay.hidden = true;
+    delete document.documentElement.dataset.busy;
+  };
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      try {
+        action();
+      } finally {
+        finish();
+      }
+    }, 0);
+  });
+}
+
+function requestExitDesignSketchEdit(button = null) {
+  if (!sketchEditing || busyWork) return;
+  if (!sketchExitWillRebuildSolids()) {
+    exitDesignSketchEdit();
+    return;
+  }
+  runBusyUiAction({
+    label: "Updating model…",
+    button,
+    action: () => exitDesignSketchEdit(),
+  });
+}
+
+function requestCancelDesignSketchEdit(button = null) {
+  if (!sketchEditing || busyWork) return;
+  if (sketchSessionUnchanged() && !sketchExitWillRebuildSolids()) {
+    cancelDesignSketchEdit();
+    return;
+  }
+  runBusyUiAction({
+    label: "Restoring model…",
+    button,
+    action: () => cancelDesignSketchEdit(),
+  });
+}
+
+if (busyOverlay) {
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu"]) {
+    busyOverlay.addEventListener(type, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+}
+window.addEventListener("keydown", (event) => {
+  if (!busyWork) return;
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+
 function cancelDesignSketchEdit() {
   if (!sketchEditing) return;
   settleHistoryGesture();
   flushHistoryNote();
-  restoreSketchSession();
+  if (!sketchSessionUnchanged()) restoreSketchSession();
   sketchSession = null;
   exitDesignSketchEdit();
 }
@@ -6290,6 +6390,9 @@ function syncSketchChrome() {
     splineTool = false;
     splineSelection = [];
     activeSketchSnap = null;
+    relationDrag = null;
+    suppressRelationClickId = null;
+    relationLabelLayout.clear();
     pointDrag = null;
     pointHover = null;
     pointTool = false;
@@ -11073,11 +11176,13 @@ if (designSketch) {
     onPointPointerMove(event);
     onLinePointerMove(event);
     onArcPointerMove(event);
+    onRelationPointerMove(event);
   });
   designSketch.addEventListener("pointerup", onSplinePointerUp);
   designSketch.addEventListener("pointerup", onPointPointerUp);
   designSketch.addEventListener("pointerup", onLinePointerUp);
   designSketch.addEventListener("pointerup", onArcPointerUp);
+  designSketch.addEventListener("pointerup", onRelationPointerUp);
   designSketch.addEventListener("pointerup", (event) => {
     if (!rectangleTool || event.button !== 0) return;
     onViewClick(event);
@@ -11086,6 +11191,7 @@ if (designSketch) {
   designSketch.addEventListener("pointercancel", onPointPointerUp);
   designSketch.addEventListener("pointercancel", onLinePointerUp);
   designSketch.addEventListener("pointercancel", onArcPointerUp);
+  designSketch.addEventListener("pointercancel", onRelationPointerUp);
   designSketch.addEventListener("wheel", (event) => onViewWheel(event), { passive: false });
   designSketch.addEventListener("contextmenu", (event) => {
     const relationHit = event.target.closest && event.target.closest(".relation-label");
@@ -17648,9 +17754,68 @@ function appendNormalChoice(a, b, center) {
 }
 
 function onRelationPointerDown(event) {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || !sketchEditActive()) return;
+  const el = event.currentTarget;
+  const relation = selectedSketch && sketchRelationById(selectedSketch, el.dataset.relationId);
+  if (!relation) return;
   event.preventDefault();
   event.stopPropagation();
+  closeMenu();
+  suppressRelationClickId = null;
+  const layout = relationLabelLayout.get(relation.id);
+  const saved = relationLabelOffsets.get(relation.id);
+  const startOffset = layout
+    ? [layout.x - layout.baseX, layout.y - layout.baseY]
+    : (saved ? [saved[0], saved[1]] : [0, 0]);
+  relationDrag = {
+    pointerId: event.pointerId,
+    relation,
+    relationId: relation.id,
+    el,
+    downX: event.clientX,
+    downY: event.clientY,
+    startOffset,
+    moved: false,
+  };
+  try {
+    el.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // A pointer that already ended has no capture target.
+  }
+}
+
+function onRelationPointerMove(event) {
+  const drag = relationDrag;
+  if (!drag || event.pointerId !== drag.pointerId || !selectedSketch) return;
+  const dx = event.clientX - drag.downX;
+  const dy = event.clientY - drag.downY;
+  if (!drag.moved) {
+    if (Math.hypot(dx, dy) <= 4) return;
+    drag.moved = true;
+    drag.el.setAttribute("data-dragging", "true");
+    document.body.style.cursor = "grabbing";
+  }
+  relationLabelOffsets.set(drag.relationId, [
+    Math.round((drag.startOffset[0] + dx) * 10) / 10,
+    Math.round((drag.startOffset[1] + dy) * 10) / 10,
+  ]);
+  layoutSketchRelations();
+}
+
+function onRelationPointerUp(event) {
+  const drag = relationDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  relationDrag = null;
+  clearSplineDragStyle();
+  if (drag.el && drag.el.hasPointerCapture(event.pointerId)) drag.el.releasePointerCapture(event.pointerId);
+  document.body.style.cursor = "";
+  if (!drag.moved) return;
+  const id = drag.relationId;
+  suppressRelationClickId = id;
+  setTimeout(() => {
+    if (suppressRelationClickId === id) suppressRelationClickId = null;
+  }, 0);
+  layoutSketchRelations();
 }
 
 function onRelationClick(event) {
@@ -17658,6 +17823,10 @@ function onRelationClick(event) {
   event.stopPropagation();
   const relation = selectedSketch && sketchRelationById(selectedSketch, event.currentTarget.dataset.relationId);
   if (!relation) return;
+  if (suppressRelationClickId === relation.id) {
+    suppressRelationClickId = null;
+    return;
+  }
   // A single click only highlights. A double click edits the value.
   if (event.detail > 1) return;
   if (relationSelection === relation.id) {
@@ -17672,6 +17841,10 @@ function onRelationDoubleClick(event) {
   event.stopPropagation();
   const relation = selectedSketch && sketchRelationById(selectedSketch, event.currentTarget.dataset.relationId);
   if (!relation) return;
+  if (suppressRelationClickId === relation.id) {
+    suppressRelationClickId = null;
+    return;
+  }
   if (relationSelection !== relation.id) selectSketchRelation(relation.id);
   const editable = relation.type === "distance" || (relation.type === "angle" && !relation.perpendicular);
   if (!editable) return;
@@ -17832,183 +18005,47 @@ function syncSketchRelations() {
   paintRelationSelection();
 }
 
-function layoutSketchRelations() {
-  const group = designSketch && designSketch.querySelector(".relations");
-  if (!group || !selectedSketch) return;
-  const width = viewport.clientWidth;
-  const height = viewport.clientHeight;
-  const axis = selectedSketch.plane;
-  for (const el of group.children) {
-    const relation = sketchRelationById(selectedSketch, el.dataset.relationId);
-    if (!relation) {
-      el.setAttribute("visibility", "hidden");
-      continue;
-    }
-    if (relation.type === "line") {
-      const partner = axisPartner(selectedSketch, relation);
-      if (partner && relation.axis === "x") {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      const ends = lineRelationEnds(selectedSketch, relation);
-      if (!ends) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      const pa = projectPlanePoint(axis, ends[0][0], ends[0][1], width, height);
-      const pb = projectPlanePoint(axis, ends[1][0], ends[1][1], width, height);
-      if (!pa || !pb) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", ((pa.x + pb.x) / 2).toFixed(2));
-      el.setAttribute("y", ((pa.y + pb.y) / 2 - 12).toFixed(2));
-      el.textContent = relation.axis === "y" ? (partner ? "C" : "H") : relation.axis === "x" ? "V" : "C";
-      continue;
-    }
-    if (relation.type === "radius") {
-      const guestId = radiusCoincidentEnd(selectedSketch, relation);
-      const guest = guestId && sketchEndpoint(selectedSketch, guestId);
-      const center = guest && sketchEndpoint(selectedSketch, relation.center);
-      const pg = guest && projectPlanePoint(axis, guest[0], guest[1], width, height);
-      const pc = center && projectPlanePoint(axis, center[0], center[1], width, height);
-      if (!pg || !pc) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      let nx = pg.x - pc.x;
-      let ny = pg.y - pc.y;
-      const span = Math.hypot(nx, ny);
-      if (span < 1) {
-        nx = 0;
-        ny = -1;
-      } else {
-        nx /= span;
-        ny /= span;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", (pg.x + nx * 14).toFixed(2));
-      el.setAttribute("y", (pg.y + ny * 14).toFixed(2));
-      el.textContent = "C";
-      continue;
-    }
-    if (relation.type === "spline") {
-      const at = (ref) => sketchEndpoint(selectedSketch, ref);
-      const guest = at(relation.point);
-      const curve = guest && splineRelationCurve(relation);
-      const shape = curve && splineShapeAt(curve, at);
-      const near = shape && nearestOnSplineShape(shape, guest);
-      const tangent = near && splineShapeTangent(shape, near.segment, near.u);
-      const pg = guest && projectPlanePoint(axis, guest[0], guest[1], width, height);
-      const ahead = tangent && projectPlanePoint(axis, near.at[0] + tangent[0], near.at[1] + tangent[1], width, height);
-      const pn = near && projectPlanePoint(axis, near.at[0], near.at[1], width, height);
-      if (!pg || !pn) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      let nx = 0;
-      let ny = -1;
-      if (ahead) {
-        const tx = ahead.x - pn.x;
-        const ty = ahead.y - pn.y;
-        const span = Math.hypot(tx, ty);
-        if (span > 1e-6) {
-          nx = ty / span;
-          ny = -tx / span;
-          if (ny > 0) {
-            nx = -nx;
-            ny = -ny;
-          }
-        }
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", (pg.x + nx * 14).toFixed(2));
-      el.setAttribute("y", (pg.y + ny * 14).toFixed(2));
-      el.textContent = "C";
-      continue;
-    }
-    if (relation.type === "angle") {
-      const place = angleLabelScreen(selectedSketch, relation, axis, width, height);
-      if (!place) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", place.x.toFixed(2));
-      el.setAttribute("y", place.y.toFixed(2));
-      paintRelationText(el, relation);
-      continue;
-    }
-    if (relation.type === "equal" || relation.type === "midpoint") {
-      const place = relation.type === "equal"
-        ? equalLabelScreen(selectedSketch, relation, axis, width, height)
-        : midpointLabelScreen(selectedSketch, relation, axis, width, height);
-      if (!place) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", place.x.toFixed(2));
-      el.setAttribute("y", place.y.toFixed(2));
-      el.textContent = relation.type === "equal" ? "=" : "M";
-      continue;
-    }
-    if (relation.type === "concentric" || relation.type === "tangent" || relation.type === "normal" || relation.type === "collinear") {
-      const place = relation.type === "concentric"
-        ? concentricLabelScreen(selectedSketch, relation, axis, width, height)
-        : relation.type === "tangent"
-          ? tangentLabelScreen(selectedSketch, relation, axis, width, height)
-          : relation.type === "normal"
-            ? normalLabelScreen(selectedSketch, relation, axis, width, height)
-            : collinearLabelScreen(selectedSketch, relation, axis, width, height);
-      if (!place) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", place.x.toFixed(2));
-      el.setAttribute("y", place.y.toFixed(2));
-      el.textContent = relation.type === "concentric" ? "◎" : relation.type === "tangent" ? "T" : relation.type === "normal" ? "N" : "L";
-      continue;
-    }
-    if (relation.type === "fixed") {
-      const place = fixedLabelScreen(selectedSketch, relation, axis, width, height);
-      if (!place) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", place.x.toFixed(2));
-      el.setAttribute("y", place.y.toFixed(2));
-      el.textContent = "F";
-      continue;
-    }
-    if (relation.type === "distance" && relation.between) {
-      const place = distanceBetweenLabelScreen(selectedSketch, relation, axis, width, height);
-      if (!place) {
-        el.setAttribute("visibility", "hidden");
-        continue;
-      }
-      el.setAttribute("visibility", "visible");
-      el.setAttribute("x", place.x.toFixed(2));
-      el.setAttribute("y", place.y.toFixed(2));
-      paintRelationText(el, relation);
-      continue;
-    }
-    const a = sketchEndpoint(selectedSketch, relation.a);
-    const b = sketchEndpoint(selectedSketch, relation.b);
-    const pa = a && projectPlanePoint(axis, a[0], a[1], width, height);
-    const pb = b && projectPlanePoint(axis, b[0], b[1], width, height);
-    if (!pa || !pb) {
-      el.setAttribute("visibility", "hidden");
-      continue;
-    }
-    el.setAttribute("visibility", "visible");
-    const mx = (pa.x + pb.x) / 2;
-    const my = (pa.y + pb.y) / 2;
-    let nx = pa.y - pb.y;
-    let ny = pb.x - pa.x;
+function relationValueLabel(relation) {
+  const variable = relation && !relation.perpendicular && variableById(relation.variable);
+  const named = !!(variable && (relation.type === "distance" || relation.type === "angle"));
+  const expressed = !!(relation && relation.expression && (relation.type === "distance" || relation.type === "angle"));
+  let text = "";
+  if (named) text = shownGlobal(variable.name);
+  else if (expressed) text = relation.type === "angle" ? `${relation.expression}°` : relation.expression;
+  else if (relation.type === "angle") {
+    text = relation.perpendicular ? "⊥" : relation.parallel ? "0°" : formatSketchAngle(relation.value);
+  } else text = formatSketchDistance(relation.value);
+  const title = named || expressed
+    ? (relation.type === "angle" ? formatSketchAngle(angleTarget(relation)) : formatSketchDistance(relation.value))
+    : "";
+  return { text, title };
+}
+
+function relationLabelSpec(sketch, relation, axis, width, height) {
+  if (relation.type === "line") {
+    const partner = axisPartner(sketch, relation);
+    if (partner && relation.axis === "x") return null;
+    const ends = lineRelationEnds(sketch, relation);
+    if (!ends) return null;
+    const pa = projectPlanePoint(axis, ends[0][0], ends[0][1], width, height);
+    const pb = projectPlanePoint(axis, ends[1][0], ends[1][1], width, height);
+    if (!pa || !pb) return null;
+    return {
+      x: (pa.x + pb.x) / 2,
+      y: (pa.y + pb.y) / 2 - 12,
+      text: relation.axis === "y" ? (partner ? "C" : "H") : relation.axis === "x" ? "V" : "C",
+      title: "",
+    };
+  }
+  if (relation.type === "radius") {
+    const guestId = radiusCoincidentEnd(sketch, relation);
+    const guest = guestId && sketchEndpoint(sketch, guestId);
+    const center = guest && sketchEndpoint(sketch, relation.center);
+    const pg = guest && projectPlanePoint(axis, guest[0], guest[1], width, height);
+    const pc = center && projectPlanePoint(axis, center[0], center[1], width, height);
+    if (!pg || !pc) return null;
+    let nx = pg.x - pc.x;
+    let ny = pg.y - pc.y;
     const span = Math.hypot(nx, ny);
     if (span < 1) {
       nx = 0;
@@ -18017,27 +18054,262 @@ function layoutSketchRelations() {
       nx /= span;
       ny /= span;
     }
-    el.setAttribute("x", (mx + nx * 14).toFixed(2));
-    el.setAttribute("y", (my + ny * 14).toFixed(2));
-    paintRelationText(el, relation);
+    return { x: pg.x + nx * 14, y: pg.y + ny * 14, text: "C", title: "" };
+  }
+  if (relation.type === "spline") {
+    const at = (ref) => sketchEndpoint(sketch, ref);
+    const guest = at(relation.point);
+    const curve = guest && splineRelationCurve(relation);
+    const shape = curve && splineShapeAt(curve, at);
+    const near = shape && nearestOnSplineShape(shape, guest);
+    const tangent = near && splineShapeTangent(shape, near.segment, near.u);
+    const pg = guest && projectPlanePoint(axis, guest[0], guest[1], width, height);
+    const ahead = tangent && projectPlanePoint(axis, near.at[0] + tangent[0], near.at[1] + tangent[1], width, height);
+    const pn = near && projectPlanePoint(axis, near.at[0], near.at[1], width, height);
+    if (!pg || !pn) return null;
+    let nx = 0;
+    let ny = -1;
+    if (ahead) {
+      const tx = ahead.x - pn.x;
+      const ty = ahead.y - pn.y;
+      const span = Math.hypot(tx, ty);
+      if (span > 1e-6) {
+        nx = ty / span;
+        ny = -tx / span;
+        if (ny > 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+      }
+    }
+    return { x: pg.x + nx * 14, y: pg.y + ny * 14, text: "C", title: "" };
+  }
+  if (relation.type === "angle") {
+    const place = angleLabelScreen(sketch, relation, axis, width, height);
+    if (!place) return null;
+    return { x: place.x, y: place.y, ...relationValueLabel(relation) };
+  }
+  if (relation.type === "equal" || relation.type === "midpoint") {
+    const place = relation.type === "equal"
+      ? equalLabelScreen(sketch, relation, axis, width, height)
+      : midpointLabelScreen(sketch, relation, axis, width, height);
+    if (!place) return null;
+    return { x: place.x, y: place.y, text: relation.type === "equal" ? "=" : "M", title: "" };
+  }
+  if (relation.type === "concentric" || relation.type === "tangent" || relation.type === "normal" || relation.type === "collinear") {
+    const place = relation.type === "concentric"
+      ? concentricLabelScreen(sketch, relation, axis, width, height)
+      : relation.type === "tangent"
+        ? tangentLabelScreen(sketch, relation, axis, width, height)
+        : relation.type === "normal"
+          ? normalLabelScreen(sketch, relation, axis, width, height)
+          : collinearLabelScreen(sketch, relation, axis, width, height);
+    if (!place) return null;
+    const text = relation.type === "concentric" ? "◎" : relation.type === "tangent" ? "T" : relation.type === "normal" ? "N" : "L";
+    return { x: place.x, y: place.y, text, title: "" };
+  }
+  if (relation.type === "fixed") {
+    const place = fixedLabelScreen(sketch, relation, axis, width, height);
+    if (!place) return null;
+    return { x: place.x, y: place.y, text: "F", title: "" };
+  }
+  if (relation.type === "distance" && relation.between) {
+    const place = distanceBetweenLabelScreen(sketch, relation, axis, width, height);
+    if (!place) return null;
+    return { x: place.x, y: place.y, ...relationValueLabel(relation) };
+  }
+  const a = sketchEndpoint(sketch, relation.a);
+  const b = sketchEndpoint(sketch, relation.b);
+  const pa = a && projectPlanePoint(axis, a[0], a[1], width, height);
+  const pb = b && projectPlanePoint(axis, b[0], b[1], width, height);
+  if (!pa || !pb) return null;
+  const mx = (pa.x + pb.x) / 2;
+  const my = (pa.y + pb.y) / 2;
+  let nx = pa.y - pb.y;
+  let ny = pb.x - pa.x;
+  const span = Math.hypot(nx, ny);
+  if (span < 1) {
+    nx = 0;
+    ny = -1;
+  } else {
+    nx /= span;
+    ny /= span;
+  }
+  return { x: mx + nx * 14, y: my + ny * 14, ...relationValueLabel(relation) };
+}
+
+function applyRelationLabelContent(el, text, title) {
+  if (el.dataset.labelText === text && el.dataset.labelTitle === title) return;
+  el.dataset.labelText = text;
+  el.dataset.labelTitle = title;
+  el.textContent = text;
+  if (!title) return;
+  const tip = svgEl("title");
+  tip.textContent = title;
+  el.append(tip);
+}
+
+function relationLabelSize(el, text) {
+  const cached = relationLabelSizeCache.get(text);
+  if (cached) return cached;
+  let w = 0;
+  let h = 0;
+  try {
+    const box = el.getBBox();
+    w = box.width;
+    h = box.height;
+  } catch (error) {
+    // Hidden or detached SVG text cannot be measured yet.
+  }
+  if (w > 0 && h > 0) {
+    const size = {
+      w: Math.max(16, Math.ceil(w) + 6),
+      h: Math.max(16, Math.ceil(h) + 4),
+    };
+    relationLabelSizeCache.set(text, size);
+    return size;
+  }
+  return {
+    w: Math.max(16, Math.ceil(text.length * 7.5) + 6),
+    h: 16,
+  };
+}
+
+function displaceSketchRelationLabels(items) {
+  if (items.length < 2) return;
+  const clusterDist = 6;
+  const visited = new Uint8Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    if (visited[i] || items[i].pinned || items[i].manual) continue;
+    visited[i] = 1;
+    const queue = [i];
+    const cluster = [items[i]];
+    for (let head = 0; head < queue.length; head++) {
+      const a = items[queue[head]];
+      for (let j = 0; j < items.length; j++) {
+        if (visited[j] || items[j].pinned || items[j].manual) continue;
+        const b = items[j];
+        if (Math.hypot(a.x - b.x, a.y - b.y) <= clusterDist) {
+          visited[j] = 1;
+          queue.push(j);
+          cluster.push(b);
+        }
+      }
+    }
+    if (cluster.length < 2) continue;
+    cluster.sort((a, b) => a.index - b.index);
+    let cx = 0;
+    let cy = 0;
+    let totalW = 0;
+    for (const item of cluster) {
+      cx += item.x;
+      cy += item.y;
+      totalW += item.w;
+    }
+    cx /= cluster.length;
+    cy /= cluster.length;
+    let cursor = cx - totalW / 2;
+    for (const item of cluster) {
+      item.x = cursor + item.w / 2;
+      item.y = cy;
+      cursor += item.w;
+    }
+  }
+
+  const maxIterations = 32;
+  for (let iter = 0; iter < maxIterations; iter++) {
+    let moved = false;
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const overlapX = (a.w + b.w) / 2 - Math.abs(dx);
+        const overlapY = (a.h + b.h) / 2 - Math.abs(dy);
+        if (overlapX <= 0.05 || overlapY <= 0.05) continue;
+        let wa = 0.5;
+        let wb = 0.5;
+        if (a.pinned && !b.pinned) {
+          wa = 0;
+          wb = 1;
+        } else if (b.pinned && !a.pinned) {
+          wa = 1;
+          wb = 0;
+        } else if (a.manual && !b.manual) {
+          wa = 0;
+          wb = 1;
+        } else if (b.manual && !a.manual) {
+          wa = 1;
+          wb = 0;
+        }
+        const preferHorizontal = iter < 4 && Math.abs(dy) <= 4 && overlapX <= overlapY * 1.5;
+        if (preferHorizontal || overlapX < overlapY) {
+          const sign = Math.abs(dx) > 1e-4 ? (dx > 0 ? 1 : -1) : (b.index > a.index ? 1 : -1);
+          a.x -= sign * overlapX * wa;
+          b.x += sign * overlapX * wb;
+        } else {
+          const sign = Math.abs(dy) > 1e-4 ? (dy > 0 ? 1 : -1) : (wa === 0 ? -1 : wb === 0 ? 1 : (b.index > a.index ? 1 : -1));
+          a.y -= sign * overlapY * wa;
+          b.y += sign * overlapY * wb;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
   }
 }
 
-function paintRelationText(el, relation) {
-  const variable = relation && !relation.perpendicular && variableById(relation.variable);
-  const named = !!(variable && (relation.type === "distance" || relation.type === "angle"));
-  const expressed = !!(relation && relation.expression && (relation.type === "distance" || relation.type === "angle"));
-  if (named) el.textContent = shownGlobal(variable.name);
-  else if (expressed) el.textContent = relation.type === "angle" ? `${relation.expression}°` : relation.expression;
-  else if (relation.type === "angle") {
-    el.textContent = relation.perpendicular ? "⊥" : relation.parallel ? "0°" : formatSketchAngle(relation.value);
-  } else el.textContent = formatSketchDistance(relation.value);
-  if (!named && !expressed) return;
-  const title = svgEl("title");
-  title.textContent = relation.type === "angle"
-    ? formatSketchAngle(angleTarget(relation))
-    : formatSketchDistance(relation.value);
-  el.append(title);
+function layoutSketchRelations() {
+  const group = designSketch && designSketch.querySelector(".relations");
+  relationLabelLayout.clear();
+  if (!group || !selectedSketch) return;
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const axis = selectedSketch.plane;
+  const items = [];
+  let index = 0;
+  for (const el of group.children) {
+    const relation = sketchRelationById(selectedSketch, el.dataset.relationId);
+    const spec = relation ? relationLabelSpec(selectedSketch, relation, axis, width, height) : null;
+    if (!spec) {
+      el.setAttribute("visibility", "hidden");
+      continue;
+    }
+    el.setAttribute("visibility", "visible");
+    applyRelationLabelContent(el, spec.text, spec.title);
+    const offset = relationLabelOffsets.get(relation.id) || null;
+    items.push({
+      el,
+      relation,
+      text: spec.text,
+      index: index++,
+      baseX: spec.x,
+      baseY: spec.y,
+      x: spec.x + (offset ? offset[0] : 0),
+      y: spec.y + (offset ? offset[1] : 0),
+      w: 16,
+      h: 16,
+      pinned: !!(relationDrag && relationDrag.moved && relationDrag.relationId === relation.id),
+      manual: !!offset,
+    });
+  }
+  for (const item of items) {
+    const size = relationLabelSize(item.el, item.text);
+    item.w = size.w;
+    item.h = size.h;
+  }
+  displaceSketchRelationLabels(items);
+  for (const item of items) {
+    item.el.setAttribute("x", item.x.toFixed(2));
+    item.el.setAttribute("y", item.y.toFixed(2));
+    relationLabelLayout.set(item.relation.id, {
+      baseX: item.baseX,
+      baseY: item.baseY,
+      x: item.x,
+      y: item.y,
+    });
+  }
 }
 
 function angleLabelScreen(sketch, relation, axis, width, height) {
@@ -18304,7 +18576,15 @@ function openSketchRelationMenu(event, id) {
   } else if (relation.type === "fixed") {
     menu.append(menuItem("Remove fix", () => removeSketchRelation(id), "danger"));
   }
+  if (relationLabelOffsets.has(id)) {
+    menu.append(menuItem("Reset label position", () => resetSketchRelationLabel(id)));
+  }
   placeMenu(event.clientX, event.clientY);
+}
+
+function resetSketchRelationLabel(id) {
+  if (!selectedSketch || !relationLabelOffsets.delete(id)) return;
+  layoutSketchRelations();
 }
 
 // A corner of one horizontal and one vertical line is locked while both
@@ -20694,13 +20974,13 @@ if (sketchConfirm) {
 if (sketchSaveButton) {
   sketchSaveButton.addEventListener("click", () => {
     closeMenu();
-    exitDesignSketchEdit();
+    requestExitDesignSketchEdit(sketchSaveButton);
   });
 }
 if (sketchCancelButton) {
   sketchCancelButton.addEventListener("click", () => {
     closeMenu();
-    cancelDesignSketchEdit();
+    requestCancelDesignSketchEdit(sketchCancelButton);
   });
 }
 if (sketchConfirmPlane) {
@@ -22205,7 +22485,7 @@ function marqueeAllowed() {
   if (extrudeSession) return extrudeScopePicking();
   if (transformSession) return transformSession.pick === "parts";
   if (booleanSession || mirrorSession || linearPatternSession) return true;
-  if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || arcDrag || sketchDrag) return false;
+  if (splineDraft || edgeStroke || splineDrag || pointDrag || lineDrag || arcDrag || relationDrag || sketchDrag) return false;
   if (edgeTool && sketchEditActive()) return false;
   if (trimTool && sketchEditActive()) return false;
   if (rectangleTool && sketchEditActive()) return false;
@@ -23601,7 +23881,7 @@ window.addEventListener("keydown", (event) => {
       return;
     }
     if (sketchEditing) {
-      exitDesignSketchEdit();
+      requestExitDesignSketchEdit(sketchSaveButton);
       return;
     }
     if (sketchPlanePick) {
@@ -25031,6 +25311,14 @@ function releaseLiveEdits() {
     clearSplineDragStyle();
     document.body.style.cursor = "";
   }
+  if (relationDrag) {
+    if (relationDrag.el && relationDrag.el.hasPointerCapture(relationDrag.pointerId)) {
+      relationDrag.el.releasePointerCapture(relationDrag.pointerId);
+    }
+    relationDrag = null;
+    clearSplineDragStyle();
+    document.body.style.cursor = "";
+  }
   if (handleDrag) dropHandleDrag();
   if (treeDrag) cancelTreeDrag();
   if (edgeStroke) {
@@ -25555,6 +25843,7 @@ function clearSceneContent() {
   designOrder.length = 0;
   clearEditorRollback();
   clearSolidStageCache();
+  relationLabelOffsets.clear();
   markTopologyStale();
   topology.ready = false;
   topology.vertices.clear();
