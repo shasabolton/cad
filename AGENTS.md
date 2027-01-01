@@ -132,3 +132,7 @@ Variables live in `parameters.variables` as `{ "id", "name", "value", "source" }
 - Keep the JSON valid. The app refuses to load a file that does not parse.
 - When the app loads a project it fills in defaults (extra fields like `view`, expanded rectangle points and lines). Do not worry if app-made JSON looks more verbose than hand-written JSON.
 - Keep unrelated projects untouched. Make a new file in `projects/` for a new design instead of overwriting an existing one, unless asked to change that file.
+
+## Version
+
+`version.json` holds the app version number. The File menu shows it at the bottom. **Bump `"version"` by 1 with each push.** That number is how to tell whether GitHub Pages has actually updated, or is still serving an older build.

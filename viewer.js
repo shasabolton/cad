@@ -20193,6 +20193,44 @@ function menuItem(label, action, className, shortcut) {
   return button;
 }
 
+let appVersion = "";
+let appVersionReady = false;
+
+function menuVersionLine() {
+  const line = document.createElement("div");
+  line.className = "menu-version";
+  line.setAttribute("role", "note");
+  line.textContent = appVersionText();
+  return line;
+}
+
+function appVersionText() {
+  if (!appVersionReady) return "Version …";
+  return appVersion ? `Version ${appVersion}` : "Version unknown";
+}
+
+function showAppVersion() {
+  document.documentElement.dataset.appVersion = appVersion;
+  const line = menu.querySelector(".menu-version");
+  if (line) line.textContent = appVersionText();
+}
+
+async function loadAppVersion() {
+  try {
+    const response = await fetch(new URL("./version.json", import.meta.url), { cache: "no-store" });
+    if (response.ok) {
+      const data = await response.json();
+      if (data && data.version != null && String(data.version).trim()) {
+        appVersion = String(data.version).trim();
+      }
+    }
+  } catch (error) {
+    console.error(error);
+  }
+  appVersionReady = true;
+  showAppVersion();
+}
+
 function menuCheckItem(label, checked, action, title) {
   const button = menuItem(label, action);
   button.setAttribute("role", "menuitemcheckbox");
@@ -25286,7 +25324,9 @@ function openFileMenu() {
         ? "Perspective is on"
         : "Perspective is off, so a straight-on face hides walls that face sideways"
     ),
-    menuItem(themeName() === "dark" ? "Light mode" : "Dark mode", () => { toggleTheme(); })
+    menuItem(themeName() === "dark" ? "Light mode" : "Dark mode", () => { toggleTheme(); }),
+    document.createElement("hr"),
+    menuVersionLine()
   );
   const rect = fileMenuButton.getBoundingClientRect();
   placeMenu(rect.left, rect.bottom + 4);
@@ -25297,6 +25337,8 @@ fileMenuButton.addEventListener("click", () => {
   if (fileMenuButton.getAttribute("aria-expanded") === "true") closeMenu();
   else openFileMenu();
 });
+
+loadAppVersion();
 
 if (toolbar) {
   toolbar.addEventListener("scroll", () => {
