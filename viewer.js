@@ -1123,8 +1123,353 @@ function makeLabel(text) {
   return sprite;
 }
 
-// Shelf-pack every plate into one flat sheet. Local part coordinates stay
-// as drawn; only the plane changes, so each outline keeps its own shape.
+function withAssemblyPose(mesh, fn) {
+  const current = mesh.matrix.clone();
+  const assembly = mesh.userData.assemblyMatrix || current;
+  mesh.matrix.copy(assembly);
+  mesh.updateMatrixWorld(true);
+  try {
+    return fn();
+  } finally {
+    mesh.matrix.copy(current);
+    mesh.updateMatrixWorld(true);
+  }
+}
+
+function clusterArea(cluster) {
+  let area = 0;
+  if (!cluster || !cluster.triangles) return 0;
+  for (const triangle of cluster.triangles) {
+    const ab = triangle.b.clone().sub(triangle.a);
+    const ac = triangle.c.clone().sub(triangle.a);
+    area += ab.cross(ac).length() * 0.5;
+  }
+  return area;
+}
+
+function clusterFrame(cluster) {
+  const normal = cluster.normal.clone().normalize();
+  let x = new THREE.Vector3(1, 0, 0);
+  if (Math.abs(x.dot(normal)) > 0.9) x.set(0, 1, 0);
+  x.addScaledVector(normal, -x.dot(normal)).normalize();
+  const y = new THREE.Vector3().crossVectors(normal, x).normalize();
+  const origin = stableClusterOrigin(cluster.points);
+  return { origin, x, y, normal };
+}
+
+function readSheetFront(front) {
+  if (!front || typeof front !== "object") return null;
+  const normal = unitVec3(front.normal);
+  const point = vec3(front.point);
+  if (!normal || !point) return null;
+  return { normal, point };
+}
+
+function clusterMatchesFront(cluster, front) {
+  if (!cluster || !front) return false;
+  if (cluster.normal.dot(front.normal) < 0.98) return false;
+  const origin = cluster.points[0];
+  if (!origin) return false;
+  return Math.abs(cluster.normal.dot(front.point) - cluster.normal.dot(origin)) <= TOPOLOGY_PLANE_MM;
+}
+
+function clusterAtAssemblyHit(clusters, point, normal) {
+  let best = null;
+  let bestScore = Infinity;
+  let bestArea = -1;
+  for (const cluster of clusters) {
+    if (!cluster || cluster.points.length < 3) continue;
+    const area = clusterArea(cluster);
+    if (area < 4) continue;
+    if (normal && cluster.normal.dot(normal) < 0.9) continue;
+    const dist = Math.abs(cluster.normal.dot(point) - cluster.offset);
+    if (dist > TOPOLOGY_PLANE_MM) continue;
+    if (!clusterContainsPoint(cluster, point) && dist > 0.05) continue;
+    const score = dist + (clusterContainsPoint(cluster, point) ? 0 : 1);
+    if (score < bestScore - 1e-6 || (Math.abs(score - bestScore) <= 1e-6 && area > bestArea)) {
+      bestScore = score;
+      bestArea = area;
+      best = cluster;
+    }
+  }
+  return best;
+}
+
+function defaultFrontCluster(clusters) {
+  let best = null;
+  let bestArea = -1;
+  for (const cluster of clusters) {
+    if (!cluster || cluster.points.length < 3) continue;
+    const area = clusterArea(cluster);
+    if (area > bestArea + 1e-4) {
+      best = cluster;
+      bestArea = area;
+      continue;
+    }
+    if (!best || Math.abs(area - bestArea) > 1e-4) continue;
+    if (cluster.normal.z > best.normal.z + 1e-6) best = cluster;
+  }
+  return best;
+}
+
+function assemblyClusters(mesh) {
+  return withAssemblyPose(mesh, () => meshFeatureAnalysis(mesh).clusters || []);
+}
+
+function resolveFrontCluster(mesh) {
+  const clusters = assemblyClusters(mesh);
+  const saved = readSheetFront(mesh.userData.part && mesh.userData.part.sheetFront);
+  if (saved) {
+    const matched = clusters.find((cluster) => clusterMatchesFront(cluster, saved));
+    if (matched) return matched;
+  }
+  return defaultFrontCluster(clusters);
+}
+
+function geometryPoseBounds(mesh, matrix) {
+  const position = mesh.geometry && mesh.geometry.getAttribute("position");
+  if (!position || !position.count) return null;
+  const point = new THREE.Vector3();
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i).applyMatrix4(matrix);
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    minZ = Math.min(minZ, point.z);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+    maxZ = Math.max(maxZ, point.z);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX,
+    minY,
+    minZ,
+    w: Math.max(maxX - minX, 1e-3),
+    h: Math.max(maxY - minY, 1e-3),
+    d: Math.max(maxZ - minZ, 0),
+  };
+}
+
+function sheetPoseMatrix(mesh) {
+  const assembly = (mesh.userData.assemblyMatrix || mesh.matrix).clone();
+  const cluster = resolveFrontCluster(mesh);
+  if (!cluster) return assembly;
+  const frame = clusterFrame(cluster);
+  const faceToAssembly = new THREE.Matrix4().makeBasis(frame.x, frame.y, frame.normal);
+  faceToAssembly.setPosition(frame.origin);
+  return faceToAssembly.invert().multiply(assembly);
+}
+
+function clusterBoundarySegments(cluster) {
+  const counts = new Map();
+  const add = (a, b) => {
+    const ka = weldKey(a);
+    const kb = weldKey(b);
+    if (ka === kb) return;
+    const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    const found = counts.get(key);
+    if (found) found.n += 1;
+    else counts.set(key, { a, b, n: 1 });
+  };
+  for (const triangle of cluster.triangles || []) {
+    add(triangle.a, triangle.b);
+    add(triangle.b, triangle.c);
+    add(triangle.c, triangle.a);
+  }
+  return [...counts.values()].filter((edge) => edge.n === 1);
+}
+
+function sheetPointKey(point) {
+  return `${point[0].toFixed(4)},${point[1].toFixed(4)}`;
+}
+
+function loopsFromSheetSegments(segments) {
+  const nodes = new Map();
+  const add = (from, to) => {
+    const key = sheetPointKey(from);
+    let node = nodes.get(key);
+    if (!node) {
+      node = { point: from, next: [] };
+      nodes.set(key, node);
+    }
+    node.next.push(to);
+  };
+  for (const segment of segments) {
+    if (!segment || !segment.a || !segment.b) continue;
+    if (sheetPointKey(segment.a) === sheetPointKey(segment.b)) continue;
+    add(segment.a, segment.b);
+    add(segment.b, segment.a);
+  }
+  const used = new Set();
+  const loops = [];
+  for (const [startKey, node] of nodes) {
+    for (const first of node.next) {
+      const firstKey = sheetPointKey(first);
+      if (used.has(`${startKey}>${firstKey}`)) continue;
+      const poly = [];
+      let prev = node.point;
+      let curr = first;
+      let closed = false;
+      for (let guard = 0; guard < nodes.size * 4 + 8; guard++) {
+        const fromKey = sheetPointKey(prev);
+        const toKey = sheetPointKey(curr);
+        const dir = `${fromKey}>${toKey}`;
+        if (used.has(dir)) break;
+        used.add(dir);
+        used.add(`${toKey}>${fromKey}`);
+        poly.push(prev);
+        const nexts = (nodes.get(sheetPointKey(curr)) || { next: [] }).next;
+        const prevKey = sheetPointKey(prev);
+        const cand = nexts.find((point) => sheetPointKey(point) !== prevKey) || nexts[0];
+        if (!cand) break;
+        prev = curr;
+        curr = cand;
+        if (sheetPointKey(prev) === startKey && sheetPointKey(curr) === firstKey) {
+          closed = true;
+          break;
+        }
+      }
+      if (closed && poly.length >= 3) loops.push(poly);
+    }
+  }
+  return loops;
+}
+
+function sheetLoopsFromMesh(mesh) {
+  const cluster = resolveFrontCluster(mesh);
+  const sheetMatrix = mesh.userData.sheetMatrix;
+  if (!cluster || !sheetMatrix) return [];
+  const assembly = mesh.userData.assemblyMatrix || mesh.matrix;
+  const toLocal = assembly.clone().invert();
+  const segments = [];
+  withAssemblyPose(mesh, () => {
+    for (const edge of clusterBoundarySegments(cluster)) {
+      const a = edge.a.clone().applyMatrix4(toLocal).applyMatrix4(sheetMatrix);
+      const b = edge.b.clone().applyMatrix4(toLocal).applyMatrix4(sheetMatrix);
+      segments.push({ a: [a.x, a.y], b: [b.x, b.y] });
+    }
+  });
+  const loops = loopsFromSheetSegments(segments);
+  if (!loops.length) return [];
+  let outerIndex = 0;
+  let outerArea = -1;
+  const records = loops.map((points, index) => {
+    let area = 0;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      area += a[0] * b[1] - b[0] * a[1];
+    }
+    area = Math.abs(area) * 0.5;
+    if (area > outerArea) {
+      outerArea = area;
+      outerIndex = index;
+    }
+    return { kind: "hole", points };
+  });
+  records[outerIndex].kind = "outer";
+  return records;
+}
+
+function collectSheetFronts() {
+  const fronts = new Map();
+  for (const part of partsDocument.parts || []) {
+    if (part && part.id && part.sheetFront) fronts.set(String(part.id), structuredClone(part.sheetFront));
+  }
+  for (const mesh of meshes) {
+    const part = mesh.userData.part;
+    if (part && part.id && part.sheetFront) fronts.set(String(part.id), structuredClone(part.sheetFront));
+  }
+  return fronts;
+}
+
+function restoreSheetFronts(fronts) {
+  if (!fronts || !fronts.size) return;
+  for (const part of partsDocument.parts || []) {
+    if (!part || !part.id || part.sheetFront) continue;
+    const front = fronts.get(String(part.id));
+    if (front) part.sheetFront = structuredClone(front);
+  }
+  for (const mesh of meshes) {
+    const part = mesh.userData.part;
+    if (!part || !part.id || part.sheetFront) continue;
+    const front = fronts.get(String(part.id));
+    if (front) part.sheetFront = structuredClone(front);
+  }
+}
+
+function carryFeatureSheetFronts(featureId, parts) {
+  const fronts = new Map();
+  for (const part of partsDocument.parts || []) {
+    if (!part || part.featureId !== featureId || !part.id || !part.sheetFront) continue;
+    fronts.set(String(part.id), structuredClone(part.sheetFront));
+  }
+  for (const part of parts || []) {
+    if (!part || !part.id || part.sheetFront) continue;
+    const front = fronts.get(String(part.id));
+    if (front) part.sheetFront = front;
+  }
+}
+
+function refreshSheetPresentation() {
+  layoutSheet();
+  if (mode === "sheet") {
+    applyLayout();
+    frameSheet();
+    viewState.sheet = captureView();
+  }
+  if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: mode === "svg", quiet: mode !== "svg" });
+  if (mode !== "svg") renderer.render(scene, viewCamera());
+}
+
+function setPartFrontFace(mesh, worldPoint, worldNormal) {
+  if (!mesh || !mesh.userData.part || !worldPoint) return;
+  const current = mesh.matrix;
+  const assembly = mesh.userData.assemblyMatrix || current;
+  const toAssembly = assembly.clone().multiply(current.clone().invert());
+  const point = worldPoint.clone().applyMatrix4(toAssembly);
+  const normal = worldNormal
+    ? worldNormal.clone().transformDirection(toAssembly).normalize()
+    : null;
+  const cluster = clusterAtAssemblyHit(assemblyClusters(mesh), point, normal);
+  if (!cluster) return;
+  historyNote();
+  mesh.userData.part.sheetFront = {
+    normal: cluster.normal.toArray(),
+    point: point.toArray(),
+  };
+  refreshSheetPresentation();
+}
+
+function setPartFrontFromHit(hit) {
+  if (!hit || hit.kind !== "part" || !hit.mesh || !hit.point) return;
+  const normal = hit.faceNormal
+    ? hit.faceNormal.clone().transformDirection(hit.mesh.matrixWorld).normalize()
+    : null;
+  setPartFrontFace(hit.mesh, hit.point, normal);
+}
+
+function setPartFrontFromPlane(mesh, plane, point) {
+  if (!mesh || !plane) return;
+  const frame = planeFrame(plane.userData.axis);
+  if (!frame) return;
+  setPartFrontFace(mesh, point || frame.origin, frame.normal);
+}
+
+function appendSetFrontFaceItem(mesh, action) {
+  if (!mesh || !action) return;
+  menu.append(menuItem("Set as front face", action));
+}
+
+// Lay every solid on the sheet with its front face up, then shelf-pack
+// the outlines with an even gap. The front is the saved face, or the
+// largest planar face when none has been chosen.
 function layoutSheet() {
   for (const sprite of [...labels.children]) {
     labels.remove(sprite);
@@ -1138,13 +1483,22 @@ function layoutSheet() {
   const LABEL_GAP = 3.5;
   const items = [];
   for (const mesh of meshes) {
-    const bounds = mesh.userData.meshSolid ? meshSolidBounds(mesh) : outerBounds(mesh.userData.part);
+    if (!mesh.geometry || !mesh.userData.part) continue;
+    const pose = sheetPoseMatrix(mesh);
+    const bounds = geometryPoseBounds(mesh, pose);
     if (!bounds) continue;
     const sprite = makeLabel(mesh.userData.part.name);
     sprite.userData.mesh = mesh;
     mesh.userData.label = sprite;
     labels.add(sprite);
-    items.push({ mesh, sprite, ...bounds, meshSolid: !!mesh.userData.meshSolid, labelW: sprite.scale.x, labelH: sprite.scale.y });
+    items.push({
+      mesh,
+      sprite,
+      pose,
+      ...bounds,
+      labelW: sprite.scale.x,
+      labelH: sprite.scale.y,
+    });
   }
   if (!items.length) {
     sheetPad.scale.set(1, 1, 1);
@@ -1172,19 +1526,18 @@ function layoutSheet() {
       rowH = 0;
     }
     const partX = x + (cw - item.w) / 2;
-    const matrix = item.meshSolid
-      ? (item.mesh.userData.assemblyMatrix || item.mesh.matrix).clone()
-      : new THREE.Matrix4().makeBasis(
-        new THREE.Vector3(1, 0, 0),
-        new THREE.Vector3(0, 1, 0),
-        new THREE.Vector3(0, 0, 1)
-      );
-    if (!item.meshSolid) matrix.setPosition(partX - item.minX, y - item.minY, 0);
+    const matrix = item.pose.clone();
+    matrix.setPosition(
+      matrix.elements[12] + partX - item.minX,
+      matrix.elements[13] + y - item.minY,
+      matrix.elements[14] - item.minZ
+    );
     item.mesh.userData.sheetMatrix = matrix;
+    item.mesh.userData.sheetLoops = sheetLoopsFromMesh(item.mesh);
     item.sprite.position.set(
       x + cw / 2,
       y + item.h + LABEL_GAP,
-      (Number(item.mesh.userData.part.thickness) || 0) + 0.4
+      item.d + 0.4
     );
     x += cw + GAP;
     rowH = Math.max(rowH, ch);
@@ -20581,7 +20934,7 @@ function openImageMenu(event, hit) {
   placeMenu(event.clientX, event.clientY);
 }
 
-function openPlaneMenu(event, plane, { reveal = true, point = null } = {}) {
+function openPlaneMenu(event, plane, { reveal = true, point = null, hit = null } = {}) {
   const owner = plane && plane.userData && plane.userData.partId ? meshForPartId(plane.userData.partId) : null;
   if (owner && partIsInSelection(owner)) {
     syncTreeSelection(owner.userData.treeKey, { reveal: false });
@@ -20592,6 +20945,8 @@ function openPlaneMenu(event, plane, { reveal = true, point = null } = {}) {
   menu.replaceChildren(
     menuItem("Normal", () => lookNormalTo(plane, new THREE.Vector3(0, 0, 1), focus))
   );
+  if (owner && hit && hit.kind === "part") appendSetFrontFaceItem(owner, () => setPartFrontFromHit(hit));
+  else if (owner) appendSetFrontFaceItem(owner, () => setPartFrontFromPlane(owner, plane, focus));
   if (owner) appendPartSelectionVisibilityItems(owner);
   appendMateConnectorHideAllItem(menu);
   placeMenu(event.clientX, event.clientY);
@@ -20651,6 +21006,7 @@ function openPartMenu(event, hit) {
     appendVisibilityItems(mesh || sketching, "Hide part", "Show part");
   } else if (mesh) {
     menu.append(menuItem("Normal to face", () => lookNormalTo(mesh, hit.faceNormal, hit.point)));
+    if (hit && hit.point) appendSetFrontFaceItem(mesh, () => setPartFrontFromHit(hit));
     appendVisibilityItems(mesh, "Hide part", "Show part");
   }
   if (mesh) appendPartSelectionVisibilityItems(mesh);
@@ -21893,7 +22249,7 @@ function endDrag(event) {
   if (hit && hit.kind === "part") {
     const face = featurePlaneFromHit(hit);
     if (face) {
-      openPlaneMenu(event, face, { point: hit.point });
+      openPlaneMenu(event, face, { point: hit.point, hit });
       return;
     }
   }
@@ -23350,7 +23706,8 @@ function appendSvgPart(mesh) {
   const matrix = mesh.userData.sheetMatrix;
   const part = mesh.userData.part;
   if (!matrix || !part) return;
-  const loops = part.loops || [];
+  const sheetLoops = mesh.userData.sheetLoops;
+  const loops = (sheetLoops && sheetLoops.length) ? sheetLoops : (part.loops || []);
   const shapeData = loops.map(pathFromLoop).filter(Boolean).join(" ");
   if (!shapeData) return;
 
@@ -23358,7 +23715,8 @@ function appendSvgPart(mesh) {
   partGroup.setAttribute("class", "part");
   partGroup.setAttribute("data-part-id", mesh.userData.treeKey);
 
-  const elements = matrix.elements;
+  const drawMatrix = (sheetLoops && sheetLoops.length) ? new THREE.Matrix4() : matrix;
+  const elements = drawMatrix.elements;
   const shapeGroup = svgEl("g");
   shapeGroup.setAttribute(
     "transform",
@@ -23691,25 +24049,71 @@ function frameFromRecord(frame) {
   return { center, xAxis, yAxis, normal, width, height, aspect };
 }
 
+function packedSheetFront(part) {
+  const front = readSheetFront(part && part.sheetFront);
+  if (!front) return null;
+  return {
+    normal: front.normal.toArray(),
+    point: front.point.toArray(),
+  };
+}
+
 function capturePartsDocument() {
   const source = (partsDocument.parts || []).filter((part) => part && !part.featureId);
   const listed = new Set(source);
   const parts = source.map((part) => {
     const mesh = meshes.find((item) => item.userData.part === part);
-    if (!mesh) return part;
-    return {
+    const sheetFront = packedSheetFront(mesh && mesh.userData.part ? mesh.userData.part : part);
+    if (!mesh) {
+      if (!sheetFront) return part;
+      return { ...part, sheetFront };
+    }
+    const packed = {
       ...part,
       visible: mesh.visible,
       seeThrough: !!mesh.userData.seeThrough,
     };
+    if (sheetFront) packed.sheetFront = sheetFront;
+    else delete packed.sheetFront;
+    return packed;
   });
   for (const mesh of meshes) {
     if (mesh.userData.part && mesh.userData.part.featureId) continue;
     if (listed.has(mesh.userData.part)) continue;
-    parts.push({
+    const packed = {
       ...mesh.userData.part,
       visible: mesh.visible,
       seeThrough: !!mesh.userData.seeThrough,
+    };
+    const sheetFront = packedSheetFront(mesh.userData.part);
+    if (sheetFront) packed.sheetFront = sheetFront;
+    else delete packed.sheetFront;
+    parts.push(packed);
+  }
+  const seenFronts = new Set(parts.map((part) => part && part.id).filter(Boolean));
+  for (const mesh of meshes) {
+    const part = mesh.userData.part;
+    if (!part || !part.featureId || !part.id || seenFronts.has(part.id)) continue;
+    const sheetFront = packedSheetFront(part);
+    if (!sheetFront) continue;
+    seenFronts.add(part.id);
+    parts.push({
+      id: part.id,
+      featureId: part.featureId,
+      name: part.name,
+      sheetFront,
+    });
+  }
+  for (const part of partsDocument.parts || []) {
+    if (!part || !part.featureId || !part.id || seenFronts.has(part.id)) continue;
+    const sheetFront = packedSheetFront(part);
+    if (!sheetFront) continue;
+    seenFronts.add(part.id);
+    parts.push({
+      id: part.id,
+      featureId: part.featureId,
+      name: part.name,
+      sheetFront,
     });
   }
   return { ...partsDocument, parts };
@@ -23986,6 +24390,7 @@ function applyPartsHistory(payload) {
   for (const mesh of [...meshes]) {
     if (!wanted.has(mesh.userData.treeKey)) disposePartMesh(mesh);
   }
+  displayedSolidStage = Number.NaN;
   const ordered = [];
   for (const entry of entries) {
     let mesh = meshes.find((item) => item.userData.treeKey === entry.key);
@@ -30229,6 +30634,7 @@ function installFeatureParts(feature, parts) {
     }
   });
   const listed = partsDocument.parts || (partsDocument.parts = []);
+  carryFeatureSheetFronts(feature.id, parts);
   for (let i = listed.length - 1; i >= 0; i--) {
     if (listed[i] && listed[i].featureId === feature.id) listed.splice(i, 1);
   }
@@ -30575,6 +30981,7 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
   if (featureRebuildLock) return;
   featureRebuildLock += 1;
   let sketchesMoved = false;
+  const sheetFronts = collectSheetFronts();
   try {
     restoreBooleanPreviewVisibility();
     ensureDesignOrder();
@@ -30593,6 +31000,7 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
         listed.splice(i, 1);
       }
     }
+    restoreSheetFronts(sheetFronts);
     partsGroup.updateMatrixWorld(true);
     layoutSheet();
     fitDatumPlanes();
@@ -33290,6 +33698,11 @@ function meshFromPatternShape(part, shape, index, geometry = null) {
 }
 
 function installLinearPatternResults(feature, results) {
+  const fronts = new Map();
+  for (const part of partsDocument.parts || []) {
+    if (!part || part.featureId !== feature.id || !part.id || !part.sheetFront) continue;
+    fronts.set(String(part.id), structuredClone(part.sheetFront));
+  }
   dropFeatureGeometry(feature);
   const installed = [];
   results.forEach((item, index) => {
@@ -33314,6 +33727,11 @@ function installLinearPatternResults(feature, results) {
     installed.push(item.part);
   });
   feature.partIds = installed.map((part) => part.id);
+  for (const part of installed) {
+    if (!part || !part.id || part.sheetFront) continue;
+    const front = fronts.get(String(part.id));
+    if (front) part.sheetFront = front;
+  }
   const listed = partsDocument.parts || (partsDocument.parts = []);
   for (let i = listed.length - 1; i >= 0; i--) {
     if (listed[i] && listed[i].featureId === feature.id) listed.splice(i, 1);

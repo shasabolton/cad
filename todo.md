@@ -1,12 +1,5 @@
 add relations: 
-- angle ( using the existing dimension tool), 
-- perpendicular, 
--midpoint, 
-- parallel, 
--concentric,
--tangent,
--equal, 
--normal, 
 peirce, 
 symetric, 
-fix
+
+right click in the view should show hide for all entities including planes and sketches. IT should also show hide all planes, hide all sketches etc depending on the type of item right clicked on in the view or tree.
