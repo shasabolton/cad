@@ -2,4 +2,18 @@ add relations:
 peirce, 
 symetric, 
 
-right click in the view should show hide for all entities including planes and sketches. It should also display hide all planes, hide all sketches etc depending on the type of item right clicked on in the view or tree. IT should also display show all sketches etc. Right click should also show delete. This applies to all selected or the thing clicked on if nothing is selected. Visible sketches should be seen through parts. Sketches should auto hide once used for  feature. Also add transparent and opaque to right click menus.
+transparent is not showing in the right click tree of 3d view menus. It says all opaque which seems to do nothing. It shoud make the selection faces 50% opacity. They should then be able to be right clicked on again to show opaque in the menu
+
+Suppress
+
+Drag handle on tree order
+
+Relations not on top of each other but in a row.
+
+Some parts such as extrude 1 and 3 toggle back to the 3d view when clicked.
+
+fillet
+
+section view
+
+measure
