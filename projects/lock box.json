@@ -562,7 +562,7 @@
           "d": "252808bb-41f2-4c12-ae98-d7fd7c1d00d6"
         }
       ],
-      "hidden": true
+      "hidden": false
     },
     {
       "id": "46d3ba10-cfd7-45a4-9837-cb164b93177f",
@@ -910,7 +910,7 @@
           "cap": "start"
         }
       },
-      "hidden": true
+      "hidden": false
     },
     {
       "id": "aa8f2a88-2740-4a26-b121-f3de375fd689",
@@ -1067,7 +1067,7 @@
           "cap": "start"
         }
       },
-      "hidden": true
+      "hidden": false
     },
     {
       "id": "97a91c5d-3996-490c-a3bb-4c58146a27fa",
@@ -1258,7 +1258,1906 @@
           "cap": "mesh"
         }
       },
-      "hidden": true
+      "hidden": false
+    },
+    {
+      "id": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+      "name": "Sketch 5",
+      "plane": "cplane:13befd73-9d7a-4bb5-aa4f-eadbe0ac46a9",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -60,
+          45,
+          60
+        ],
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "y": [
+          0,
+          1,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      },
+      "points": [
+        {
+          "id": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "at": [
+            25.4667,
+            -78.8
+          ]
+        },
+        {
+          "id": "8ffa1b9b-936b-4814-8674-d904668a9053",
+          "at": [
+            29.4667,
+            -78.8
+          ]
+        },
+        {
+          "id": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "at": [
+            29.4667,
+            -74.8
+          ]
+        },
+        {
+          "id": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "at": [
+            25.4667,
+            -74.8
+          ]
+        },
+        {
+          "id": "6a0cdef9-5009-4e6b-b3c5-ffbedd7073b2",
+          "at": [
+            27.4667,
+            -76.8
+          ]
+        },
+        {
+          "id": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "at": [
+            60,
+            -62.5333
+          ]
+        },
+        {
+          "id": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "at": [
+            60,
+            -46.2667
+          ]
+        },
+        {
+          "id": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "at": [
+            27.4667,
+            -62.5333
+          ]
+        },
+        {
+          "id": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "at": [
+            27.4667,
+            -46.2667
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "909413b8-b584-4c9f-8eef-5a937c203c30",
+          "a": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "b": "8ffa1b9b-936b-4814-8674-d904668a9053"
+        },
+        {
+          "id": "1e466049-5053-4699-9246-034b7efcc391",
+          "a": "8ffa1b9b-936b-4814-8674-d904668a9053",
+          "b": "69cbcf96-ba4a-4c39-b79a-a6598965148e"
+        },
+        {
+          "id": "d4153700-531b-4bb9-b6ed-29b90cd9cca8",
+          "a": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "b": "d0c87312-7a68-41a5-b431-e166bf54606b"
+        },
+        {
+          "id": "06a8b192-6852-477f-be0a-f87365cf1483",
+          "a": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "b": "fd60558d-0cea-44fb-a234-1b64a058efb1"
+        },
+        {
+          "id": "0cf31370-bbfd-43fa-b0fe-79e42f5aa807",
+          "a": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "b": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "construction": true
+        }
+      ],
+      "arcs": [
+        {
+          "id": "d70a1d3c-0c43-4aec-b719-9f6863fc8ba2",
+          "center": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "start": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "end": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "full": true,
+          "clockwise": true,
+          "construction": true
+        },
+        {
+          "id": "c0b6b975-ccda-47ff-b4a0-adbe99716837",
+          "center": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "start": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "end": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "full": true,
+          "clockwise": true,
+          "construction": true
+        }
+      ],
+      "relations": [
+        {
+          "id": "f1c3b735-58bf-4d3a-9824-5b73600db68e",
+          "type": "line",
+          "point": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "through": "8ffa1b9b-936b-4814-8674-d904668a9053",
+          "axis": "y"
+        },
+        {
+          "id": "b828cce6-5247-4f7b-a8a0-db5a84008ac7",
+          "type": "line",
+          "point": "8ffa1b9b-936b-4814-8674-d904668a9053",
+          "through": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "axis": "x"
+        },
+        {
+          "id": "f4264eef-03e0-41a8-b739-6789a373821a",
+          "type": "line",
+          "point": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "through": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "axis": "y"
+        },
+        {
+          "id": "5cc999d1-ec23-4efb-89fb-2d546c0e5195",
+          "type": "line",
+          "point": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "through": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "axis": "x"
+        },
+        {
+          "id": "e8b0dc4c-f7b3-428e-894f-e01de2142f5e",
+          "type": "line",
+          "point": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "through": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:-338000:568000:mesh",
+          "toward": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m-488000:-338000:568000:mesh"
+        },
+        {
+          "id": "12877869-73e5-4242-8a46-7f597548dfae",
+          "type": "midpoint",
+          "point": "6a0cdef9-5009-4e6b-b3c5-ffbedd7073b2",
+          "a": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "b": "fd60558d-0cea-44fb-a234-1b64a058efb1"
+        },
+        {
+          "id": "f1d66148-5c6b-431d-b7ac-e857a9065c1a",
+          "type": "line",
+          "point": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "through": "0eb91ca6-ad9d-4675-8c37-391ec765d7a7",
+          "axis": "x"
+        },
+        {
+          "id": "d849172a-23fa-4d64-9ec5-1e0606ffdd04",
+          "type": "line",
+          "point": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "through": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "axis": "x"
+        },
+        {
+          "id": "80cb3421-e11d-4ae9-a5b4-1db881ae06d2",
+          "type": "line",
+          "point": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "through": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "axis": "y"
+        },
+        {
+          "id": "8ecabc40-777c-4962-9fef-d235b8cd38be",
+          "type": "equal",
+          "a": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "b": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "c": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "d": "4feeab29-9218-4c83-9605-3cb55d5de3f4"
+        },
+        {
+          "id": "34c2e3b9-0ff8-47eb-a061-11d47f0c9ebe",
+          "type": "tangent",
+          "a": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:-338000:600000:mesh",
+          "b": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:338000:600000:mesh",
+          "c": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "d": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "line": true
+        },
+        {
+          "id": "bd43cd29-229d-49ec-8703-23783c04d250",
+          "type": "tangent",
+          "a": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "b": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "c": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "d": "3dcecd00-bd38-41c9-87a1-cf6302f291be"
+        },
+        {
+          "id": "4490a8ff-b0d0-46d6-9e00-a984b325cd8e",
+          "type": "tangent",
+          "a": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:-338000:600000:mesh",
+          "b": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m-488000:-338000:600000:mesh",
+          "c": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+          "d": "4feeab29-9218-4c83-9605-3cb55d5de3f4",
+          "line": true
+        },
+        {
+          "id": "5eafa653-21a1-424f-bf12-dbf8c8212af1",
+          "type": "line",
+          "point": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "through": "6a0cdef9-5009-4e6b-b3c5-ffbedd7073b2",
+          "axis": "x"
+        },
+        {
+          "id": "82c5dda7-1d09-4c68-98e5-9110720317b7",
+          "type": "line",
+          "point": "6a0cdef9-5009-4e6b-b3c5-ffbedd7073b2",
+          "through": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "axis": "x"
+        },
+        {
+          "id": "73a3f491-6451-448e-9768-3be29913114b",
+          "type": "distance",
+          "a": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "b": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "value": 4
+        },
+        {
+          "id": "f916c26e-23ec-4629-9ab8-af542c0d285a",
+          "type": "distance",
+          "a": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "b": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "value": 4
+        },
+        {
+          "id": "952d73b6-a920-4e35-9d88-c11da1d454d7",
+          "type": "tangent",
+          "a": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-fd60558d-0cea-44fb-a234-1b64a058efb1:end",
+          "b": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:-338000:600000:mesh",
+          "c": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "d": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "line": true
+        },
+        {
+          "id": "e54e7e71-1d57-4cd2-bc31-db483382df19",
+          "type": "tangent",
+          "a": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:-338000:600000:mesh",
+          "b": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:338000:600000:mesh",
+          "c": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "d": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "line": true
+        },
+        {
+          "id": "e732bc15-1788-4119-bfc0-8e06338de7ab",
+          "type": "line",
+          "point": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "through": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-fd60558d-0cea-44fb-a234-1b64a058efb1:start",
+          "toward": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:-338000:568000:mesh"
+        }
+      ],
+      "topologyRefs": {
+        "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:-338000:568000:mesh": {
+          "kind": "partVertex",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "corner": "m--488000:-338000:568000",
+          "cap": "mesh"
+        },
+        "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m-488000:-338000:568000:mesh": {
+          "kind": "partVertex",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "corner": "m-488000:-338000:568000",
+          "cap": "mesh"
+        },
+        "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:-338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "corner": "m--488000:-338000:600000",
+          "cap": "mesh"
+        },
+        "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--488000:338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "corner": "m--488000:338000:600000",
+          "cap": "mesh"
+        },
+        "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m-488000:-338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "corner": "m-488000:-338000:600000",
+          "cap": "mesh"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:-338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "corner": "m--488000:-338000:600000",
+          "cap": "mesh"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "corner": "m--488000:338000:600000",
+          "cap": "mesh"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--488000:-338000:568000:mesh": {
+          "kind": "partVertex",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "corner": "m--488000:-338000:568000",
+          "cap": "mesh"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-fd60558d-0cea-44fb-a234-1b64a058efb1:end": {
+          "kind": "extrudeVertex",
+          "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+          "pointId": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "cap": "end"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-fd60558d-0cea-44fb-a234-1b64a058efb1:start": {
+          "kind": "extrudeVertex",
+          "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+          "pointId": "fd60558d-0cea-44fb-a234-1b64a058efb1",
+          "cap": "start"
+        }
+      },
+      "hidden": false
+    },
+    {
+      "id": "105ecf54-b3d3-4d97-ac98-e9d8d6713633",
+      "name": "Sketch 6",
+      "plane": "face:8ff6dcef-bf21-4945-af25-306b3a7109b6:start",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -60,
+          45,
+          56.79999923706055
+        ],
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "y": [
+          0,
+          1,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      },
+      "points": [
+        {
+          "id": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "at": [
+            27.4667,
+            -62.5333
+          ]
+        },
+        {
+          "id": "dacf99a2-8ea8-4c1f-9ba5-f09c51134454",
+          "at": [
+            27.4667,
+            -47.2667
+          ]
+        },
+        {
+          "id": "3c00cd19-751b-4180-b9bf-d46c3a4800a4",
+          "at": [
+            27.4667,
+            -74.5
+          ]
+        },
+        {
+          "id": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "at": [
+            25.1667,
+            -77.6258
+          ]
+        },
+        {
+          "id": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "at": [
+            25.1667,
+            -74.5
+          ]
+        },
+        {
+          "id": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "at": [
+            29.7667,
+            -74.5
+          ]
+        },
+        {
+          "id": "d6c32615-0f75-426c-8210-253425bec19c",
+          "at": [
+            29.7667,
+            -77.6258
+          ]
+        },
+        {
+          "id": "2b2137fe-2e6b-411a-8928-cd47269a5705",
+          "at": [
+            25.4667,
+            -74.8
+          ]
+        },
+        {
+          "id": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "at": [
+            21.8667,
+            -64.1333
+          ]
+        },
+        {
+          "id": "50be1625-fdec-4638-bb89-c0abcc074a8a",
+          "at": [
+            33.0667,
+            -64.1333
+          ]
+        },
+        {
+          "id": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "at": [
+            33.0667,
+            -60.9333
+          ]
+        },
+        {
+          "id": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "at": [
+            21.8667,
+            -60.9333
+          ]
+        },
+        {
+          "id": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "at": [
+            25.8667,
+            -68.1333
+          ]
+        },
+        {
+          "id": "63a27177-fee0-4300-8462-240957e7f043",
+          "at": [
+            29.0667,
+            -68.1333
+          ]
+        },
+        {
+          "id": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "at": [
+            29.0667,
+            -56.9333
+          ]
+        },
+        {
+          "id": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "at": [
+            25.8667,
+            -56.9333
+          ]
+        },
+        {
+          "id": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "at": [
+            25.8667,
+            -60.9333
+          ]
+        },
+        {
+          "id": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "at": [
+            29.0667,
+            -64.1333
+          ]
+        },
+        {
+          "id": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "at": [
+            29.0667,
+            -62.0762
+          ]
+        },
+        {
+          "id": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "at": [
+            29.0667,
+            -60.9333
+          ]
+        },
+        {
+          "id": "41e0635a-82d6-40d0-8751-99c5f1e4c9d4",
+          "at": [
+            27.9238,
+            -60.9333
+          ]
+        },
+        {
+          "id": "afe012a3-565e-4209-9ebd-1e85873ce74e",
+          "at": [
+            25.8667,
+            -62.9905
+          ]
+        },
+        {
+          "id": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "at": [
+            25.8667,
+            -64.1333
+          ]
+        },
+        {
+          "id": "d3a6d4da-b825-4f39-af07-ff11cb60973b",
+          "at": [
+            27.0095,
+            -64.1333
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "0aae596e-18fa-4ab1-959b-30142cc86888",
+          "a": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "b": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "construction": true
+        },
+        {
+          "id": "35349e93-d437-43ef-af38-c71024e3d491",
+          "a": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "b": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "construction": true
+        },
+        {
+          "id": "415e810e-78a2-4ed1-b929-08ba53aad61e",
+          "a": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "b": "d6c32615-0f75-426c-8210-253425bec19c",
+          "construction": true
+        },
+        {
+          "id": "d6925066-bd73-4302-9978-04ec23fd7994",
+          "a": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "b": "2b2137fe-2e6b-411a-8928-cd47269a5705",
+          "construction": true
+        },
+        {
+          "id": "b47b3c50-e518-4f19-8bae-60dde8d8dfcd",
+          "a": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "b": "8952e07e-c888-4157-b656-583fe29aa4ec"
+        },
+        {
+          "id": "b74b97a2-0cf1-4957-af43-fe505768320f",
+          "a": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "b": "d3a6d4da-b825-4f39-af07-ff11cb60973b",
+          "construction": true
+        },
+        {
+          "id": "e25d963a-e7ff-4010-b653-6bc4c58214f5",
+          "a": "d3a6d4da-b825-4f39-af07-ff11cb60973b",
+          "b": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "construction": true
+        },
+        {
+          "id": "4e8b693d-5b07-4bd5-9fd3-ee45a6f7deed",
+          "a": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "b": "50be1625-fdec-4638-bb89-c0abcc074a8a"
+        },
+        {
+          "id": "bfb342ea-0be1-4452-9620-3ae6a2c6e6cc",
+          "a": "50be1625-fdec-4638-bb89-c0abcc074a8a",
+          "b": "e8a774f4-4ea5-4d11-b68b-4982de405514"
+        },
+        {
+          "id": "0253f819-2ccd-4da9-b631-0801bc33dcc9",
+          "a": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "b": "fb5fbb2b-9694-4b24-b010-02128f317258"
+        },
+        {
+          "id": "3b0c1671-fbf9-46b2-a0d4-8cbf2f2ecedc",
+          "a": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "b": "41e0635a-82d6-40d0-8751-99c5f1e4c9d4",
+          "construction": true
+        },
+        {
+          "id": "a651f588-a664-4a15-b2c0-3ac793a6b81e",
+          "a": "41e0635a-82d6-40d0-8751-99c5f1e4c9d4",
+          "b": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "construction": true
+        },
+        {
+          "id": "cb6e482b-71e1-4dcf-b180-c0e35b684581",
+          "a": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "b": "1b321134-a953-455e-8b27-2fce24ce158b"
+        },
+        {
+          "id": "eba0bb52-d0b7-4c88-9164-d73fcde5c719",
+          "a": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "b": "f134977d-d5b7-4759-b75b-8d31708e57cc"
+        },
+        {
+          "id": "ecb227a9-7038-4002-a2a6-dfd72e79792f",
+          "a": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "b": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "construction": true
+        },
+        {
+          "id": "083d817c-8132-4796-ad01-300e41ed96ca",
+          "a": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "b": "63a27177-fee0-4300-8462-240957e7f043"
+        },
+        {
+          "id": "9d6145ff-1243-4e2a-9f29-21d632d511e2",
+          "a": "63a27177-fee0-4300-8462-240957e7f043",
+          "b": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb"
+        },
+        {
+          "id": "a5e7f006-d1d8-4c22-8341-da505594b8c6",
+          "a": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "b": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "construction": true
+        },
+        {
+          "id": "54f25ef0-26ff-4f46-ba80-3eaa1b9fd68f",
+          "a": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "b": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "construction": true
+        },
+        {
+          "id": "88024194-1b9d-4127-92da-6193be40cab5",
+          "a": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "b": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "59b9f47d-b615-46e8-b176-b0b09bc8e701",
+          "a": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "b": "bed6e671-471c-4feb-a087-8f800b0157d2"
+        },
+        {
+          "id": "4513f08c-0cd3-4f9d-a317-41d9a4d2024e",
+          "a": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "b": "0cda8191-7be3-460b-8af7-0dc6e577a8a8"
+        },
+        {
+          "id": "46d90d0f-cf6d-4d60-bf83-5e1f14683476",
+          "a": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "b": "afe012a3-565e-4209-9ebd-1e85873ce74e",
+          "construction": true
+        },
+        {
+          "id": "6a9b99eb-7523-42a0-bc3e-63c1e1b94c7e",
+          "a": "afe012a3-565e-4209-9ebd-1e85873ce74e",
+          "b": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "construction": true
+        },
+        {
+          "id": "c076602d-29d0-41b1-b1d7-f40967f2da2b",
+          "a": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "b": "f37987a7-7122-483d-b8f6-2ce293722519"
+        },
+        {
+          "id": "f7fd7724-1bf6-4725-92c3-ef79e39c0251",
+          "a": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "b": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "construction": true
+        }
+      ],
+      "arcs": [
+        {
+          "id": "266e822d-252e-476e-98a7-edf247607c60",
+          "center": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "start": "d6c32615-0f75-426c-8210-253425bec19c",
+          "end": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "full": false,
+          "clockwise": true
+        },
+        {
+          "id": "56e35717-5a5d-4964-ab69-18896c706b12",
+          "center": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "start": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "end": "d6c32615-0f75-426c-8210-253425bec19c",
+          "full": false,
+          "clockwise": true
+        }
+      ],
+      "relations": [
+        {
+          "id": "7dbd40c4-edf1-4568-a8f8-615401772431",
+          "type": "line",
+          "point": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "through": "dacf99a2-8ea8-4c1f-9ba5-f09c51134454",
+          "axis": "x"
+        },
+        {
+          "id": "f252fe3d-e9af-40ba-ab89-eb0e2104e462",
+          "type": "line",
+          "point": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "through": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "axis": "y"
+        },
+        {
+          "id": "65486c5e-78c0-464b-9159-1c08f0bc882d",
+          "type": "line",
+          "point": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "through": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "axis": "x"
+        },
+        {
+          "id": "935046a6-61cd-4d81-ae12-7bcb4f578555",
+          "type": "distance",
+          "a": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "b": "3dcecd00-bd38-41c9-87a1-cf6302f291be",
+          "value": 1,
+          "between": "circles",
+          "c": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "d": "dacf99a2-8ea8-4c1f-9ba5-f09c51134454"
+        },
+        {
+          "id": "9628032d-5d7c-4098-8066-d5b518715052",
+          "type": "line",
+          "point": "3c00cd19-751b-4180-b9bf-d46c3a4800a4",
+          "through": "6a0cdef9-5009-4e6b-b3c5-ffbedd7073b2",
+          "axis": "x"
+        },
+        {
+          "id": "5106b7dd-ca6e-4d17-82d2-aeeb82df7485",
+          "type": "line",
+          "point": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "through": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "axis": "y"
+        },
+        {
+          "id": "55cbc1b4-a2f1-4427-a8c5-f2884da7c6ce",
+          "type": "line",
+          "point": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "through": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "axis": "x"
+        },
+        {
+          "id": "423e1522-66be-4659-966e-65be65f09216",
+          "type": "line",
+          "point": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "through": "d6c32615-0f75-426c-8210-253425bec19c",
+          "axis": "x"
+        },
+        {
+          "id": "3019be2e-8e3e-447e-8e83-bcb1da0f8df1",
+          "type": "radius",
+          "center": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "start": "dacf99a2-8ea8-4c1f-9ba5-f09c51134454",
+          "end": "ea743cfb-dcbd-48f5-babe-d56911bcdd41",
+          "driven": "end"
+        },
+        {
+          "id": "3ae99b04-ff86-4d60-85c3-4f98b122608a",
+          "type": "radius",
+          "center": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "start": "dacf99a2-8ea8-4c1f-9ba5-f09c51134454",
+          "end": "d6c32615-0f75-426c-8210-253425bec19c",
+          "driven": "end"
+        },
+        {
+          "id": "beff9873-c8c7-44fb-beb4-a13c477dcdf2",
+          "type": "midpoint",
+          "point": "3c00cd19-751b-4180-b9bf-d46c3a4800a4",
+          "a": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "b": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c"
+        },
+        {
+          "id": "43fa256a-9443-4f48-bde0-1f53f177f151",
+          "type": "line",
+          "point": "2b2137fe-2e6b-411a-8928-cd47269a5705",
+          "through": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "axis": "x"
+        },
+        {
+          "id": "39815a52-b45a-4bbe-b2f5-450fbaf54de3",
+          "type": "line",
+          "point": "2b2137fe-2e6b-411a-8928-cd47269a5705",
+          "through": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "axis": "y"
+        },
+        {
+          "id": "1e5a18e3-b46d-4223-9338-f34457f67477",
+          "type": "angle",
+          "a": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "b": "2b2137fe-2e6b-411a-8928-cd47269a5705",
+          "c": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "d": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "value": 0.78539816
+        },
+        {
+          "id": "28d1b284-c3a4-4bc8-a525-6d9e42f5602d",
+          "type": "distance",
+          "a": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "b": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "value": 0.3,
+          "between": "lines",
+          "c": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-69cbcf96-ba4a-4c39-b79a-a6598965148e:end",
+          "d": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-d0c87312-7a68-41a5-b431-e166bf54606b:end"
+        },
+        {
+          "id": "45b8e889-5f2e-40dc-80d9-0583e558dea1",
+          "type": "line",
+          "point": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "through": "50be1625-fdec-4638-bb89-c0abcc074a8a",
+          "axis": "y"
+        },
+        {
+          "id": "b0ef328c-6b1f-4012-bd43-798464dfffb9",
+          "type": "line",
+          "point": "50be1625-fdec-4638-bb89-c0abcc074a8a",
+          "through": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "axis": "x"
+        },
+        {
+          "id": "9902a569-b5d0-4ff7-819f-0953613c4f37",
+          "type": "line",
+          "point": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "through": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "axis": "y"
+        },
+        {
+          "id": "175c4c85-934a-4e6c-b6cf-867fe63994a4",
+          "type": "line",
+          "point": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "axis": "x"
+        },
+        {
+          "id": "58510efc-03aa-45a8-9874-4e684cb9c72e",
+          "type": "midpoint",
+          "point": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "a": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "b": "e8a774f4-4ea5-4d11-b68b-4982de405514"
+        },
+        {
+          "id": "2d73ea08-7cdb-442a-8a01-4aa8854e20e6",
+          "type": "distance",
+          "a": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "b": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "value": 3.2,
+          "variable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5"
+        },
+        {
+          "id": "bc749156-252b-412a-8a5f-e5a0e2a70e93",
+          "type": "line",
+          "point": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "through": "63a27177-fee0-4300-8462-240957e7f043",
+          "axis": "y"
+        },
+        {
+          "id": "6b174053-5ad7-4223-a8d8-32be67b29f40",
+          "type": "line",
+          "point": "63a27177-fee0-4300-8462-240957e7f043",
+          "through": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "axis": "x"
+        },
+        {
+          "id": "a2dfb796-a471-4bcf-8afc-cb6b299e2e0a",
+          "type": "line",
+          "point": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "through": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "axis": "y"
+        },
+        {
+          "id": "4a9b57aa-db42-447c-ab51-df0855f9f540",
+          "type": "line",
+          "point": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "through": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "axis": "x"
+        },
+        {
+          "id": "37a4ee55-b400-4c12-b6d1-e1209789e5a2",
+          "type": "midpoint",
+          "point": "6eaec78d-c656-466b-ad5d-d386cc5972a0",
+          "a": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "b": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "d2e1397a-6548-4d0e-bda5-1da445a44a7c",
+          "type": "equal",
+          "a": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "b": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "c": "50be1625-fdec-4638-bb89-c0abcc074a8a",
+          "d": "e8a774f4-4ea5-4d11-b68b-4982de405514"
+        },
+        {
+          "id": "6db6f6cf-fa37-47b2-8706-d66d50f3bb93",
+          "type": "distance",
+          "a": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "b": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "value": 4,
+          "between": "lines",
+          "c": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "d": "f134977d-d5b7-4759-b75b-8d31708e57cc"
+        },
+        {
+          "id": "88e2e323-ab48-49d4-8d8c-409dd2d78288",
+          "type": "equal",
+          "a": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "b": "1b321134-a953-455e-8b27-2fce24ce158b",
+          "c": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "d": "f37987a7-7122-483d-b8f6-2ce293722519"
+        },
+        {
+          "id": "785cb43a-7fb6-4f28-871f-01e3ecd41ec8",
+          "type": "line",
+          "point": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "through": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "toward": "1b321134-a953-455e-8b27-2fce24ce158b"
+        },
+        {
+          "id": "30bf1f9c-5786-4e06-92f0-65bd9d9555f6",
+          "type": "line",
+          "point": "0cda8191-7be3-460b-8af7-0dc6e577a8a8",
+          "through": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "toward": "f37987a7-7122-483d-b8f6-2ce293722519"
+        },
+        {
+          "id": "e8d2dff0-cb59-4284-83e8-64d054cb58eb",
+          "type": "line",
+          "point": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "through": "63a27177-fee0-4300-8462-240957e7f043",
+          "toward": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "c0bae145-7825-42cb-8095-eb885eb3f7d9",
+          "type": "line",
+          "point": "e00d2ffc-3e97-49e8-9796-58e2ea5f05fb",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "toward": "50be1625-fdec-4638-bb89-c0abcc074a8a"
+        },
+        {
+          "id": "1346b0da-d251-4801-8ed2-441c81abb95b",
+          "type": "line",
+          "point": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "through": "63a27177-fee0-4300-8462-240957e7f043",
+          "toward": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "318744af-1114-482d-ba9b-5309c7a2777b",
+          "type": "line",
+          "point": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "toward": "e8a774f4-4ea5-4d11-b68b-4982de405514"
+        },
+        {
+          "id": "5fadd335-c0d2-45a0-90f8-3d011dd6a7fc",
+          "type": "line",
+          "point": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "through": "d1d858b2-dc87-4716-a858-f96b8a49e176",
+          "toward": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "35335128-225b-4a22-b59d-13769a3a6bfd",
+          "type": "line",
+          "point": "fb5fbb2b-9694-4b24-b010-02128f317258",
+          "through": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "toward": "0cda8191-7be3-460b-8af7-0dc6e577a8a8"
+        },
+        {
+          "id": "c38a074a-1bf7-4248-afcf-a36aa6acc013",
+          "type": "line",
+          "point": "41e0635a-82d6-40d0-8751-99c5f1e4c9d4",
+          "through": "e8a774f4-4ea5-4d11-b68b-4982de405514",
+          "toward": "0cda8191-7be3-460b-8af7-0dc6e577a8a8"
+        },
+        {
+          "id": "d706f3af-414d-4821-866c-9a277f1a4b12",
+          "type": "line",
+          "point": "41e0635a-82d6-40d0-8751-99c5f1e4c9d4",
+          "through": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "toward": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        },
+        {
+          "id": "c0fe1ce1-7fa5-49a1-a989-00c043d65b22",
+          "type": "line",
+          "point": "afe012a3-565e-4209-9ebd-1e85873ce74e",
+          "through": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "toward": "f37987a7-7122-483d-b8f6-2ce293722519"
+        },
+        {
+          "id": "34a8f18a-0d06-4b6b-a06b-c9bd0d39aa5a",
+          "type": "line",
+          "point": "afe012a3-565e-4209-9ebd-1e85873ce74e",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "toward": "e8a774f4-4ea5-4d11-b68b-4982de405514"
+        },
+        {
+          "id": "96defbe1-fd30-4674-80ba-346cfd768c3f",
+          "type": "line",
+          "point": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "through": "bed6e671-471c-4feb-a087-8f800b0157d2",
+          "toward": "f37987a7-7122-483d-b8f6-2ce293722519"
+        },
+        {
+          "id": "e8451b9d-d9b7-467c-afc9-ed38d1f4899d",
+          "type": "line",
+          "point": "8952e07e-c888-4157-b656-583fe29aa4ec",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "toward": "50be1625-fdec-4638-bb89-c0abcc074a8a"
+        },
+        {
+          "id": "c30c1b47-31e9-4a64-adc4-237f64e1bdb4",
+          "type": "line",
+          "point": "d3a6d4da-b825-4f39-af07-ff11cb60973b",
+          "through": "f134977d-d5b7-4759-b75b-8d31708e57cc",
+          "toward": "50be1625-fdec-4638-bb89-c0abcc074a8a"
+        },
+        {
+          "id": "d85ca0f0-72de-427d-8064-65f76e9234a1",
+          "type": "line",
+          "point": "d3a6d4da-b825-4f39-af07-ff11cb60973b",
+          "through": "f37987a7-7122-483d-b8f6-2ce293722519",
+          "toward": "c79a7d8b-4821-445b-81dd-c35cc4338384"
+        }
+      ],
+      "topologyRefs": {
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-69cbcf96-ba4a-4c39-b79a-a6598965148e:end": {
+          "kind": "extrudeVertex",
+          "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+          "pointId": "69cbcf96-ba4a-4c39-b79a-a6598965148e",
+          "cap": "end"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-d0c87312-7a68-41a5-b431-e166bf54606b:end": {
+          "kind": "extrudeVertex",
+          "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+          "pointId": "d0c87312-7a68-41a5-b431-e166bf54606b",
+          "cap": "end"
+        }
+      },
+      "hidden": false
+    },
+    {
+      "id": "e818c979-d176-42d3-b3c0-0ea42c1ccba3",
+      "name": "Sketch 7",
+      "plane": "face:d40661f6-6b82-44ff-8182-25f3eed1e84f:end",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -60,
+          45,
+          56.79999923706055
+        ],
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "y": [
+          0,
+          1,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      },
+      "points": [
+        {
+          "id": "484af709-fc9b-4b79-a106-f53201c66ee5",
+          "at": [
+            25.1667,
+            -78.8
+          ]
+        },
+        {
+          "id": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f",
+          "at": [
+            29.7667,
+            -78.8
+          ]
+        },
+        {
+          "id": "1718b939-6364-470a-b3d6-bbd586bcb95f",
+          "at": [
+            29.7667,
+            -74.5
+          ]
+        },
+        {
+          "id": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "at": [
+            25.1667,
+            -74.5
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "f303ea79-5fd9-434d-93ba-5cd29116a663",
+          "a": "484af709-fc9b-4b79-a106-f53201c66ee5",
+          "b": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f"
+        },
+        {
+          "id": "e6c3a996-294b-41ce-aec1-78f2d28305bd",
+          "a": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f",
+          "b": "1718b939-6364-470a-b3d6-bbd586bcb95f"
+        },
+        {
+          "id": "3f3c6a09-ba3e-49e4-ad05-934579d88fce",
+          "a": "1718b939-6364-470a-b3d6-bbd586bcb95f",
+          "b": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0"
+        },
+        {
+          "id": "e8982caa-1e6b-4752-b3c3-7a1e063843c3",
+          "a": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "b": "484af709-fc9b-4b79-a106-f53201c66ee5"
+        }
+      ],
+      "relations": [
+        {
+          "id": "6b84ad12-e3d7-4703-8047-0dec356044bb",
+          "type": "line",
+          "point": "484af709-fc9b-4b79-a106-f53201c66ee5",
+          "through": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f",
+          "axis": "y"
+        },
+        {
+          "id": "0bd6718e-dd20-4f2b-a872-95bd35e70917",
+          "type": "line",
+          "point": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f",
+          "through": "1718b939-6364-470a-b3d6-bbd586bcb95f",
+          "axis": "x"
+        },
+        {
+          "id": "3426a511-fc61-4f00-910b-d841f801612f",
+          "type": "line",
+          "point": "1718b939-6364-470a-b3d6-bbd586bcb95f",
+          "through": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "axis": "y"
+        },
+        {
+          "id": "f695d557-52de-479f-8d50-0a24e0441793",
+          "type": "line",
+          "point": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "through": "484af709-fc9b-4b79-a106-f53201c66ee5",
+          "axis": "x"
+        },
+        {
+          "id": "13b2d341-7e37-474b-a9ff-fad038ac070f",
+          "type": "line",
+          "point": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "through": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "axis": "x"
+        },
+        {
+          "id": "983cc0a9-1e60-4d37-8acc-a43600696281",
+          "type": "line",
+          "point": "01077a11-e713-45f7-93ec-3b5a3dc6c7d0",
+          "through": "c42ed7bd-6b6d-4a26-abd2-04219a16822d",
+          "axis": "y"
+        },
+        {
+          "id": "cc236bb7-716e-4532-ae02-b757acfbd8fa",
+          "type": "line",
+          "point": "70a2a5a9-7ce2-47e9-8ec7-6f0af3d0f77f",
+          "through": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-8ffa1b9b-936b-4814-8674-d904668a9053:end",
+          "toward": "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--20000:-338000:600000:mesh"
+        },
+        {
+          "id": "7cab336f-d46d-434e-9c3d-ba07b6fc76c4",
+          "type": "line",
+          "point": "1718b939-6364-470a-b3d6-bbd586bcb95f",
+          "through": "c554e2a7-ca0d-4db8-b4ff-e7fa7247742c",
+          "toward": "d6c32615-0f75-426c-8210-253425bec19c"
+        }
+      ],
+      "topologyRefs": {
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:p-8ffa1b9b-936b-4814-8674-d904668a9053:end": {
+          "kind": "extrudeVertex",
+          "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+          "pointId": "8ffa1b9b-936b-4814-8674-d904668a9053",
+          "cap": "end"
+        },
+        "tv:8ff6dcef-bf21-4945-af25-306b3a7109b6:m--20000:-338000:600000:mesh": {
+          "kind": "partVertex",
+          "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+          "corner": "m--20000:-338000:600000",
+          "cap": "mesh"
+        }
+      },
+      "hidden": false
+    },
+    {
+      "id": "08c3afcf-7a42-42e8-839f-c6c2d0b10ccf",
+      "name": "Sketch 8",
+      "plane": "face:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:side:1:c-7:c-8",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -30.9333,
+          -19.133300000000006,
+          63.599999237060544
+        ],
+        "x": [
+          0,
+          -1,
+          0
+        ],
+        "y": [
+          0,
+          0,
+          1
+        ],
+        "normal": [
+          -1,
+          0,
+          0
+        ]
+      },
+      "points": [
+        {
+          "id": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "at": [
+            -10.2,
+            -10
+          ]
+        },
+        {
+          "id": "341cdcba-ad06-4bc3-8b8b-ba9453de625d",
+          "at": [
+            7,
+            -10
+          ]
+        },
+        {
+          "id": "e1f98131-cb73-4866-83a2-f62843eb0d12",
+          "at": [
+            7,
+            3.2
+          ]
+        },
+        {
+          "id": "16058027-520b-4b21-804d-4ddacd90df54",
+          "at": [
+            -10.2,
+            3.2
+          ]
+        },
+        {
+          "id": "eb0f2282-c5ea-4e1e-b0ce-7e3feae09964",
+          "at": [
+            -1.6,
+            3.2
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "79dc7169-7339-4b0b-9b85-dc209abd23a1",
+          "a": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "b": "341cdcba-ad06-4bc3-8b8b-ba9453de625d"
+        },
+        {
+          "id": "a233f4ee-0344-45af-9bba-37ff58e744dd",
+          "a": "341cdcba-ad06-4bc3-8b8b-ba9453de625d",
+          "b": "e1f98131-cb73-4866-83a2-f62843eb0d12"
+        },
+        {
+          "id": "2bbc2d8a-b9f5-4f68-adf1-485cb1b21a6c",
+          "a": "e1f98131-cb73-4866-83a2-f62843eb0d12",
+          "b": "16058027-520b-4b21-804d-4ddacd90df54"
+        },
+        {
+          "id": "024ea3fd-d55f-45c5-9032-444a14ca5c79",
+          "a": "16058027-520b-4b21-804d-4ddacd90df54",
+          "b": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0"
+        }
+      ],
+      "relations": [
+        {
+          "id": "80dc32a9-a412-4e4d-8653-8be444743b70",
+          "type": "line",
+          "point": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "through": "341cdcba-ad06-4bc3-8b8b-ba9453de625d",
+          "axis": "y"
+        },
+        {
+          "id": "819b0247-b03a-49b5-ba5e-1563e232448e",
+          "type": "line",
+          "point": "341cdcba-ad06-4bc3-8b8b-ba9453de625d",
+          "through": "e1f98131-cb73-4866-83a2-f62843eb0d12",
+          "axis": "x"
+        },
+        {
+          "id": "58082248-10fd-482c-b03c-b3120278d250",
+          "type": "line",
+          "point": "e1f98131-cb73-4866-83a2-f62843eb0d12",
+          "through": "16058027-520b-4b21-804d-4ddacd90df54",
+          "axis": "y"
+        },
+        {
+          "id": "8607729f-e4c7-4416-b183-2c8e1c159d52",
+          "type": "line",
+          "point": "16058027-520b-4b21-804d-4ddacd90df54",
+          "through": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "axis": "x"
+        },
+        {
+          "id": "37cbca67-1420-4fab-a4db-2ec57f8e1488",
+          "type": "line",
+          "point": "16058027-520b-4b21-804d-4ddacd90df54",
+          "through": "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-2:end",
+          "axis": "y"
+        },
+        {
+          "id": "05b00d37-a56b-4c70-b434-a124356ff79b",
+          "type": "midpoint",
+          "point": "eb0f2282-c5ea-4e1e-b0ce-7e3feae09964",
+          "a": "e1f98131-cb73-4866-83a2-f62843eb0d12",
+          "b": "16058027-520b-4b21-804d-4ddacd90df54"
+        },
+        {
+          "id": "ac0218ef-b801-45cc-ba7c-df584c33c013",
+          "type": "midpoint",
+          "point": "eb0f2282-c5ea-4e1e-b0ce-7e3feae09964",
+          "a": "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-5:end",
+          "b": "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-6:end"
+        },
+        {
+          "id": "6fb0932f-b8eb-4b34-bfa6-aeb06b63de46",
+          "type": "line",
+          "point": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "through": "tv:d40661f6-6b82-44ff-8182-25f3eed1e84f:p-c79a7d8b-4821-445b-81dd-c35cc4338384:start",
+          "axis": "y"
+        },
+        {
+          "id": "dbf14e38-f398-4b0e-8e7c-319ecb49d190",
+          "type": "distance",
+          "a": "16058027-520b-4b21-804d-4ddacd90df54",
+          "b": "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-3:end",
+          "value": 3
+        }
+      ],
+      "topologyRefs": {
+        "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-2:end": {
+          "kind": "partVertex",
+          "partId": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0",
+          "corner": "c-2",
+          "cap": "end"
+        },
+        "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-5:end": {
+          "kind": "partVertex",
+          "partId": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0",
+          "corner": "c-5",
+          "cap": "end"
+        },
+        "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-6:end": {
+          "kind": "partVertex",
+          "partId": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0",
+          "corner": "c-6",
+          "cap": "end"
+        },
+        "tv:d40661f6-6b82-44ff-8182-25f3eed1e84f:p-c79a7d8b-4821-445b-81dd-c35cc4338384:start": {
+          "kind": "extrudeVertex",
+          "featureId": "5a0983d8-6731-402b-9e1b-d631ed978401",
+          "partId": "d40661f6-6b82-44ff-8182-25f3eed1e84f",
+          "sketchId": "105ecf54-b3d3-4d97-ac98-e9d8d6713633",
+          "pointId": "c79a7d8b-4821-445b-81dd-c35cc4338384",
+          "cap": "start"
+        },
+        "tv:9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0:c-3:end": {
+          "kind": "partVertex",
+          "partId": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0",
+          "corner": "c-3",
+          "cap": "end"
+        }
+      },
+      "hidden": false
+    },
+    {
+      "id": "6a3d6e1a-1e62-49cb-9ccc-aff6f5dabfc9",
+      "name": "Sketch 9",
+      "plane": "face:71d25331-a2e9-412a-b9fd-57558e7b7e17:end",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -34.1333,
+          -19.133300000000006,
+          63.599999237060544
+        ],
+        "x": [
+          0,
+          -1,
+          0
+        ],
+        "y": [
+          0,
+          0,
+          1
+        ],
+        "normal": [
+          -1,
+          0,
+          0
+        ]
+      },
+      "points": [
+        {
+          "id": "f1b9de2d-1bd6-4f1c-baa0-f3c5e0a14363",
+          "at": [
+            -1.6,
+            3.2
+          ]
+        },
+        {
+          "id": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "at": [
+            -3.2,
+            -3.4
+          ]
+        },
+        {
+          "id": "010dfde7-313d-4d05-8fc3-4607533db953",
+          "at": [
+            0,
+            -3.4
+          ]
+        },
+        {
+          "id": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "at": [
+            0,
+            3.2
+          ]
+        },
+        {
+          "id": "02a65fe4-fdf6-4cbd-9837-8cb49f781097",
+          "at": [
+            -3.2,
+            3.2
+          ]
+        },
+        {
+          "id": "5395a00e-580c-4689-bde0-3222ce685b9f",
+          "at": [
+            -1.6,
+            -0.1
+          ]
+        },
+        {
+          "id": "32e6ea14-147d-4b7e-8adb-677a63aa9fcd",
+          "at": [
+            -10.2,
+            -3.4
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "58489aca-90b7-4cbb-b580-94f7e9a39029",
+          "a": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "b": "010dfde7-313d-4d05-8fc3-4607533db953"
+        },
+        {
+          "id": "eec65624-ed08-41d3-b8c6-5aac913e3011",
+          "a": "010dfde7-313d-4d05-8fc3-4607533db953",
+          "b": "c6a25e33-219b-4ae0-9224-38e9ca91716d"
+        },
+        {
+          "id": "b0bb7276-9d38-4969-ba1f-69a7adf85b62",
+          "a": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "b": "02a65fe4-fdf6-4cbd-9837-8cb49f781097"
+        },
+        {
+          "id": "8b66638e-f37e-454c-8a96-8cbd1bf408ce",
+          "a": "02a65fe4-fdf6-4cbd-9837-8cb49f781097",
+          "b": "5be09b99-b47e-4de7-8a76-42ea65af8e02"
+        },
+        {
+          "id": "fde2e3f8-6747-4107-b501-29d311a693e4",
+          "a": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "b": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "construction": true
+        }
+      ],
+      "relations": [
+        {
+          "id": "bc6d182c-ecf2-4842-897a-84fb9d1abd9e",
+          "type": "midpoint",
+          "point": "f1b9de2d-1bd6-4f1c-baa0-f3c5e0a14363",
+          "a": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--309333:-231333:668000:mesh",
+          "b": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--309333:-119333:668000:mesh"
+        },
+        {
+          "id": "e20c06b1-be7e-4762-93be-1ed47ed769a7",
+          "type": "line",
+          "point": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "through": "010dfde7-313d-4d05-8fc3-4607533db953",
+          "axis": "y"
+        },
+        {
+          "id": "7173fd59-a7c7-4d5b-beb0-2621cc30f13a",
+          "type": "line",
+          "point": "010dfde7-313d-4d05-8fc3-4607533db953",
+          "through": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "axis": "x"
+        },
+        {
+          "id": "708930cd-fd9e-472a-9365-2beae612a245",
+          "type": "line",
+          "point": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "through": "02a65fe4-fdf6-4cbd-9837-8cb49f781097",
+          "axis": "y"
+        },
+        {
+          "id": "e8a5d68e-c5b9-4ee5-9796-8a8e654f8a5c",
+          "type": "line",
+          "point": "02a65fe4-fdf6-4cbd-9837-8cb49f781097",
+          "through": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "axis": "x"
+        },
+        {
+          "id": "3a8343f5-0116-448d-9ce3-f84f545d921c",
+          "type": "line",
+          "point": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "through": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-231333:668000:mesh",
+          "toward": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-119333:668000:mesh"
+        },
+        {
+          "id": "fe8c7171-8396-491a-9821-b1bffe42d7a7",
+          "type": "midpoint",
+          "point": "5395a00e-580c-4689-bde0-3222ce685b9f",
+          "a": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "b": "c6a25e33-219b-4ae0-9224-38e9ca91716d"
+        },
+        {
+          "id": "cecef5b6-04e6-4ba1-b439-fd5b12a28265",
+          "type": "line",
+          "point": "5395a00e-580c-4689-bde0-3222ce685b9f",
+          "through": "f1b9de2d-1bd6-4f1c-baa0-f3c5e0a14363",
+          "axis": "x"
+        },
+        {
+          "id": "76a2cf89-f4b6-483d-8957-435445ac7016",
+          "type": "distance",
+          "a": "c6a25e33-219b-4ae0-9224-38e9ca91716d",
+          "b": "02a65fe4-fdf6-4cbd-9837-8cb49f781097",
+          "value": 3.2,
+          "variable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5"
+        },
+        {
+          "id": "2e4e4fb2-05ce-4c7f-a06b-112411ad3dc7",
+          "type": "midpoint",
+          "point": "32e6ea14-147d-4b7e-8adb-677a63aa9fcd",
+          "a": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-89333:568000:mesh",
+          "b": "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-89333:636000:mesh"
+        },
+        {
+          "id": "36dd4430-cfb9-4ac1-87a5-deeb66d88424",
+          "type": "line",
+          "point": "5be09b99-b47e-4de7-8a76-42ea65af8e02",
+          "through": "32e6ea14-147d-4b7e-8adb-677a63aa9fcd",
+          "axis": "y"
+        }
+      ],
+      "topologyRefs": {
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--309333:-231333:668000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--309333:-231333:668000",
+          "cap": "mesh"
+        },
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--309333:-119333:668000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--309333:-119333:668000",
+          "cap": "mesh"
+        },
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-231333:668000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--341333:-231333:668000",
+          "cap": "mesh"
+        },
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-119333:668000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--341333:-119333:668000",
+          "cap": "mesh"
+        },
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-89333:568000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--341333:-89333:568000",
+          "cap": "mesh"
+        },
+        "tv:71d25331-a2e9-412a-b9fd-57558e7b7e17:m--341333:-89333:636000:mesh": {
+          "kind": "partVertex",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "corner": "m--341333:-89333:636000",
+          "cap": "mesh"
+        }
+      },
+      "hidden": false
+    },
+    {
+      "id": "4c2729db-4945-4fd5-b897-017929cac05d",
+      "name": "Sketch 10",
+      "plane": "face:8ff6dcef-bf21-4945-af25-306b3a7109b6:end",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -60,
+          45,
+          60
+        ],
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "y": [
+          0,
+          1,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      },
+      "points": [
+        {
+          "id": "d6d97f86-9463-492b-8d14-6075ceb582c4",
+          "at": [
+            0,
+            -90
+          ]
+        },
+        {
+          "id": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "at": [
+            120,
+            -90
+          ]
+        },
+        {
+          "id": "42487be5-0981-494a-82ab-5f689d8ac1ec",
+          "at": [
+            120,
+            0
+          ]
+        },
+        {
+          "id": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "at": [
+            0,
+            0
+          ]
+        }
+      ],
+      "lines": [
+        {
+          "id": "fab63b01-0156-4e9d-be9a-d74c94aae0e9",
+          "a": "d6d97f86-9463-492b-8d14-6075ceb582c4",
+          "b": "500a7b32-a46f-49ab-b4f1-d07366e175f0"
+        },
+        {
+          "id": "2e3ec7fa-f616-46b4-b27c-d67d5da2e820",
+          "a": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "b": "42487be5-0981-494a-82ab-5f689d8ac1ec"
+        },
+        {
+          "id": "5ccf8440-a0a6-4551-9311-01f15c550f27",
+          "a": "42487be5-0981-494a-82ab-5f689d8ac1ec",
+          "b": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40"
+        },
+        {
+          "id": "8d4a90a6-935a-40c0-a65d-74b61ea00a72",
+          "a": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "b": "d6d97f86-9463-492b-8d14-6075ceb582c4"
+        }
+      ],
+      "relations": [
+        {
+          "id": "7a7e3e28-c8ef-45d7-9af4-4aeafcc3740c",
+          "type": "line",
+          "point": "d6d97f86-9463-492b-8d14-6075ceb582c4",
+          "through": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "axis": "y"
+        },
+        {
+          "id": "2270329a-99a2-4359-857f-652974dca4a0",
+          "type": "line",
+          "point": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "through": "42487be5-0981-494a-82ab-5f689d8ac1ec",
+          "axis": "x"
+        },
+        {
+          "id": "930e7e6f-92cb-4c5c-a0f0-2829b6edc2a6",
+          "type": "line",
+          "point": "42487be5-0981-494a-82ab-5f689d8ac1ec",
+          "through": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "axis": "y"
+        },
+        {
+          "id": "5e5224c2-4887-4f6f-8471-48917c06eb72",
+          "type": "line",
+          "point": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "through": "d6d97f86-9463-492b-8d14-6075ceb582c4",
+          "axis": "x"
+        },
+        {
+          "id": "88ce04da-96c9-486f-9e42-cf96b3d9a680",
+          "type": "line",
+          "point": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "through": "187b437a-3d5c-44c8-823b-fd0df47911c0",
+          "axis": "x"
+        },
+        {
+          "id": "72d0436a-6d42-48bd-8e08-1d13ad8e20c6",
+          "type": "line",
+          "point": "c57ff90d-9e50-4d75-b4ed-cabcd3c1eb40",
+          "through": "187b437a-3d5c-44c8-823b-fd0df47911c0",
+          "axis": "y"
+        },
+        {
+          "id": "89799bf3-6409-4b06-bb5c-6ff56d9b5558",
+          "type": "line",
+          "point": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "through": "2cdbe179-9cb4-477b-8316-c0b065b2c125",
+          "axis": "x"
+        },
+        {
+          "id": "f258ff01-577a-42de-9cc0-8dd32575729b",
+          "type": "line",
+          "point": "500a7b32-a46f-49ab-b4f1-d07366e175f0",
+          "through": "2cdbe179-9cb4-477b-8316-c0b065b2c125",
+          "axis": "y"
+        }
+      ],
+      "hidden": false
+    },
+    {
+      "id": "5b859ebf-9fc8-46e2-adaa-c84afe0ce64d",
+      "name": "Sketch 11",
+      "plane": "face:d8ec8492-b773-4f5e-8267-22737866d754:end",
+      "curves": [],
+      "planeFrame": {
+        "origin": [
+          -60,
+          45,
+          63.2
+        ],
+        "x": [
+          1,
+          0,
+          0
+        ],
+        "y": [
+          0,
+          1,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      },
+      "points": [
+        {
+          "id": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "at": [
+            27.4667,
+            -62.5333
+          ]
+        },
+        {
+          "id": "125bcf2a-7380-4c30-a0d4-4134761c7938",
+          "at": [
+            29.0667,
+            -53.9333
+          ]
+        },
+        {
+          "id": "f8826763-0186-4fc7-bd8e-4e7be113915f",
+          "at": [
+            27.4667,
+            -53.5857
+          ]
+        }
+      ],
+      "arcs": [
+        {
+          "id": "7fd9316c-c955-4556-a768-0faece4d066e",
+          "center": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "start": "125bcf2a-7380-4c30-a0d4-4134761c7938",
+          "end": "125bcf2a-7380-4c30-a0d4-4134761c7938",
+          "full": true,
+          "clockwise": true,
+          "construction": true
+        },
+        {
+          "id": "cfc28c73-e553-470c-b3b9-13332d8b3881",
+          "center": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "start": "f8826763-0186-4fc7-bd8e-4e7be113915f",
+          "end": "f8826763-0186-4fc7-bd8e-4e7be113915f",
+          "full": true,
+          "clockwise": true
+        }
+      ],
+      "relations": [
+        {
+          "id": "d514ea5c-8640-4afc-ae3d-3380fe1fdece",
+          "type": "line",
+          "point": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "through": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "axis": "x"
+        },
+        {
+          "id": "b008a568-bd0f-483a-bffc-ca8f4a72d05c",
+          "type": "line",
+          "point": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "through": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+          "axis": "y"
+        },
+        {
+          "id": "94b98d35-f0a3-4884-9833-5140ead6e580",
+          "type": "line",
+          "point": "125bcf2a-7380-4c30-a0d4-4134761c7938",
+          "through": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "axis": "x"
+        },
+        {
+          "id": "3a211934-5f90-42f9-ada2-6cf8096db86a",
+          "type": "line",
+          "point": "125bcf2a-7380-4c30-a0d4-4134761c7938",
+          "through": "bcf370f4-482d-42a4-9ae2-58eb547bc5b0",
+          "axis": "y"
+        },
+        {
+          "id": "3d00b02c-a444-4453-8e49-3ffe0bb5d067",
+          "type": "line",
+          "point": "f8826763-0186-4fc7-bd8e-4e7be113915f",
+          "through": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "axis": "x"
+        },
+        {
+          "id": "a77102c9-a9c7-472d-9dc0-9832e15d1b3b",
+          "type": "distance",
+          "a": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "b": "f8826763-0186-4fc7-bd8e-4e7be113915f",
+          "value": 0.2,
+          "between": "circles",
+          "c": "8e62dec0-ef66-4914-8db5-01702f4a13c7",
+          "d": "125bcf2a-7380-4c30-a0d4-4134761c7938"
+        }
+      ],
+      "hidden": false
     }
   ],
   "features": [
@@ -1309,6 +3208,8 @@
       "targetIds": [
         "336bd929-0aa5-46a4-b23b-3cf99a2e511a"
       ],
+      "toolModes": {},
+      "targetModes": {},
       "keepTools": true,
       "partIds": [
         "336bd929-0aa5-46a4-b23b-3cf99a2e511a"
@@ -1344,6 +3245,8 @@
       "targetIds": [
         "63fd1be4-9aa6-40cc-b53b-86c4d952fded"
       ],
+      "toolModes": {},
+      "targetModes": {},
       "keepTools": true,
       "partIds": [
         "63fd1be4-9aa6-40cc-b53b-86c4d952fded"
@@ -1358,6 +3261,7 @@
         "336bd929-0aa5-46a4-b23b-3cf99a2e511a",
         "63fd1be4-9aa6-40cc-b53b-86c4d952fded"
       ],
+      "sourceModes": {},
       "unite": true,
       "planeRef": {
         "kind": "plane",
@@ -1405,6 +3309,7 @@
         "63fd1be4-9aa6-40cc-b53b-86c4d952fded",
         "8d5f1552-a3fa-4ed3-a658-a726e1ccb411-63fd1be4-9aa6-40cc-b53b-86c4d952fded"
       ],
+      "sourceModes": {},
       "unite": true,
       "planeRef": {
         "kind": "plane",
@@ -1454,6 +3359,7 @@
         "8d5f1552-a3fa-4ed3-a658-a726e1ccb411-63fd1be4-9aa6-40cc-b53b-86c4d952fded",
         "34a5ca81-b295-4c02-b768-4a7721744de0-336bd929-0aa5-46a4-b23b-3cf99a2e511a"
       ],
+      "sourceModes": {},
       "unite": true,
       "planeRef": {
         "kind": "plane",
@@ -1509,8 +3415,481 @@
       "mergeScope": [
         "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098"
       ],
+      "mergeModes": {},
       "partIds": [
         "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098"
+      ]
+    },
+    {
+      "id": "13befd73-9d7a-4bb5-aa4f-eadbe0ac46a9",
+      "name": "Plane 1",
+      "type": "plane",
+      "method": "planePoint",
+      "planeRef": {
+        "kind": "plane",
+        "axis": "z",
+        "key": "plane:z",
+        "partId": "",
+        "featureId": "",
+        "label": "Z plane · Top",
+        "frame": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            1,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "pointRef": {
+        "kind": "solidVertex",
+        "id": "tv:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:m--600000:450000:600000:mesh",
+        "point": [
+          -60,
+          45,
+          60
+        ],
+        "label": "Mirror 3 vertex"
+      }
+    },
+    {
+      "id": "201580ba-8fbf-412b-963a-570161d72cae",
+      "name": "Extrude 5",
+      "type": "extrude",
+      "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+      "end": "upToNext",
+      "reverse": true,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "new",
+      "partIds": [
+        "8ff6dcef-bf21-4945-af25-306b3a7109b6"
+      ]
+    },
+    {
+      "id": "6f777901-0515-46de-80a4-11c9c20d13dd",
+      "name": "Linear pattern 1",
+      "type": "linearPattern",
+      "sourceIds": [
+        "8ff6dcef-bf21-4945-af25-306b3a7109b6"
+      ],
+      "sourceModes": {},
+      "distance": 32.53333282470268,
+      "count": 3,
+      "reverse": false,
+      "second": false,
+      "direction": {
+        "kind": "edge",
+        "id": "te:2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098:e-mesh-3-0",
+        "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+        "featureId": "2b0f090a-5d76-492c-b484-2a3614339892",
+        "recipe": {
+          "kind": "partEdge",
+          "partId": "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098",
+          "key": "mesh-3-0",
+          "cap": "mesh"
+        },
+        "label": "Mirror 3 edge",
+        "a": [
+          -48.79999923706055,
+          -33.79999923706055,
+          60
+        ],
+        "b": [
+          48.79999923706055,
+          -33.79999923706055,
+          60
+        ]
+      },
+      "distanceVariable": "c046e274-476d-4a2f-998d-899d8f7adfbb",
+      "partIds": [
+        "6f777901-0515-46de-80a4-11c9c20d13dd-8ff6dcef-bf21-4945-af25-306b3a7109b6-1-0",
+        "6f777901-0515-46de-80a4-11c9c20d13dd-8ff6dcef-bf21-4945-af25-306b3a7109b6-2-0"
+      ]
+    },
+    {
+      "id": "9350a655-4012-4af1-8f20-de78a799ef71",
+      "name": "Boolean 3",
+      "type": "boolean",
+      "operation": "add",
+      "toolIds": [
+        "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+        "6f777901-0515-46de-80a4-11c9c20d13dd-8ff6dcef-bf21-4945-af25-306b3a7109b6-1-0",
+        "6f777901-0515-46de-80a4-11c9c20d13dd-8ff6dcef-bf21-4945-af25-306b3a7109b6-2-0",
+        "2b0f090a-5d76-492c-b484-2a3614339892-8abf16a3-d89c-410a-996c-7ae4832ea098"
+      ],
+      "targetIds": [],
+      "toolModes": {},
+      "targetModes": {},
+      "keepTools": true,
+      "partIds": [
+        "8ff6dcef-bf21-4945-af25-306b3a7109b6"
+      ]
+    },
+    {
+      "id": "5a0983d8-6731-402b-9e1b-d631ed978401",
+      "name": "Extrude 6",
+      "type": "extrude",
+      "sketchId": "105ecf54-b3d3-4d97-ac98-e9d8d6713633",
+      "end": "blind",
+      "reverse": true,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "new",
+      "depth": 3.2,
+      "depthVariable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5",
+      "partIds": [
+        "d40661f6-6b82-44ff-8182-25f3eed1e84f"
+      ]
+    },
+    {
+      "id": "df2f27c5-b889-4e77-8698-5387e66c5f5d",
+      "name": "Plane 2",
+      "type": "plane",
+      "method": "offset",
+      "planeRef": {
+        "kind": "plane",
+        "axis": "face:8ff6dcef-bf21-4945-af25-306b3a7109b6:end",
+        "key": "plane:face:8ff6dcef-bf21-4945-af25-306b3a7109b6:end",
+        "partId": "8ff6dcef-bf21-4945-af25-306b3a7109b6",
+        "featureId": "201580ba-8fbf-412b-963a-570161d72cae",
+        "label": "Extrude 5 · end",
+        "frame": {
+          "origin": [
+            -60,
+            45,
+            60
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            1,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "offset": 3.6,
+      "offsetReverse": false,
+      "offsetExpression": "$.t+0.4"
+    },
+    {
+      "id": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5",
+      "name": "Linear pattern 2",
+      "type": "linearPattern",
+      "sourceIds": [
+        "d40661f6-6b82-44ff-8182-25f3eed1e84f"
+      ],
+      "sourceModes": {},
+      "distance": 10.000000000000002,
+      "count": 2,
+      "reverse": false,
+      "second": false,
+      "direction": {
+        "kind": "plane",
+        "axis": "face:d40661f6-6b82-44ff-8182-25f3eed1e84f:end",
+        "key": "plane:face:d40661f6-6b82-44ff-8182-25f3eed1e84f:end",
+        "partId": "d40661f6-6b82-44ff-8182-25f3eed1e84f",
+        "featureId": "5a0983d8-6731-402b-9e1b-d631ed978401",
+        "label": "Extrude 6 · end",
+        "frame": {
+          "origin": [
+            -60,
+            45,
+            56.79999923706055
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            1,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "distanceExpression": "$.t*3+0.4",
+      "partIds": [
+        "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0"
+      ]
+    },
+    {
+      "id": "a7f225e6-66a8-4886-bb1c-123113699d69",
+      "name": "Extrude 7",
+      "type": "extrude",
+      "sketchId": "e818c979-d176-42d3-b3c0-0ea42c1ccba3",
+      "end": "upToNext",
+      "reverse": true,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "remove",
+      "mergeAll": false,
+      "mergeScope": [
+        "d40661f6-6b82-44ff-8182-25f3eed1e84f"
+      ],
+      "mergeModes": {},
+      "partIds": [
+        "d40661f6-6b82-44ff-8182-25f3eed1e84f"
+      ]
+    },
+    {
+      "id": "2816bd85-5e15-4007-9c7f-6c58c39b1e82",
+      "name": "Extrude 8",
+      "type": "extrude",
+      "sketchId": "08c3afcf-7a42-42e8-839f-c6c2d0b10ccf",
+      "end": "blind",
+      "reverse": false,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "new",
+      "depth": 3.2,
+      "depthVariable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5",
+      "partIds": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ]
+    },
+    {
+      "id": "0705b866-3a7a-462a-bb02-26265ccec82a",
+      "name": "Boolean 4",
+      "type": "boolean",
+      "operation": "subtract",
+      "toolIds": [
+        "d40661f6-6b82-44ff-8182-25f3eed1e84f",
+        "9156fa1b-613e-415f-9ae4-9bc4b9912bc5-d40661f6-6b82-44ff-8182-25f3eed1e84f-1-0"
+      ],
+      "targetIds": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ],
+      "toolModes": {},
+      "targetModes": {},
+      "keepTools": true,
+      "partIds": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ]
+    },
+    {
+      "id": "e5eab201-be87-41d9-a30f-32ec89d98f43",
+      "name": "Extrude 9",
+      "type": "extrude",
+      "sketchId": "6a3d6e1a-1e62-49cb-9ccc-aff6f5dabfc9",
+      "end": "upToNext",
+      "reverse": true,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "remove",
+      "mergeAll": false,
+      "mergeScope": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ],
+      "mergeModes": {},
+      "partIds": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ]
+    },
+    {
+      "id": "00b8d0e4-eab6-49ab-adbc-181817df1641",
+      "name": "Mate connector 1",
+      "type": "mateConnector",
+      "originRef": {
+        "kind": "plane",
+        "axis": "face:71d25331-a2e9-412a-b9fd-57558e7b7e17:mesh:0.000:0.000:1.000:60.20",
+        "key": "plane:face:71d25331-a2e9-412a-b9fd-57558e7b7e17:mesh:0.000:0.000:1.000:60.20",
+        "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+        "featureId": "2816bd85-5e15-4007-9c7f-6c58c39b1e82",
+        "label": "Extrude 8 · face",
+        "frame": {
+          "origin": [
+            -34.13330078125,
+            -19.13330078125,
+            60.20000076293945
+          ],
+          "x": [
+            1,
+            0,
+            0
+          ],
+          "y": [
+            0,
+            1,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      },
+      "realign": false,
+      "flipZ": false,
+      "rotate": 0,
+      "zRef": {
+        "kind": "edge",
+        "id": "te:71d25331-a2e9-412a-b9fd-57558e7b7e17:e-mesh-3-0",
+        "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+        "featureId": "2816bd85-5e15-4007-9c7f-6c58c39b1e82",
+        "recipe": {
+          "kind": "partEdge",
+          "partId": "71d25331-a2e9-412a-b9fd-57558e7b7e17",
+          "key": "mesh-3-0",
+          "cap": "mesh"
+        },
+        "label": "Extrude 8 edge",
+        "a": [
+          -34.13330078125,
+          -19.13330078125,
+          60.20000076293945
+        ],
+        "b": [
+          -34.13330078125,
+          -15.933300018310547,
+          60.20000076293945
+        ]
+      }
+    },
+    {
+      "id": "e82eda5a-8b41-492b-a284-41a1cc732340",
+      "name": "Transform 1",
+      "type": "transform",
+      "method": "mateConnector",
+      "sourceIds": [
+        "71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ],
+      "sourceModes": {},
+      "copy": true,
+      "flipZ": true,
+      "rotate": 1,
+      "fromRef": {
+        "kind": "mateConnector",
+        "featureId": "00b8d0e4-eab6-49ab-adbc-181817df1641",
+        "label": "Mate connector 1"
+      },
+      "toRef": {
+        "kind": "mateConnector",
+        "featureId": "00b8d0e4-eab6-49ab-adbc-181817df1641",
+        "label": "Mate connector 1"
+      },
+      "partIds": [
+        "e82eda5a-8b41-492b-a284-41a1cc732340-71d25331-a2e9-412a-b9fd-57558e7b7e17"
+      ]
+    },
+    {
+      "id": "9885f811-15cd-4ad6-ab76-959baaa67da2",
+      "name": "Extrude 10",
+      "type": "extrude",
+      "sketchId": "4c2729db-4945-4fd5-b897-017929cac05d",
+      "end": "blind",
+      "reverse": false,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "new",
+      "depth": 3.2,
+      "depthVariable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5",
+      "partIds": [
+        "d8ec8492-b773-4f5e-8267-22737866d754"
+      ]
+    },
+    {
+      "id": "6618125d-ef8d-4324-b10e-d555dd3d70f3",
+      "name": "lid dial hole",
+      "type": "extrude",
+      "sketchId": "5b859ebf-9fc8-46e2-adaa-c84afe0ce64d",
+      "end": "blind",
+      "reverse": true,
+      "startOffset": 0,
+      "startReverse": false,
+      "offset": 0,
+      "offsetReverse": false,
+      "operation": "new",
+      "depth": 3.2,
+      "depthVariable": "25f3b242-5519-4eaf-8bfd-c9f1cbfc9ea5",
+      "partIds": [
+        "c58ff620-986d-4c72-82fd-5e10cd4d0567"
+      ]
+    },
+    {
+      "id": "237bf379-16d2-4ad1-b653-d1cd849b3235",
+      "name": "Linear pattern 3",
+      "type": "linearPattern",
+      "sourceIds": [
+        "c58ff620-986d-4c72-82fd-5e10cd4d0567"
+      ],
+      "sourceModes": {},
+      "distance": 32.53333282470268,
+      "count": 3,
+      "reverse": true,
+      "second": false,
+      "direction": {
+        "kind": "sketchLine",
+        "sketchId": "4c2729db-4945-4fd5-b897-017929cac05d",
+        "lineId": "5ccf8440-a0a6-4551-9311-01f15c550f27",
+        "label": "Sketch 10 line"
+      },
+      "distanceVariable": "c046e274-476d-4a2f-998d-899d8f7adfbb",
+      "partIds": [
+        "237bf379-16d2-4ad1-b653-d1cd849b3235-c58ff620-986d-4c72-82fd-5e10cd4d0567-1-0",
+        "237bf379-16d2-4ad1-b653-d1cd849b3235-c58ff620-986d-4c72-82fd-5e10cd4d0567-2-0"
+      ]
+    },
+    {
+      "id": "4ac2557c-ddc1-4c0e-a503-5ab4fee3d94a",
+      "name": "Boolean 5",
+      "type": "boolean",
+      "operation": "subtract",
+      "toolIds": [
+        "237bf379-16d2-4ad1-b653-d1cd849b3235"
+      ],
+      "targetIds": [
+        "d8ec8492-b773-4f5e-8267-22737866d754"
+      ],
+      "toolModes": {
+        "237bf379-16d2-4ad1-b653-d1cd849b3235": "bodies"
+      },
+      "targetModes": {},
+      "keepTools": false,
+      "partIds": [
+        "d8ec8492-b773-4f5e-8267-22737866d754"
       ]
     }
   ],
@@ -1566,6 +3945,102 @@
     {
       "kind": "feature",
       "id": "b1f204db-ca86-4b41-a0d0-e01573d44604"
+    },
+    {
+      "kind": "feature",
+      "id": "13befd73-9d7a-4bb5-aa4f-eadbe0ac46a9"
+    },
+    {
+      "kind": "sketch",
+      "id": "84f1931a-cd46-4ce3-afc5-032e7551a805"
+    },
+    {
+      "kind": "feature",
+      "id": "201580ba-8fbf-412b-963a-570161d72cae"
+    },
+    {
+      "kind": "feature",
+      "id": "6f777901-0515-46de-80a4-11c9c20d13dd"
+    },
+    {
+      "kind": "feature",
+      "id": "9350a655-4012-4af1-8f20-de78a799ef71"
+    },
+    {
+      "kind": "sketch",
+      "id": "105ecf54-b3d3-4d97-ac98-e9d8d6713633"
+    },
+    {
+      "kind": "feature",
+      "id": "5a0983d8-6731-402b-9e1b-d631ed978401"
+    },
+    {
+      "kind": "feature",
+      "id": "df2f27c5-b889-4e77-8698-5387e66c5f5d"
+    },
+    {
+      "kind": "feature",
+      "id": "9156fa1b-613e-415f-9ae4-9bc4b9912bc5"
+    },
+    {
+      "kind": "sketch",
+      "id": "e818c979-d176-42d3-b3c0-0ea42c1ccba3"
+    },
+    {
+      "kind": "feature",
+      "id": "a7f225e6-66a8-4886-bb1c-123113699d69"
+    },
+    {
+      "kind": "sketch",
+      "id": "08c3afcf-7a42-42e8-839f-c6c2d0b10ccf"
+    },
+    {
+      "kind": "feature",
+      "id": "2816bd85-5e15-4007-9c7f-6c58c39b1e82"
+    },
+    {
+      "kind": "feature",
+      "id": "0705b866-3a7a-462a-bb02-26265ccec82a"
+    },
+    {
+      "kind": "sketch",
+      "id": "6a3d6e1a-1e62-49cb-9ccc-aff6f5dabfc9"
+    },
+    {
+      "kind": "feature",
+      "id": "e5eab201-be87-41d9-a30f-32ec89d98f43"
+    },
+    {
+      "kind": "feature",
+      "id": "00b8d0e4-eab6-49ab-adbc-181817df1641"
+    },
+    {
+      "kind": "feature",
+      "id": "e82eda5a-8b41-492b-a284-41a1cc732340"
+    },
+    {
+      "kind": "sketch",
+      "id": "4c2729db-4945-4fd5-b897-017929cac05d"
+    },
+    {
+      "kind": "feature",
+      "id": "9885f811-15cd-4ad6-ab76-959baaa67da2"
+    },
+    {
+      "kind": "sketch",
+      "id": "5b859ebf-9fc8-46e2-adaa-c84afe0ce64d"
+    },
+    {
+      "kind": "feature",
+      "id": "6618125d-ef8d-4324-b10e-d555dd3d70f3"
+    },
+    {
+      "kind": "feature",
+      "id": "237bf379-16d2-4ad1-b653-d1cd849b3235"
+    },
+    {
+      "kind": "feature",
+      "id": "4ac2557c-ddc1-4c0e-a503-5ab4fee3d94a"
     }
   ],
   "objects": [],
@@ -1582,6 +4057,27 @@
         "name": "h",
         "value": 60,
         "source": "60"
+      },
+      {
+        "id": "c046e274-476d-4a2f-998d-899d8f7adfbb",
+        "name": "s",
+        "value": 32.53333282470268,
+        "source": "32.5333",
+        "measured": true,
+        "refs": [
+          {
+            "kind": "point",
+            "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+            "pointId": "3862ebfa-7c2d-4784-9b6e-57ef562f0802",
+            "label": "Sketch 5 point"
+          },
+          {
+            "kind": "point",
+            "sketchId": "84f1931a-cd46-4ce3-afc5-032e7551a805",
+            "pointId": "8186b9d5-8748-4ad1-ba35-c0f12eaf64d9",
+            "label": "Sketch 5 point"
+          }
+        ]
       }
     ]
   },
@@ -1589,19 +4085,19 @@
     "mode": "3d",
     "3d": {
       "position": [
-        -154.35144979368047,
-        -154.86839381450153,
-        216.05347226858433
+        88.94086847073493,
+        -332.7489383515342,
+        358.6941004717982
       ],
       "target": [
-        15.658092527241637,
-        20.942700248457758,
-        30
+        -17.40339239435347,
+        -11.831631841294694,
+        59.18410439554408
       ],
       "up": [
-        0.43575897629749355,
-        0.42067932866255475,
-        0.7957028446676452
+        -0.06183046005546643,
+        0.6699697893131412,
+        0.7398090805180987
       ],
       "near": 0.4038873605350879,
       "far": 19912.12695821318,
