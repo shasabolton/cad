@@ -672,3 +672,260 @@ export function boxesOverlap(a, b, gap = 1e-4) {
     && a.min[1] <= b.max[1] + gap && a.max[1] >= b.min[1] - gap
     && a.min[2] <= b.max[2] + gap && a.max[2] >= b.min[2] - gap;
 }
+
+const FACE_PLANE_MM = 0.25;
+const FACE_NORMAL_DOT = 0.98;
+const CURVE_CLOSE_MM = 1e-6;
+
+function isEnum(value, enumeration, name) {
+  if (!enumeration) return false;
+  const expected = enumeration[name];
+  if (value === expected) return true;
+  if (value && expected && value.value !== undefined && expected.value !== undefined) {
+    return value.value === expected.value;
+  }
+  return false;
+}
+
+function xyzOf(point) {
+  const xyz = [point.X(), point.Y(), point.Z()];
+  drop(point);
+  return xyz;
+}
+
+function dist3(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function faceOutwardNormal(face) {
+  const surf = new oc.BRepAdaptor_Surface(face, true);
+  try {
+    if (!isEnum(surf.GetType(), oc.GeomAbs_SurfaceType, "GeomAbs_Plane")) return null;
+    const plane = surf.Plane();
+    const axis = plane.Axis();
+    const dir = axis.Direction();
+    const loc = plane.Location();
+    let normal = [dir.X(), dir.Y(), dir.Z()];
+    if (face.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED) {
+      normal = [-normal[0], -normal[1], -normal[2]];
+    }
+    const origin = [loc.X(), loc.Y(), loc.Z()];
+    drop(loc); drop(dir); drop(axis); drop(plane);
+    return { origin, normal };
+  } finally {
+    drop(surf);
+  }
+}
+
+function faceMatchesFront(face, point, normal) {
+  const plane = faceOutwardNormal(face);
+  if (!plane) return false;
+  const dot = plane.normal[0] * normal[0] + plane.normal[1] * normal[1] + plane.normal[2] * normal[2];
+  if (dot < FACE_NORMAL_DOT) return false;
+  const dx = point[0] - plane.origin[0];
+  const dy = point[1] - plane.origin[1];
+  const dz = point[2] - plane.origin[2];
+  return Math.abs(dx * plane.normal[0] + dy * plane.normal[1] + dz * plane.normal[2]) <= FACE_PLANE_MM;
+}
+
+function findFrontFace(shape, point, normal) {
+  let best = null;
+  let bestArea = -1;
+  const explorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  while (explorer.More()) {
+    const face = oc.TopoDS.Face(explorer.Current());
+    explorer.Next();
+    if (!faceMatchesFront(face, point, normal)) continue;
+    const area = faceArea(face);
+    if (area > bestArea) {
+      best = face;
+      bestArea = area;
+    }
+  }
+  drop(explorer);
+  return best;
+}
+
+function sampleCurvePoints(adaptor, reversed) {
+  const discret = new oc.GCPnts_TangentialDeflection(adaptor, ANGULAR_DEFLECTION, LINEAR_DEFLECTION);
+  const samples = [];
+  const count = discret.NbPoints();
+  for (let i = 1; i <= count; i++) samples.push(xyzOf(discret.Value(i)));
+  drop(discret);
+  if (samples.length < 2) {
+    samples.push(xyzOf(adaptor.Value(adaptor.FirstParameter())));
+    samples.push(xyzOf(adaptor.Value(adaptor.LastParameter())));
+  }
+  if (reversed) samples.reverse();
+  return samples;
+}
+
+function curveFromAdaptor(adaptor, reversed) {
+  const first = adaptor.FirstParameter();
+  const last = adaptor.LastParameter();
+  const startU = reversed ? last : first;
+  const endU = reversed ? first : last;
+  const midU = (first + last) * 0.5;
+  const start = xyzOf(adaptor.Value(startU));
+  const end = xyzOf(adaptor.Value(endU));
+  const mid = xyzOf(adaptor.Value(midU));
+  const closed = adaptor.IsClosed() || dist3(start, end) <= CURVE_CLOSE_MM;
+  const type = adaptor.GetType();
+
+  if (isEnum(type, oc.GeomAbs_CurveType, "GeomAbs_Line")) {
+    return { type: "line", start, end };
+  }
+
+  if (isEnum(type, oc.GeomAbs_CurveType, "GeomAbs_Circle")) {
+    const circ = adaptor.Circle();
+    const center = xyzOf(circ.Location());
+    const radius = circ.Radius();
+    const axis = circ.Axis();
+    const dir = axis.Direction();
+    const normal = [dir.X(), dir.Y(), dir.Z()];
+    drop(dir); drop(axis); drop(circ);
+    if (closed) return { type: "circle", center, radius, normal, start, mid };
+    return { type: "arc", start, end, center, radius, mid };
+  }
+
+  if (isEnum(type, oc.GeomAbs_CurveType, "GeomAbs_Ellipse")) {
+    const ellipse = adaptor.Ellipse();
+    const center = xyzOf(ellipse.Location());
+    const major = ellipse.MajorRadius();
+    const minor = ellipse.MinorRadius();
+    const xAxis = ellipse.XAxis();
+    const yAxis = ellipse.YAxis();
+    const xDir = xAxis.Direction();
+    const yDir = yAxis.Direction();
+    const x = [xDir.X(), xDir.Y(), xDir.Z()];
+    const y = [yDir.X(), yDir.Y(), yDir.Z()];
+    drop(xDir); drop(yDir); drop(xAxis); drop(yAxis); drop(ellipse);
+    return {
+      type: "ellipse",
+      start,
+      end: closed ? start : end,
+      center,
+      major,
+      minor,
+      x,
+      y,
+      mid,
+      closed,
+    };
+  }
+
+  return { type: "polyline", points: sampleCurvePoints(adaptor, reversed) };
+}
+
+function curveEnds(curve) {
+  if (!curve) return null;
+  if (curve.type === "polyline") {
+    const points = curve.points || [];
+    if (points.length < 2) return null;
+    return [points[0], points[points.length - 1]];
+  }
+  if (curve.type === "circle") return [curve.start, curve.start];
+  return [curve.start, curve.end];
+}
+
+function reverseCurve(curve) {
+  if (!curve) return curve;
+  if (curve.type === "line" || curve.type === "arc") {
+    return { ...curve, start: curve.end, end: curve.start };
+  }
+  if (curve.type === "ellipse") {
+    return { ...curve, start: curve.end, end: curve.start };
+  }
+  if (curve.type === "polyline") {
+    return { ...curve, points: [...(curve.points || [])].reverse() };
+  }
+  return curve;
+}
+
+function chainCurves(curves) {
+  if (curves.length < 2) return curves;
+  const unused = curves.slice();
+  const chained = [unused.shift()];
+  while (unused.length) {
+    const prev = curveEnds(chained[chained.length - 1]);
+    let best = 0;
+    let bestDist = Infinity;
+    let reverse = false;
+    for (let i = 0; i < unused.length; i++) {
+      const ends = curveEnds(unused[i]);
+      if (!prev || !ends) continue;
+      const toStart = dist3(prev[1], ends[0]);
+      const toEnd = dist3(prev[1], ends[1]);
+      if (toStart < bestDist) {
+        bestDist = toStart;
+        best = i;
+        reverse = false;
+      }
+      if (toEnd < bestDist) {
+        bestDist = toEnd;
+        best = i;
+        reverse = true;
+      }
+    }
+    let next = unused.splice(best, 1)[0];
+    if (reverse) next = reverseCurve(next);
+    chained.push(next);
+  }
+  return chained;
+}
+
+function curvesFromWire(wire, face) {
+  const curves = [];
+  const explorer = new oc.BRepTools_WireExplorer(wire, face);
+  while (explorer.More()) {
+    const edge = oc.TopoDS.Edge(explorer.Current());
+    const orientation = explorer.Orientation();
+    explorer.Next();
+    if (oc.BRep_Tool.Degenerated(edge)) continue;
+    const adaptor = new oc.BRepAdaptor_Curve(edge);
+    const reversed = orientation !== edge.Orientation();
+    try {
+      const curve = curveFromAdaptor(adaptor, reversed);
+      if (curve) curves.push(curve);
+    } finally {
+      drop(adaptor);
+    }
+  }
+  drop(explorer);
+  return chainCurves(curves);
+}
+
+function wiresOfFace(face) {
+  const wires = [];
+  const explorer = new oc.TopExp_Explorer(face, oc.TopAbs_ShapeEnum.TopAbs_WIRE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  while (explorer.More()) {
+    wires.push(oc.TopoDS.Wire(explorer.Current()));
+    explorer.Next();
+  }
+  drop(explorer);
+  const outer = oc.BRepTools.OuterWire(face);
+  wires.sort((a, b) => {
+    const aOuter = a.IsSame(outer) ? 0 : 1;
+    const bOuter = b.IsSame(outer) ? 0 : 1;
+    return aOuter - bOuter;
+  });
+  drop(outer);
+  return wires;
+}
+
+// Front-face wires of a solid, as analytic curves in the same millimetre
+// space as the B-rep. Circles and arcs stay circles and arcs.
+export function planarFaceLoops(shape, point, normal) {
+  requireKernel();
+  if (!shape || shape.IsNull() || !point || !normal) return [];
+  const face = findFrontFace(shape, point, normal);
+  if (!face) return [];
+  const loops = [];
+  const wires = wiresOfFace(face);
+  wires.forEach((wire, index) => {
+    const curves = curvesFromWire(wire, face);
+    if (!curves.length) return;
+    loops.push({ kind: index === 0 ? "outer" : "hole", curves });
+  });
+  return loops;
+}
