@@ -639,7 +639,12 @@ let suppressRelationClickId = null;
 const relationLabelOffsets = new Map();
 const relationLabelLayout = new Map();
 const relationLabelSizeCache = new Map();
-let busyWork = false;
+const busyState = {
+  stack: [],
+  painted: false,
+  paintPromise: null,
+};
+let kernelLoaded = false;
 let constraintBusy = false;
 const CONSTRAINT_MODES = [
   { id: "coincident", label: "Coincident", key: "I", hint: "Select two points, a point and the origin, or a point and a line, circle, arc or spline." },
@@ -2169,12 +2174,12 @@ function selectPlane(plane, { reveal = true } = {}) {
   syncSketchChrome();
 }
 
-function selectSketch(sketch, { reveal = true, edit = false } = {}) {
+async function selectSketch(sketch, { reveal = true, edit = false } = {}) {
   const wasEditing = sketchEditing;
   if (!sketch) {
     selectedSketch = null;
     sketchEditing = false;
-    if (wasEditing) endEditorRollback();
+    if (wasEditing) await endEditorRollback();
     rememberExclusiveSelection();
     syncTreeSelection(selectionKey());
     syncNameplate();
@@ -2206,19 +2211,19 @@ function selectSketch(sketch, { reveal = true, edit = false } = {}) {
   syncNameplate();
   syncSketchChrome();
   syncImages();
-  if (edit) beginSketchEditorRollback(sketch);
-  else if (wasEditing) endEditorRollback();
+  if (edit) await beginSketchEditorRollback(sketch);
+  else if (wasEditing) await endEditorRollback();
   rebuildSketchLines();
   paintTopology();
   markDesignSketching();
 }
 
 function editSketch(sketch, options = {}) {
-  if (!sketch) return;
-  selectSketch(sketch, { ...options, edit: true });
+  if (!sketch) return Promise.resolve();
+  return selectSketch(sketch, { ...options, edit: true });
 }
 
-function exitDesignSketchEdit() {
+async function exitDesignSketchEdit({ label = "Updating model…", button = null } = {}) {
   if (!sketchEditing) return;
   relationSelection = null;
   cancelSketchPlanePick();
@@ -2227,9 +2232,9 @@ function exitDesignSketchEdit() {
   sketchPasteDraft = null;
   sketchEditing = false;
   sketchSession = null;
+  await endEditorRollback({ label, button });
   syncSketchChrome();
   syncImages();
-  endEditorRollback();
   rebuildSketchLines();
   rebuildTree();
   paintTopology();
@@ -2252,7 +2257,7 @@ function beginSketchSession() {
   };
 }
 
-function restoreSketchSession() {
+async function restoreSketchSession({ button = null } = {}) {
   if (!sketchSession || !selectedSketch) return;
   const packed = sketchSession.packed;
   const id = sketchSession.id;
@@ -2267,7 +2272,7 @@ function restoreSketchSession() {
       selectedImage = null;
     }
     clearEditorRollback();
-    rebuildFeatures();
+    await rebuildFeatures({ label: "Restoring model…", button });
     rebuildTree();
     applyConsumedSketchVisibility();
     fitDatumPlanes();
@@ -2295,99 +2300,106 @@ function sketchSessionUnchanged() {
   return JSON.stringify(packSketch(selectedSketch)) === JSON.stringify(sketchSession.packed);
 }
 
-function sketchExitWillRebuildSolids() {
-  if (!features.length) return false;
-  const savedRollback = editorRollback;
-  editorRollback = null;
-  try {
-    ensureDesignOrder();
-    const ordered = orderedFeatures();
-    const untilIndex = lastBuiltFeatureIndex(ordered);
-    if (untilIndex < 0) return false;
-    if (importedPartsFingerprint() !== importedSolidPrint) return true;
-    for (let i = 0; i <= untilIndex; i++) {
-      const stage = solidStageCache[i];
-      if (!stage || !stage.snapshot || stage.fingerprint !== stageFingerprint(i, ordered)) {
-        return true;
-      }
-    }
-    return false;
-  } finally {
-    editorRollback = savedRollback;
-  }
+function isBusy() {
+  return busyState.stack.length > 0;
 }
 
-function runBusyUiAction({ label = "Updating model…", button = null, action }) {
-  if (busyWork) return;
-  busyWork = true;
-  if (button) button.setAttribute("data-busy", "true");
-  if (busyLabel) busyLabel.textContent = label;
-  if (busyOverlay) busyOverlay.hidden = false;
-  document.documentElement.dataset.busy = "true";
-  const finish = () => {
-    busyWork = false;
-    if (button) button.removeAttribute("data-busy");
+function syncBusyOverlay() {
+  const active = busyState.stack.length > 0;
+  if (active) {
+    const top = busyState.stack[busyState.stack.length - 1];
+    if (busyLabel) busyLabel.textContent = top.label || "Updating model…";
+    if (busyOverlay) busyOverlay.hidden = false;
+    document.documentElement.dataset.busy = "true";
+  } else {
+    busyState.painted = false;
+    busyState.paintPromise = null;
     if (busyOverlay) busyOverlay.hidden = true;
     delete document.documentElement.dataset.busy;
-  };
-  requestAnimationFrame(() => {
-    setTimeout(() => {
-      try {
-        action();
-      } finally {
-        finish();
-      }
-    }, 0);
-  });
+  }
 }
 
-function requestExitDesignSketchEdit(button = null) {
-  if (!sketchEditing || busyWork) return;
-  if (!sketchExitWillRebuildSolids()) {
-    exitDesignSketchEdit();
-    return;
-  }
-  runBusyUiAction({
-    label: "Updating model…",
-    button,
-    action: () => exitDesignSketchEdit(),
-  });
+function pushBusy({ label = "Updating model…", button = null } = {}) {
+  const prevTop = busyState.stack[busyState.stack.length - 1];
+  const labelChanged = !prevTop || prevTop.label !== label;
+  const token = { label, button };
+  busyState.stack.push(token);
+  if (button) button.setAttribute("data-busy", "true");
+  if (labelChanged) busyState.painted = false;
+  syncBusyOverlay();
+  return token;
 }
 
-function requestCancelDesignSketchEdit(button = null) {
-  if (!sketchEditing || busyWork) return;
-  if (sketchSessionUnchanged() && !sketchExitWillRebuildSolids()) {
-    cancelDesignSketchEdit();
-    return;
+function popBusy(token) {
+  const index = busyState.stack.lastIndexOf(token);
+  if (index >= 0) busyState.stack.splice(index, 1);
+  if (token && token.button) {
+    const stillUsed = busyState.stack.some((entry) => entry.button === token.button);
+    if (!stillUsed) token.button.removeAttribute("data-busy");
   }
-  runBusyUiAction({
-    label: "Restoring model…",
-    button,
-    action: () => cancelDesignSketchEdit(),
-  });
+  syncBusyOverlay();
+}
+
+function waitForBusyPaint() {
+  if (busyState.painted) return Promise.resolve();
+  if (!busyState.paintPromise) {
+    busyState.paintPromise = new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          if (busyState.stack.length > 0) busyState.painted = true;
+          busyState.paintPromise = null;
+          resolve();
+        }, 0);
+      });
+    });
+  }
+  return busyState.paintPromise;
+}
+
+async function runBusy(work, { label = "Updating model…", button = null, paint = true, keepLabel = false } = {}) {
+  const effectiveLabel = keepLabel && busyState.stack.length
+    ? busyState.stack[busyState.stack.length - 1].label
+    : label;
+  const token = pushBusy({ label: effectiveLabel, button });
+  try {
+    if (paint) await waitForBusyPaint();
+    return await work();
+  } finally {
+    popBusy(token);
+  }
+}
+
+async function ensureKernelLoaded() {
+  if (kernelLoaded) return;
+  await runBusy(async () => {
+    await loadKernel();
+    kernelLoaded = true;
+  }, { label: "Loading solid kernel…" });
 }
 
 if (busyOverlay) {
-  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu"]) {
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu", "touchstart", "touchmove", "touchend"]) {
     busyOverlay.addEventListener(type, (event) => {
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
     });
   }
 }
-window.addEventListener("keydown", (event) => {
-  if (!busyWork) return;
-  event.preventDefault();
-  event.stopPropagation();
-}, true);
+for (const type of ["keydown", "keyup", "keypress", "paste", "cut", "drop", "dragover"]) {
+  window.addEventListener(type, (event) => {
+    if (!isBusy()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
 
-function cancelDesignSketchEdit() {
+async function cancelDesignSketchEdit({ button = null } = {}) {
   if (!sketchEditing) return;
   settleHistoryGesture();
   flushHistoryNote();
-  if (!sketchSessionUnchanged()) restoreSketchSession();
+  if (!sketchSessionUnchanged()) await restoreSketchSession({ button });
   sketchSession = null;
-  exitDesignSketchEdit();
+  await exitDesignSketchEdit({ label: "Restoring model…", button });
 }
 
 function clearSketchEditSelection() {
@@ -2503,7 +2515,7 @@ function createSketch(axis) {
   return sketch;
 }
 
-function deleteSketch(sketch, { history = true, rebuild = true } = {}) {
+async function deleteSketch(sketch, { history = true, rebuild = true } = {}) {
   const index = sketches.indexOf(sketch);
   if (index < 0) return;
   if (history) historyNote();
@@ -2511,7 +2523,7 @@ function deleteSketch(sketch, { history = true, rebuild = true } = {}) {
   sketches.splice(index, 1);
   forgetDesignItem("sketch", sketch.id);
   const doomed = features.filter((feature) => feature.sketchId === sketch.id || featureDependsOn(feature, "sketch", sketch.id));
-  for (const feature of doomed) deleteFeature(feature, { history: false, rebuild: false });
+  for (const feature of doomed) await deleteFeature(feature, { history: false, rebuild: false });
   if (selectedSketch === sketch) {
     selectedSketch = null;
     sketchEditing = false;
@@ -2519,7 +2531,7 @@ function deleteSketch(sketch, { history = true, rebuild = true } = {}) {
   objectSelection = objectSelection.filter((item) => item.kind !== "sketch" || item.key !== sketch.id);
   if (!rebuild) return;
   paintPlanes();
-  rebuildFeatures();
+  await rebuildFeatures();
   rebuildTree();
   syncNameplate();
   syncSketchChrome();
@@ -2570,7 +2582,7 @@ function meshesOfFeature(feature) {
   });
 }
 
-function setFeatureVisible(feature, visible) {
+async function setFeatureVisible(feature, visible) {
   if (!feature) return;
   historyNote();
   feature.hidden = !visible;
@@ -2586,7 +2598,7 @@ function setFeatureVisible(feature, visible) {
     return;
   }
   if (isBooleanFeature(feature) || isTransformFeature(feature) || (isMirrorFeature(feature) && feature.unite) || solidOperation(feature) !== "new") {
-    rebuildFeatures();
+    await rebuildFeatures();
     rebuildTree();
     return;
   }
@@ -2969,8 +2981,8 @@ function applyFeatureVisible(feature, visible) {
   for (const mesh of meshesOfFeature(feature)) setPartVisible(mesh, visible);
 }
 
-function refreshAfterVisibilityChange() {
-  if (features.some(featureNeedsSolidRebuild)) rebuildFeatures();
+async function refreshAfterVisibilityChange() {
+  if (features.some(featureNeedsSolidRebuild)) await rebuildFeatures();
   else {
     rebuildConstructionPlanes();
     rebuildMateConnectors();
@@ -3002,7 +3014,7 @@ function entityCanDelete(item) {
   return item.kind === "part" || item.kind === "image" || item.kind === "sketch" || item.kind === "feature";
 }
 
-function deleteMenuTargets() {
+async function deleteMenuTargets() {
   const targets = currentObjectSelection().filter(entityCanDelete);
   if (!targets.length) return;
   historyNote();
@@ -3020,12 +3032,12 @@ function deleteMenuTargets() {
   }
   for (const id of featureIds) {
     const feature = featureById(id);
-    if (feature) deleteFeature(feature, { history: false, rebuild: false });
+    if (feature) await deleteFeature(feature, { history: false, rebuild: false });
   }
   for (const item of targets) {
     if (item.kind !== "sketch") continue;
     const sketch = sketches.find((entry) => entry.id === item.key);
-    if (sketch) deleteSketch(sketch, { history: false, rebuild: false });
+    if (sketch) await deleteSketch(sketch, { history: false, rebuild: false });
   }
   for (const item of targets) {
     if (item.kind !== "part") continue;
@@ -3037,7 +3049,7 @@ function deleteMenuTargets() {
     const mesh = imageMeshes.find((entry) => entry.userData.id === item.key);
     if (mesh) deleteImage(mesh, { history: false });
   }
-  rebuildFeatures();
+  await rebuildFeatures();
   rebuildTree();
   syncNameplate();
   syncSketchChrome();
@@ -3130,7 +3142,7 @@ function suppressibleMenuTargets() {
   return targets;
 }
 
-function setMenuTargetsSuppressed(suppressed) {
+async function setMenuTargetsSuppressed(suppressed) {
   const targets = suppressibleMenuTargets();
   if (!targets.length) return;
   historyNote();
@@ -3144,10 +3156,10 @@ function setMenuTargetsSuppressed(suppressed) {
       }
     } else if (target.kind === "sketch") {
       target.sketch.suppressed = !!suppressed;
-      if (suppressed && selectedSketch === target.sketch && sketchEditing) exitDesignSketchEdit();
+      if (suppressed && selectedSketch === target.sketch && sketchEditing) await exitDesignSketchEdit();
     }
   }
-  refreshAfterDesignOrderChange();
+  await refreshAfterDesignOrderChange();
 }
 
 function appendEntityMenuItems(clickedKind) {
@@ -6271,15 +6283,17 @@ function sketchDragActive() {
 
 function rebuildSketchGeometry() {
   rebuildSketchLines();
-  if (sketchDragActive() || featureRebuildLock) return;
+  if (sketchDragActive() || featureRebuildLock) return Promise.resolve();
   if (features.length) {
     const before = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
-    rebuildFeatures();
-    const after = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
-    if (before !== after) rebuildTree();
+    return rebuildFeatures().then(() => {
+      const after = meshes.filter((mesh) => mesh.userData.featureId).map((mesh) => mesh.userData.treeKey).join("|");
+      if (before !== after) rebuildTree();
+    });
   } else if (!editingFeatureSkipId()) {
     syncMeasuredVariables();
   }
+  return Promise.resolve();
 }
 
 function paintPasteRelationsOption() {
@@ -15653,7 +15667,7 @@ function drivenFitProblem() {
 
 function rebuildExpressions({ solve = true } = {}) {
   rebuildVariableValues();
-  syncBoundDimensions(solve);
+  return syncBoundDimensions(solve);
 }
 
 let lastVariableStatus = "";
@@ -15772,11 +15786,11 @@ function driveVariable(variable) {
       featuresChanged = true;
     }
   }
-  if (featuresChanged) rebuildFeatures();
+  if (featuresChanged) return rebuildFeatures().then(() => { rebuildTree(); });
   rebuildTree();
 }
 
-function commitVariableEdit(variable, name, value, source, measureRefs = null) {
+async function commitVariableEdit(variable, name, value, source, measureRefs = null, onAccept = null) {
   const clean = cloneVariableValue(value);
   const text = typeof source === "string" && source.trim() ? source.trim() : variableSource({ value: clean, source });
   if (!VARIABLE_NAME.test(name)) {
@@ -15831,13 +15845,15 @@ function commitVariableEdit(variable, name, value, source, measureRefs = null) {
   });
   if (!nameChanged && !valueChanged) {
     restoreVariables(snapshot);
+    if (onAccept) onAccept();
     return true;
   }
   restoreVariables(snapshot);
   historyNote();
   assign();
   if (oldName !== name) rewriteDrivenNames(oldName, name);
-  rebuildExpressions({ solve: true });
+  if (onAccept) onAccept();
+  await rebuildExpressions({ solve: true });
   rebuildTree();
   if (selectedSketch) layoutDesignSketch();
   return true;
@@ -15912,11 +15928,11 @@ function editVariable(variable) {
   openVariablePrompt(variable);
 }
 
-function submitVariablePrompt() {
-  if (!variablePrompt || variablePrompt.hidden) return;
+async function submitVariablePrompt() {
+  if (!variablePrompt || variablePrompt.hidden || isBusy()) return;
   const name = String(variableNameInput && variableNameInput.value || "").trim();
   if (variableMeasuredInput && variableMeasuredInput.checked) {
-    submitMeasuredVariable(name);
+    await submitMeasuredVariable(name);
     return;
   }
   const entered = variableValueInput ? variableValueInput.value : "";
@@ -15928,11 +15944,10 @@ function submitVariablePrompt() {
   const id = variablePrompt.dataset.variableId;
   const existing = id ? variableById(id) : variableByName(name);
   if (existing) {
-    if (!commitVariableEdit(existing, name, entry.value, entry.source)) {
+    if (!(await commitVariableEdit(existing, name, entry.value, entry.source, null, hideVariablePrompt))) {
       setVariableNote(status.textContent);
       return;
     }
-    hideVariablePrompt();
     finishVariablePrompt(existing);
     return;
   }
@@ -15956,13 +15971,13 @@ function submitVariablePrompt() {
   clearVariableStatus();
   historyNote();
   const created = insertVariable(name, entry.value, entry.source);
-  rebuildExpressions({ solve: true });
-  rebuildTree();
   hideVariablePrompt();
+  await rebuildExpressions({ solve: true });
+  rebuildTree();
   finishVariablePrompt(created);
 }
 
-function deleteVariable(variable) {
+async function deleteVariable(variable) {
   historyNote();
   for (const sketch of sketches) {
     for (const relation of sketch.relations || []) {
@@ -15979,7 +15994,7 @@ function deleteVariable(variable) {
   const index = list.findIndex((item) => item.id === variable.id);
   if (index >= 0) list.splice(index, 1);
   measuredErrors.delete(variable.id);
-  rebuildExpressions({ solve: true });
+  await rebuildExpressions({ solve: true });
   rebuildTree();
   if (selectedSketch) layoutDesignSketch();
   clearVariableStatus();
@@ -16596,7 +16611,7 @@ function syncVariableMeasureUi() {
   paintPlanes();
 }
 
-function submitMeasuredVariable(name) {
+async function submitMeasuredVariable(name) {
   const measured = measureRefsValue(variableMeasureRefs);
   if (!measured.ok) {
     setVariableNote(measured.error);
@@ -16607,12 +16622,13 @@ function submitMeasuredVariable(name) {
   const id = variablePrompt.dataset.variableId;
   const existing = id ? variableById(id) : variableByName(name);
   if (existing) {
-    if (!commitVariableEdit(existing, name, measured.value, source, refs)) {
+    if (!(await commitVariableEdit(existing, name, measured.value, source, refs, () => {
+      measuredErrors.delete(existing.id);
+      hideVariablePrompt();
+    }))) {
       setVariableNote(status.textContent);
       return;
     }
-    measuredErrors.delete(existing.id);
-    hideVariablePrompt();
     finishVariablePrompt(existing);
     return;
   }
@@ -16631,9 +16647,9 @@ function submitMeasuredVariable(name) {
   const created = insertVariable(name, measured.value, source);
   created.measured = true;
   created.refs = refs;
-  rebuildExpressions({ solve: true });
-  rebuildTree();
   hideVariablePrompt();
+  await rebuildExpressions({ solve: true });
+  rebuildTree();
   finishVariablePrompt(created);
 }
 
@@ -20117,7 +20133,8 @@ function syncBoundDimensions(solve) {
       }
     }
   }
-  if (featuresChanged && solve) rebuildFeatures();
+  if (featuresChanged && solve) return rebuildFeatures();
+  return Promise.resolve();
 }
 
 function packSketchRelations(relations, sketch) {
@@ -20973,14 +20990,16 @@ if (sketchConfirm) {
 }
 if (sketchSaveButton) {
   sketchSaveButton.addEventListener("click", () => {
+    if (isBusy()) return;
     closeMenu();
-    requestExitDesignSketchEdit(sketchSaveButton);
+    void exitDesignSketchEdit({ button: sketchSaveButton });
   });
 }
 if (sketchCancelButton) {
   sketchCancelButton.addEventListener("click", () => {
+    if (isBusy()) return;
     closeMenu();
-    requestCancelDesignSketchEdit(sketchCancelButton);
+    void cancelDesignSketchEdit({ button: sketchCancelButton });
   });
 }
 if (sketchConfirmPlane) {
@@ -21056,42 +21075,44 @@ imageFileInput.addEventListener("change", async () => {
   paintSplineTool();
   if (status.textContent === IMAGE_ERROR) status.textContent = "";
   try {
-    const dataUrl = await readFileAsDataUrl(file);
-    if (token !== loadToken) return;
-    const element = await loadImageElement(dataUrl);
-    if (token !== loadToken) return;
-    if (!element.naturalWidth || !element.naturalHeight) throw new Error(IMAGE_ERROR);
-    const host = sketches.find((item) => item.id === sketchId);
-    if (!host) throw new Error(IMAGE_ERROR);
-    const aspect = element.naturalWidth / element.naturalHeight;
-    const placement = sketchImagePlacement(host, aspect);
-    const image = {
-      id: newId(),
-      name: file.name || "image",
-      mime: file.type || "",
-      dataUrl,
-      hidden: false,
-      seeThrough: false,
-      center: placement.center,
-      width: placement.width,
-      height: placement.height,
-      aspect,
-      flipX: false,
-      flipY: false,
-      angle: 0,
-      anchors: {},
-      extras: {},
-    };
-    historyNote();
-    if (!host.images) host.images = [];
-    host.images.push(image);
-    bindImageAnchors(host, image);
-    const mesh = addImageMesh(host, image, textureFromImage(element));
-    imagesGroup.updateMatrixWorld(true);
-    placeState = "idle";
-    paintSplineTool();
-    fitDatumPlanes();
-    selectImage(mesh);
+    await runBusy(async () => {
+      const dataUrl = await readFileAsDataUrl(file);
+      if (token !== loadToken) return;
+      const element = await loadImageElement(dataUrl);
+      if (token !== loadToken) return;
+      if (!element.naturalWidth || !element.naturalHeight) throw new Error(IMAGE_ERROR);
+      const host = sketches.find((item) => item.id === sketchId);
+      if (!host) throw new Error(IMAGE_ERROR);
+      const aspect = element.naturalWidth / element.naturalHeight;
+      const placement = sketchImagePlacement(host, aspect);
+      const image = {
+        id: newId(),
+        name: file.name || "image",
+        mime: file.type || "",
+        dataUrl,
+        hidden: false,
+        seeThrough: false,
+        center: placement.center,
+        width: placement.width,
+        height: placement.height,
+        aspect,
+        flipX: false,
+        flipY: false,
+        angle: 0,
+        anchors: {},
+        extras: {},
+      };
+      historyNote();
+      if (!host.images) host.images = [];
+      host.images.push(image);
+      bindImageAnchors(host, image);
+      const mesh = addImageMesh(host, image, textureFromImage(element));
+      imagesGroup.updateMatrixWorld(true);
+      placeState = "idle";
+      paintSplineTool();
+      fitDatumPlanes();
+      selectImage(mesh);
+    }, { label: "Loading image…" });
   } catch (error) {
     if (token !== loadToken) return;
     placeState = "idle";
@@ -21811,21 +21832,23 @@ async function alignImagePupils(mesh) {
   }
   status.textContent = PUPIL_BUSY;
   try {
-    const eyes = await findPupils(image, imgW, imgH);
-    if (token !== pupilAlignToken || !imageMeshes.includes(mesh)) return;
-    if (!eyes) {
-      status.textContent = PUPIL_MISS;
-      return;
-    }
-    historyNote();
-    if (!alignFrameToPupils(frame, eyes, imgW, imgH, targets)) {
-      status.textContent = PUPIL_FIT;
-      return;
-    }
-    writeImageMatrix(mesh);
-    commitImageFrame(mesh);
-    if (selectedImage === mesh) layoutHandles();
-    if (status.textContent === PUPIL_BUSY) status.textContent = "";
+    await runBusy(async () => {
+      const eyes = await findPupils(image, imgW, imgH);
+      if (token !== pupilAlignToken || !imageMeshes.includes(mesh)) return;
+      if (!eyes) {
+        status.textContent = PUPIL_MISS;
+        return;
+      }
+      historyNote();
+      if (!alignFrameToPupils(frame, eyes, imgW, imgH, targets)) {
+        status.textContent = PUPIL_FIT;
+        return;
+      }
+      writeImageMatrix(mesh);
+      commitImageFrame(mesh);
+      if (selectedImage === mesh) layoutHandles();
+      if (status.textContent === PUPIL_BUSY) status.textContent = "";
+    }, { label: PUPIL_BUSY });
   } catch (error) {
     if (token !== pupilAlignToken) return;
     status.textContent = PUPIL_LOAD;
@@ -23881,7 +23904,7 @@ window.addEventListener("keydown", (event) => {
       return;
     }
     if (sketchEditing) {
-      requestExitDesignSketchEdit(sketchSaveButton);
+      void exitDesignSketchEdit({ button: sketchSaveButton });
       return;
     }
     if (sketchPlanePick) {
@@ -24061,9 +24084,11 @@ window.addEventListener("keydown", (event) => {
     if (sketchesToDrop.length || imagesToDrop.length) {
       event.preventDefault();
       closeMenu();
-      for (const sketch of sketchesToDrop) deleteSketch(sketch);
-      for (const mesh of imagesToDrop) deleteImage(mesh);
-      if (objectSelection.length <= 1) setObjectSelection(objectSelection.slice());
+      void (async () => {
+        for (const sketch of sketchesToDrop) await deleteSketch(sketch);
+        for (const mesh of imagesToDrop) deleteImage(mesh);
+        if (objectSelection.length <= 1) setObjectSelection(objectSelection.slice());
+      })();
       return;
     }
   }
@@ -25634,7 +25659,7 @@ function applySelection(selection) {
   if (mode === "svg" || svgSheet.querySelector(".part")) rebuildSvg({ fit: false, quiet: true });
 }
 
-function applyHistory(snapshot) {
+async function applyHistory(snapshot) {
   const generation = ++historyState.generation;
   historySuspend();
   let pending = [];
@@ -25649,7 +25674,7 @@ function applyHistory(snapshot) {
     applyPartsHistory(snapshot.parts);
     applySketchesHistory(snapshot.sketches);
     installFeatures(snapshot.features, snapshot.order);
-    rebuildFeatures();
+    await rebuildFeatures({ label: "Restoring model…" });
     userHiddenPartKeys.clear();
     if (Array.isArray(snapshot.hiddenParts)) {
       for (const key of snapshot.hiddenParts) {
@@ -25677,8 +25702,8 @@ function applyHistory(snapshot) {
   }
 }
 
-function undoHistory() {
-  if (historyState.depth) return;
+async function undoHistory() {
+  if (isBusy() || historyState.depth) return;
   closeMenu();
   if (undoSplinePlacement()) return;
   if (edgeStroke) {
@@ -25694,11 +25719,11 @@ function undoHistory() {
   historyState.future.push(current);
   if (historyState.future.length > HISTORY_LIMIT) historyState.future.shift();
   syncHistoryControls();
-  applyHistory(previous);
+  await applyHistory(previous);
 }
 
-function redoHistory() {
-  if (historyState.depth) return;
+async function redoHistory() {
+  if (isBusy() || historyState.depth) return;
   closeMenu();
   if (redoSplinePlacement()) return;
   if (splineDraft && splineDraft.points.length) return;
@@ -25712,7 +25737,7 @@ function redoHistory() {
   historyState.past.push(current);
   if (historyState.past.length > HISTORY_LIMIT) historyState.past.shift();
   syncHistoryControls();
-  applyHistory(next);
+  await applyHistory(next);
 }
 
 function projectDocument() {
@@ -25828,13 +25853,13 @@ function installSketches(list) {
 function clearSceneContent() {
   cancelSketchArm();
   cancelPlace();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  hideExtrudePrompt();
+  hidePlanePrompt();
+  hideBooleanPrompt();
+  hideMirrorPrompt();
+  hideLinearPatternPrompt();
+  hideTransformPrompt();
+  hideMateConnectorPrompt();
   clearConstructionPlanes();
   clearPlanePreview();
   sketches.length = 0;
@@ -26087,28 +26112,30 @@ function asProject(data) {
 }
 
 async function installProject(doc) {
-  historySuspend();
-  historyReset();
-  try {
-    await loadKernel();
-    const token = ++projectToken;
-    clearSceneContent();
-    rememberProject(doc);
-    installSketches(doc.sketches);
-    adoptLegacyImages(Array.isArray(doc.images) ? doc.images : []);
-    installFeatures(doc.features, doc.order);
-    installParts(doc.parts);
-    rebuildFeatures();
-    rebuildTree();
-    applyConsumedSketchVisibility();
-    const failed = await installSketchImages(token);
-    if (token !== projectToken) return failed;
-    applyProjectView(doc.view);
-    return failed;
-  } finally {
+  return runBusy(async () => {
+    historySuspend();
     historyReset();
-    historyResume();
-  }
+    try {
+      await ensureKernelLoaded();
+      const token = ++projectToken;
+      clearSceneContent();
+      rememberProject(doc);
+      installSketches(doc.sketches);
+      adoptLegacyImages(Array.isArray(doc.images) ? doc.images : []);
+      installFeatures(doc.features, doc.order);
+      installParts(doc.parts);
+      await rebuildFeatures();
+      rebuildTree();
+      applyConsumedSketchVisibility();
+      const failed = await installSketchImages(token);
+      if (token !== projectToken) return failed;
+      applyProjectView(doc.view);
+      return failed;
+    } finally {
+      historyReset();
+      historyResume();
+    }
+  }, { label: "Loading project…", keepLabel: true });
 }
 
 function downloadProject(json, name) {
@@ -26237,48 +26264,59 @@ async function openWorkspaceProject(rawPath) {
   projectBusy = true;
   document.documentElement.dataset.projectState = "loading";
   delete document.documentElement.dataset.projectError;
+  let state = "";
+  let stateError = "";
+  let result;
   try {
-    const loaded = await fetchWorkspaceProject(requested);
-    if (loaded.error) {
-      status.textContent = loaded.error;
-      markProject("error", loaded.error);
-      return { ok: false, error: loaded.error };
-    }
-    const { data, savedPath } = loaded;
-    let project;
-    try {
-      project = asProject(data);
-    } catch (error) {
-      const detail = error.message || OPEN_ERROR;
-      status.textContent = detail;
-      markProject("error", detail);
-      return { ok: false, error: detail };
-    }
-    const token = projectToken + 1;
-    const failed = await installProject(project);
-    if (projectToken !== token) return { ok: false, error: "Superseded" };
-    if (!savedPath) {
-      status.textContent = OPEN_ERROR;
-      markProject("error", OPEN_ERROR);
-      return { ok: false, error: OPEN_ERROR };
-    }
-    useWorkspacePath(savedPath);
-    status.textContent = failed ? IMAGE_KEEP : "";
-    markProject("ready");
-    return {
-      ok: true,
-      path: projectPath,
-      name: projectName,
-      warning: failed ? IMAGE_KEEP : "",
-    };
+    result = await runBusy(async () => {
+      const loaded = await fetchWorkspaceProject(requested);
+      if (loaded.error) {
+        status.textContent = loaded.error;
+        state = "error";
+        stateError = loaded.error;
+        return { ok: false, error: loaded.error };
+      }
+      const { data, savedPath } = loaded;
+      let project;
+      try {
+        project = asProject(data);
+      } catch (error) {
+        const detail = error.message || OPEN_ERROR;
+        status.textContent = detail;
+        state = "error";
+        stateError = detail;
+        return { ok: false, error: detail };
+      }
+      const token = projectToken + 1;
+      const failed = await installProject(project);
+      if (projectToken !== token) return { ok: false, error: "Superseded" };
+      if (!savedPath) {
+        status.textContent = OPEN_ERROR;
+        state = "error";
+        stateError = OPEN_ERROR;
+        return { ok: false, error: OPEN_ERROR };
+      }
+      useWorkspacePath(savedPath);
+      status.textContent = failed ? IMAGE_KEEP : "";
+      state = "ready";
+      return {
+        ok: true,
+        path: projectPath,
+        name: projectName,
+        warning: failed ? IMAGE_KEEP : "",
+      };
+    }, { label: "Loading project…" });
   } catch (error) {
     console.error(error);
     status.textContent = OPEN_ERROR;
-    markProject("error", OPEN_ERROR);
-    return { ok: false, error: OPEN_ERROR };
+    state = "error";
+    stateError = OPEN_ERROR;
+    result = { ok: false, error: OPEN_ERROR };
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 async function saveWorkspaceProject(rawPath) {
@@ -26288,45 +26326,56 @@ async function saveWorkspaceProject(rawPath) {
   projectBusy = true;
   document.documentElement.dataset.projectState = "saving";
   delete document.documentElement.dataset.projectError;
+  let state = "";
+  let stateError = "";
+  let result;
   try {
-    const body = JSON.stringify(projectDocument(), null, 2);
-    const response = await fetch(workspaceUrl(target), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body,
-    });
-    if (!response.ok) {
-      if (response.status === 404 || response.status === 405) {
-        downloadProject(body, projectName);
-        const detail = "This server cannot write that file. A copy was downloaded.";
-        status.textContent = detail;
-        markProject("error", detail);
+    result = await runBusy(async () => {
+      const body = JSON.stringify(projectDocument(), null, 2);
+      const response = await fetch(workspaceUrl(target), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 405) {
+          downloadProject(body, projectName);
+          const detail = "This server cannot write that file. A copy was downloaded.";
+          status.textContent = detail;
+          state = "error";
+          stateError = detail;
+          return { ok: false, error: detail };
+        }
+        const detail = await responseDetail(response, SAVE_ERROR);
+        status.textContent = SAVE_ERROR;
+        state = "error";
+        stateError = detail;
         return { ok: false, error: detail };
       }
-      const detail = await responseDetail(response, SAVE_ERROR);
-      status.textContent = SAVE_ERROR;
-      markProject("error", detail);
-      return { ok: false, error: detail };
-    }
-    const saved = await response.json();
-    const savedPath = saved && saved.path ? String(saved.path) : "";
-    if (!savedPath) {
-      status.textContent = SAVE_ERROR;
-      markProject("error", SAVE_ERROR);
-      return { ok: false, error: SAVE_ERROR };
-    }
-    useWorkspacePath(savedPath);
-    if (status.textContent === SAVE_ERROR) status.textContent = "";
-    markProject("saved");
-    return { ok: true, path: projectPath, name: projectName };
+      const saved = await response.json();
+      const savedPath = saved && saved.path ? String(saved.path) : "";
+      if (!savedPath) {
+        status.textContent = SAVE_ERROR;
+        state = "error";
+        stateError = SAVE_ERROR;
+        return { ok: false, error: SAVE_ERROR };
+      }
+      useWorkspacePath(savedPath);
+      if (status.textContent === SAVE_ERROR) status.textContent = "";
+      state = "saved";
+      return { ok: true, path: projectPath, name: projectName };
+    }, { label: "Saving project…" });
   } catch (error) {
     console.error(error);
     status.textContent = SAVE_ERROR;
-    markProject("error", SAVE_ERROR);
-    return { ok: false, error: SAVE_ERROR };
+    state = "error";
+    stateError = SAVE_ERROR;
+    result = { ok: false, error: SAVE_ERROR };
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 async function saveProjectDownload() {
@@ -26340,9 +26389,11 @@ async function saveProjectDownload() {
           suggestedName: projectName,
           types: PROJECT_TYPES,
         });
-        const writable = await handle.createWritable();
-        await writable.write(json);
-        await writable.close();
+        await runBusy(async () => {
+          const writable = await handle.createWritable();
+          await writable.write(json);
+          await writable.close();
+        }, { label: "Saving project…", paint: false });
         if (handle.name) projectName = handle.name;
         if (status.textContent === SAVE_ERROR) status.textContent = "";
         markProject(projectPath ? "saved" : "ready");
@@ -26408,34 +26459,42 @@ async function openGithubFile(target) {
   projectBusy = true;
   document.documentElement.dataset.projectState = "loading";
   delete document.documentElement.dataset.projectError;
+  let state = "";
+  let stateError = "";
   const fail = (detail) => {
     status.textContent = detail;
-    markProject("error", detail);
+    state = "error";
+    stateError = detail;
     return { ok: false, error: detail };
   };
+  let result;
   try {
-    const file = await readGithubFile(target.owner, target.repo, target.path, target.branch);
-    let project;
-    try {
-      project = asProject(JSON.parse(file.text));
-    } catch (error) {
-      return fail(error instanceof SyntaxError ? OPEN_ERROR : error.message || OPEN_ERROR);
-    }
-    const token = projectToken + 1;
-    const failed = await installProject(project);
-    if (projectToken !== token) return { ok: false, error: "Superseded" };
-    clearWorkspacePath();
-    githubSource = { owner: target.owner, repo: target.repo, branch: target.branch, path: target.path, sha: file.sha };
-    projectName = githubProjectName(target.path);
-    status.textContent = failed ? IMAGE_KEEP : "";
-    markProject("ready");
-    return { ok: true, path: `${target.owner}/${target.repo}/${target.path}`, name: projectName, warning: failed ? IMAGE_KEEP : "" };
+    result = await runBusy(async () => {
+      const file = await readGithubFile(target.owner, target.repo, target.path, target.branch);
+      let project;
+      try {
+        project = asProject(JSON.parse(file.text));
+      } catch (error) {
+        return fail(error instanceof SyntaxError ? OPEN_ERROR : error.message || OPEN_ERROR);
+      }
+      const token = projectToken + 1;
+      const failed = await installProject(project);
+      if (projectToken !== token) return { ok: false, error: "Superseded" };
+      clearWorkspacePath();
+      githubSource = { owner: target.owner, repo: target.repo, branch: target.branch, path: target.path, sha: file.sha };
+      projectName = githubProjectName(target.path);
+      status.textContent = failed ? IMAGE_KEEP : "";
+      state = "ready";
+      return { ok: true, path: `${target.owner}/${target.repo}/${target.path}`, name: projectName, warning: failed ? IMAGE_KEEP : "" };
+    }, { label: "Loading from GitHub…", keepLabel: true });
   } catch (error) {
     console.error(error);
-    return fail(githubFailure(error));
+    result = fail(githubFailure(error));
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 async function saveGithubProject() {
@@ -26444,47 +26503,56 @@ async function saveGithubProject() {
   projectBusy = true;
   document.documentElement.dataset.projectState = "saving";
   delete document.documentElement.dataset.projectError;
+  let state = "";
+  let stateError = "";
+  let result;
   try {
-    const text = JSON.stringify(projectDocument(), null, 2);
-    const source = githubSource;
-    const write = (sha) => writeGithubFile({
-      owner: source.owner,
-      repo: source.repo,
-      path: source.path,
-      branch: source.branch,
-      text,
-      sha,
-      message: `Update ${githubProjectName(source.path)}`,
-    });
-    let result;
-    try {
-      result = await write(source.sha);
-    } catch (error) {
-      if (!error.conflict) throw error;
-      const replace = window.confirm(
-        `${source.path} changed on GitHub since you opened it. Replace that version with yours?`
-      );
-      if (!replace) {
-        const detail = "The file changed on GitHub. Use Save as to GitHub to keep both.";
-        status.textContent = detail;
-        markProject("error", detail);
-        return { ok: false, error: detail };
+    result = await runBusy(async () => {
+      const text = JSON.stringify(projectDocument(), null, 2);
+      const source = githubSource;
+      const write = (sha) => writeGithubFile({
+        owner: source.owner,
+        repo: source.repo,
+        path: source.path,
+        branch: source.branch,
+        text,
+        sha,
+        message: `Update ${githubProjectName(source.path)}`,
+      });
+      let written;
+      try {
+        written = await write(source.sha);
+      } catch (error) {
+        if (!error.conflict) throw error;
+        const replace = window.confirm(
+          `${source.path} changed on GitHub since you opened it. Replace that version with yours?`
+        );
+        if (!replace) {
+          const detail = "The file changed on GitHub. Use Save as to GitHub to keep both.";
+          status.textContent = detail;
+          state = "error";
+          stateError = detail;
+          return { ok: false, error: detail };
+        }
+        written = await write(await githubFileSha(source.owner, source.repo, source.path, source.branch));
       }
-      result = await write(await githubFileSha(source.owner, source.repo, source.path, source.branch));
-    }
-    githubSource = { ...source, sha: result.sha };
-    if (status.textContent === SAVE_ERROR) status.textContent = "";
-    markProject("saved");
-    return { ok: true, path: `${source.owner}/${source.repo}/${source.path}`, name: projectName };
+      githubSource = { ...source, sha: written.sha };
+      if (status.textContent === SAVE_ERROR) status.textContent = "";
+      state = "saved";
+      return { ok: true, path: `${source.owner}/${source.repo}/${source.path}`, name: projectName };
+    }, { label: "Saving to GitHub…" });
   } catch (error) {
     console.error(error);
     const detail = githubFailure(error);
     status.textContent = detail;
-    markProject("error", detail);
-    return { ok: false, error: detail };
+    state = "error";
+    stateError = detail;
+    result = { ok: false, error: detail };
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 async function saveGithubProjectAs(target) {
@@ -26494,40 +26562,48 @@ async function saveGithubProjectAs(target) {
   projectBusy = true;
   document.documentElement.dataset.projectState = "saving";
   delete document.documentElement.dataset.projectError;
+  let state = "";
+  let stateError = "";
+  let result;
   try {
-    const path = cleanGithubPath(picked.path);
-    if (!path) throw new Error("That is not a usable file name.");
-    const branch = picked.branch || (await getGithubRepo(picked.owner, picked.repo)).branch;
-    const existing = await githubFileSha(picked.owner, picked.repo, path, branch);
-    if (existing && !window.confirm(`${path} already exists in ${picked.owner}/${picked.repo}. Replace it?`)) {
-      markProject("ready");
-      return { ok: false, cancelled: true };
-    }
-    const name = githubProjectName(path);
-    const result = await writeGithubFile({
-      owner: picked.owner,
-      repo: picked.repo,
-      path,
-      branch,
-      text: JSON.stringify(projectDocument(), null, 2),
-      sha: existing,
-      message: `${existing ? "Update" : "Add"} ${name}`,
-    });
-    clearWorkspacePath();
-    githubSource = { owner: picked.owner, repo: picked.repo, branch, path, sha: result.sha };
-    projectName = name;
-    if (status.textContent === SAVE_ERROR) status.textContent = "";
-    markProject("saved");
-    return { ok: true, path: `${picked.owner}/${picked.repo}/${path}`, name: projectName };
+    result = await runBusy(async () => {
+      const path = cleanGithubPath(picked.path);
+      if (!path) throw new Error("That is not a usable file name.");
+      const branch = picked.branch || (await getGithubRepo(picked.owner, picked.repo)).branch;
+      const existing = await githubFileSha(picked.owner, picked.repo, path, branch);
+      if (existing && !window.confirm(`${path} already exists in ${picked.owner}/${picked.repo}. Replace it?`)) {
+        state = "ready";
+        return { ok: false, cancelled: true };
+      }
+      const name = githubProjectName(path);
+      const written = await writeGithubFile({
+        owner: picked.owner,
+        repo: picked.repo,
+        path,
+        branch,
+        text: JSON.stringify(projectDocument(), null, 2),
+        sha: existing,
+        message: `${existing ? "Update" : "Add"} ${name}`,
+      });
+      clearWorkspacePath();
+      githubSource = { owner: picked.owner, repo: picked.repo, branch, path, sha: written.sha };
+      projectName = name;
+      if (status.textContent === SAVE_ERROR) status.textContent = "";
+      state = "saved";
+      return { ok: true, path: `${picked.owner}/${picked.repo}/${path}`, name: projectName };
+    }, { label: "Saving to GitHub…" });
   } catch (error) {
     console.error(error);
     const detail = githubFailure(error);
     status.textContent = detail;
-    markProject("error", detail);
-    return { ok: false, error: detail };
+    state = "error";
+    stateError = detail;
+    result = { ok: false, error: detail };
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 // Save to GitHub updates the file the project came from. A project that did
@@ -26537,35 +26613,45 @@ function saveToGithub() {
 }
 
 async function openProjectFile(file) {
-  let data;
+  if (projectBusy) return;
+  projectBusy = true;
+  let state = "";
+  let stateError = "";
   try {
-    data = JSON.parse(await file.text());
+    await runBusy(async () => {
+      let data;
+      try {
+        data = JSON.parse(await file.text());
+      } catch (error) {
+        status.textContent = OPEN_ERROR;
+        console.error(error);
+        return;
+      }
+      let project;
+      try {
+        project = asProject(data);
+      } catch (error) {
+        status.textContent = error.message || OPEN_ERROR;
+        return;
+      }
+      const token = projectToken + 1;
+      const failed = await installProject(project);
+      if (projectToken !== token) return;
+      const name = file.name || projectName;
+      projectName = name.toLowerCase().endsWith(".json") ? name : `${name}.json`;
+      clearWorkspacePath();
+      status.textContent = failed ? IMAGE_KEEP : "";
+      state = "ready";
+    }, { label: "Loading project…" });
   } catch (error) {
     status.textContent = OPEN_ERROR;
+    state = "error";
+    stateError = OPEN_ERROR;
     console.error(error);
-    return;
+  } finally {
+    projectBusy = false;
   }
-  let project;
-  try {
-    project = asProject(data);
-  } catch (error) {
-    status.textContent = error.message || OPEN_ERROR;
-    return;
-  }
-  try {
-    const token = projectToken + 1;
-    const failed = await installProject(project);
-    if (projectToken !== token) return;
-    const name = file.name || projectName;
-    projectName = name.toLowerCase().endsWith(".json") ? name : `${name}.json`;
-    clearWorkspacePath();
-    status.textContent = failed ? IMAGE_KEEP : "";
-    markProject("ready");
-  } catch (error) {
-    status.textContent = OPEN_ERROR;
-    markProject("error", OPEN_ERROR);
-    console.error(error);
-  }
+  if (state) markProject(state, stateError);
 }
 
 function blankProject() {
@@ -26582,23 +26668,31 @@ function blankProject() {
 async function newProject() {
   if (projectBusy) return { ok: false, error: "Busy" };
   projectBusy = true;
+  let state = "";
+  let stateError = "";
+  let result;
   try {
-    const token = projectToken + 1;
-    await installProject(blankProject());
-    if (projectToken !== token) return { ok: false, error: "Superseded" };
-    projectName = "untitled.json";
-    clearWorkspacePath();
-    status.textContent = "";
-    markProject("ready");
-    return { ok: true, path: "", name: projectName };
+    result = await runBusy(async () => {
+      const token = projectToken + 1;
+      await installProject(blankProject());
+      if (projectToken !== token) return { ok: false, error: "Superseded" };
+      projectName = "untitled.json";
+      clearWorkspacePath();
+      status.textContent = "";
+      state = "ready";
+      return { ok: true, path: "", name: projectName };
+    }, { label: "Starting new project…" });
   } catch (error) {
     console.error(error);
     status.textContent = OPEN_ERROR;
-    markProject("error", OPEN_ERROR);
-    return { ok: false, error: OPEN_ERROR };
+    state = "error";
+    stateError = OPEN_ERROR;
+    result = { ok: false, error: OPEN_ERROR };
   } finally {
     projectBusy = false;
   }
+  if (state) markProject(state, stateError);
+  return result;
 }
 
 function openProject() {
@@ -26757,16 +26851,14 @@ async function main() {
   resize();
   animate();
   rebuildTree();
-  status.textContent = "Loading the solid kernel…";
   try {
-    await loadKernel();
+    await ensureKernelLoaded();
   } catch (error) {
     console.error(error);
     status.textContent = "Could not load the solid kernel.";
     markProject("error", "Could not load the solid kernel.");
     return;
   }
-  status.textContent = "";
   const requested = new URLSearchParams(location.search).get("project");
   if (requested) {
     const opened = await openWorkspaceProject(requested);
@@ -30683,24 +30775,24 @@ function setEditorRollback(record) {
     : null;
 }
 
-function beginFeatureEditorRollback(feature) {
+async function beginFeatureEditorRollback(feature) {
   if (!feature) return;
   setEditorRollback(designItemBefore("feature", feature.id));
-  rebuildFeatures();
+  await rebuildFeatures();
   rebuildTree();
 }
 
-function beginSketchEditorRollback(sketch) {
+async function beginSketchEditorRollback(sketch) {
   if (!sketch) return;
   setEditorRollback({ kind: "sketch", id: sketch.id });
-  rebuildFeatures();
+  await rebuildFeatures();
   rebuildTree();
 }
 
-function endEditorRollback() {
+async function endEditorRollback({ label = "Updating model…", button = null } = {}) {
   if (!editorRollback) return;
   editorRollback = null;
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label, button });
   rebuildTree();
 }
 
@@ -30748,8 +30840,8 @@ function rollTargetFromNode(kind, key, axis) {
   return { kind: "start", id: "" };
 }
 
-function refreshAfterDesignOrderChange() {
-  rebuildFeatures();
+async function refreshAfterDesignOrderChange() {
+  await rebuildFeatures();
   rebuildConstructionPlanes();
   refreshRolledSketches();
   applyConsumedSketchVisibility();
@@ -32043,11 +32135,34 @@ function updateSolidStageCache(untilIndex) {
   }
 }
 
-function rebuildBooleanFeatures({ skipId = "" } = {}) {
-  rebuildFeatures({ skipId });
+function featuresNeedRebuild({ skipId = "" } = {}) {
+  const savedRollback = editorRollback;
+  try {
+    ensureDesignOrder();
+    if (skipId && !editorRollback) {
+      editorRollback = designItemBefore("feature", skipId);
+    }
+    const ordered = orderedFeatures();
+    const untilIndex = lastBuiltFeatureIndex(ordered);
+    if (importedPartsFingerprint() !== importedSolidPrint) return true;
+    if (untilIndex < 0) return displayedSolidStage !== -1;
+    for (let i = 0; i <= untilIndex; i++) {
+      const stage = solidStageCache[i];
+      if (!stage || !stage.snapshot || stage.fingerprint !== stageFingerprint(i, ordered)) {
+        return true;
+      }
+    }
+    return displayedSolidStage !== untilIndex;
+  } finally {
+    editorRollback = savedRollback;
+  }
 }
 
-function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
+function rebuildBooleanFeatures({ skipId = "" } = {}) {
+  return rebuildFeatures({ skipId });
+}
+
+function rebuildFeaturesSync({ fromId = "", skipId = "" } = {}) {
   if (featureRebuildLock) return;
   featureRebuildLock += 1;
   let sketchesMoved = false;
@@ -32088,9 +32203,21 @@ function rebuildFeatures({ fromId = "", skipId = "" } = {}) {
   if (!skipId && !editingFeatureSkipId()) syncMeasuredVariables();
   if (sketchesMoved && dependentSolidPass < 2) {
     dependentSolidPass += 1;
-    rebuildFeatures();
+    rebuildFeaturesSync();
     dependentSolidPass -= 1;
   }
+}
+
+function rebuildFeatures({ fromId = "", skipId = "", label = "Updating model…", button = null } = {}) {
+  if (featureRebuildLock) return Promise.resolve();
+  if ((isBusy() && busyState.painted) || !featuresNeedRebuild({ skipId })) {
+    rebuildFeaturesSync({ fromId, skipId });
+    return Promise.resolve();
+  }
+  return runBusy(() => {
+    rebuildFeaturesSync({ fromId, skipId });
+    rebuildTree();
+  }, { label, button, keepLabel: true });
 }
 
 function packFeature(feature) {
@@ -32500,7 +32627,7 @@ function selectFeature(feature, { reveal = true } = {}) {
   syncSketchChrome();
 }
 
-function deleteFeature(feature, { history = true, rebuild = true } = {}) {
+async function deleteFeature(feature, { history = true, rebuild = true } = {}) {
   const index = features.indexOf(feature);
   if (index < 0) return;
   if (history) historyNote();
@@ -32514,15 +32641,15 @@ function deleteFeature(feature, { history = true, rebuild = true } = {}) {
   if (isPlaneFeature(feature)) {
     const axis = constructionPlaneAxis(feature.id);
     const hosted = sketches.filter((sketch) => sketch.plane === axis);
-    for (const sketch of hosted) deleteSketch(sketch);
+    for (const sketch of hosted) await deleteSketch(sketch, { history: false, rebuild: false });
     const dependents = features.filter((item) => featureDependsOn(item, "feature", feature.id) || featureDependsOn(item, "plane", constructionPlaneAxis(feature.id)));
-    for (const item of dependents) deleteFeature(item, { history: false, rebuild: false });
+    for (const item of dependents) await deleteFeature(item, { history: false, rebuild: false });
   }
   if (selectedFeature === feature) selectedFeature = null;
   if (selectedPlane && selectedPlane.userData.planeFeatureId === feature.id) selectedPlane = null;
   objectSelection = objectSelection.filter((item) => item.kind !== "feature" || item.key !== feature.id);
   if (rebuild) {
-    rebuildFeatures();
+    await rebuildFeatures();
     rebuildTree();
     syncNameplate();
     paintObjectSelection();
@@ -32706,26 +32833,38 @@ function restoreEditedFeatureVisibility() {
   }
 }
 
-function cancelExtrude() {
+function cancelFeaturePrompts({ except = "" } = {}) {
+  const tasks = [];
+  if (except !== "extrude" && (extrudeSession || (extrudePrompt && !extrudePrompt.hidden))) tasks.push(cancelExtrude);
+  if (except !== "plane" && (planeSession || (planePrompt && !planePrompt.hidden))) tasks.push(cancelPlane);
+  if (except !== "boolean" && (booleanSession || (booleanPrompt && !booleanPrompt.hidden))) tasks.push(cancelBoolean);
+  if (except !== "mirror" && (mirrorSession || (mirrorPrompt && !mirrorPrompt.hidden))) tasks.push(cancelMirror);
+  if (except !== "linearPattern" && (linearPatternSession || (linearPatternPrompt && !linearPatternPrompt.hidden))) tasks.push(cancelLinearPattern);
+  if (except !== "transform" && (transformSession || (transformPrompt && !transformPrompt.hidden))) tasks.push(cancelTransform);
+  if (except !== "mateConnector" && (mateConnectorSession || (mateConnectorPrompt && !mateConnectorPrompt.hidden))) tasks.push(cancelMateConnector);
+  if (!tasks.length) return null;
+  return (async () => {
+    for (const task of tasks) await task();
+  })();
+}
+
+async function cancelExtrude() {
+  if (!extrudeSession && (!extrudePrompt || extrudePrompt.hidden)) return;
   restoreEditedFeatureVisibility();
   hideExtrudePrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
   rebuildTree();
 }
 
-function beginExtrude(sketch) {
+async function beginExtrude(sketch) {
   if (!sketch) {
     status.textContent = "Select a sketch to extrude.";
     return;
   }
   cancelSketchArm();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "extrude" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   extrudeSession = {
@@ -32753,12 +32892,9 @@ function beginExtrude(sketch) {
   syncExtrudePrompt();
 }
 
-function beginExtrudeEdit(feature) {
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+async function beginExtrudeEdit(feature) {
+  const closing = cancelFeaturePrompts({ except: "extrude" });
+  if (closing) await closing;
   const sketch = sketches.find((item) => item.id === feature.sketchId);
   if (!sketch) {
     status.textContent = "That extrude has no sketch.";
@@ -32788,96 +32924,99 @@ function beginExtrudeEdit(feature) {
   extrudeReverseInput.checked = !!feature.reverse;
   extrudePrompt.hidden = false;
   if (extrudeButton) extrudeButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncExtrudePrompt();
 }
 
 async function commitExtrude() {
-  if (!extrudeSession) return;
+  if (!extrudeSession || isBusy()) return;
   const settled = await settleExtrudeMeasures();
+  if (!extrudeSession) return;
   if (!settled.ok) {
     setExtrudeNote(settled.error || "Could not extrude that sketch.");
     return;
   }
-  const sketch = sketches.find((item) => item.id === extrudeSession.sketchId);
-  const draft = currentExtrudeDraft();
-  const profiles = sketchExtrudeProfiles(sketch);
-  const resolved = resolveExtrudeDepth(draft, sketch, profiles);
-  if (!sketch || resolved.depth == null) {
-    setExtrudeNote(resolved.error || "Could not extrude that sketch.");
-    return;
-  }
-  if (solidOperation(draft) !== "new") {
-    const parts = profiles.map((profile, index) => partFromProfile(sketch, profile, resolved.depth, draft.reverse, draft, index));
-    const preview = previewBooleanOperation(draft, parts);
-    if (preview.error) {
-      setExtrudeNote(preview.error);
+  await runBusy(async () => {
+    const sketch = sketches.find((item) => item.id === extrudeSession.sketchId);
+    const draft = currentExtrudeDraft();
+    const profiles = sketchExtrudeProfiles(sketch);
+    const resolved = resolveExtrudeDepth(draft, sketch, profiles);
+    if (!sketch || resolved.depth == null) {
+      setExtrudeNote(resolved.error || "Could not extrude that sketch.");
       return;
     }
-  }
-  historyNote();
-  let feature = extrudeSession.featureId ? featureById(extrudeSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextFeatureName(),
-      type: "extrude",
-      sketchId: sketch.id,
-      end: draft.end,
-      depth: draft.depth,
-      depthVariable: draft.depthVariable || "",
-      depthExpression: draft.depthExpression || "",
-      reverse: draft.reverse,
-      startOffset: draft.startOffset,
-      startOffsetVariable: draft.startOffsetVariable || "",
-      startOffsetExpression: draft.startOffsetExpression || "",
-      startReverse: draft.startReverse,
-      offset: draft.offset,
-      offsetVariable: draft.offsetVariable || "",
-      offsetExpression: draft.offsetExpression || "",
-      offsetReverse: draft.offsetReverse,
-      target: draft.target,
-      operation: solidOperation(draft),
-      mergeAll: draft.mergeAll,
-      mergeScope: draft.mergeScope.slice(),
-      mergeModes: packedSourceModes(draft.mergeScope, draft.mergeModes),
-      partIds: [],
-      extras: {},
-      error: "",
-      depthUsed: resolved.depth,
-      hidden: false,
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  } else {
-    feature.end = draft.end;
-    feature.depth = draft.depth;
-    feature.depthVariable = draft.depthVariable || "";
-    feature.depthExpression = draft.depthExpression || "";
-    feature.reverse = draft.reverse;
-    feature.startOffset = draft.startOffset;
-    feature.startOffsetVariable = draft.startOffsetVariable || "";
-    feature.startOffsetExpression = draft.startOffsetExpression || "";
-    feature.startReverse = draft.startReverse;
-    feature.offset = draft.offset;
-    feature.offsetVariable = draft.offsetVariable || "";
-    feature.offsetExpression = draft.offsetExpression || "";
-    feature.offsetReverse = draft.offsetReverse;
-    feature.target = draft.target;
-    feature.operation = solidOperation(draft);
-    feature.mergeAll = draft.mergeAll;
-    feature.mergeScope = draft.mergeScope.slice();
-    feature.mergeModes = packedSourceModes(feature.mergeScope, draft.mergeModes);
-  }
-  restoreEditedFeatureVisibility();
-  hideExtrudePrompt();
-  applySketchVisible(sketch, false);
-  if (selectedSketch === sketch) sketchEditing = false;
-  clearEditorRollback();
-  rebuildFeatures({ fromId: feature.id });
-  rebuildTree();
-  selectFeature(feature);
+    if (solidOperation(draft) !== "new") {
+      const parts = profiles.map((profile, index) => partFromProfile(sketch, profile, resolved.depth, draft.reverse, draft, index));
+      const preview = previewBooleanOperation(draft, parts);
+      if (preview.error) {
+        setExtrudeNote(preview.error);
+        return;
+      }
+    }
+    historyNote();
+    let feature = extrudeSession.featureId ? featureById(extrudeSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextFeatureName(),
+        type: "extrude",
+        sketchId: sketch.id,
+        end: draft.end,
+        depth: draft.depth,
+        depthVariable: draft.depthVariable || "",
+        depthExpression: draft.depthExpression || "",
+        reverse: draft.reverse,
+        startOffset: draft.startOffset,
+        startOffsetVariable: draft.startOffsetVariable || "",
+        startOffsetExpression: draft.startOffsetExpression || "",
+        startReverse: draft.startReverse,
+        offset: draft.offset,
+        offsetVariable: draft.offsetVariable || "",
+        offsetExpression: draft.offsetExpression || "",
+        offsetReverse: draft.offsetReverse,
+        target: draft.target,
+        operation: solidOperation(draft),
+        mergeAll: draft.mergeAll,
+        mergeScope: draft.mergeScope.slice(),
+        mergeModes: packedSourceModes(draft.mergeScope, draft.mergeModes),
+        partIds: [],
+        extras: {},
+        error: "",
+        depthUsed: resolved.depth,
+        hidden: false,
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    } else {
+      feature.end = draft.end;
+      feature.depth = draft.depth;
+      feature.depthVariable = draft.depthVariable || "";
+      feature.depthExpression = draft.depthExpression || "";
+      feature.reverse = draft.reverse;
+      feature.startOffset = draft.startOffset;
+      feature.startOffsetVariable = draft.startOffsetVariable || "";
+      feature.startOffsetExpression = draft.startOffsetExpression || "";
+      feature.startReverse = draft.startReverse;
+      feature.offset = draft.offset;
+      feature.offsetVariable = draft.offsetVariable || "";
+      feature.offsetExpression = draft.offsetExpression || "";
+      feature.offsetReverse = draft.offsetReverse;
+      feature.target = draft.target;
+      feature.operation = solidOperation(draft);
+      feature.mergeAll = draft.mergeAll;
+      feature.mergeScope = draft.mergeScope.slice();
+      feature.mergeModes = packedSourceModes(feature.mergeScope, draft.mergeModes);
+    }
+    restoreEditedFeatureVisibility();
+    hideExtrudePrompt();
+    applySketchVisible(sketch, false);
+    if (selectedSketch === sketch) sketchEditing = false;
+    clearEditorRollback();
+    await rebuildFeatures({ fromId: feature.id });
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function nearestScreenPoint(event, points, limit) {
@@ -33200,11 +33339,11 @@ function hidePlanePrompt() {
   rebuildConstructionPlanes();
 }
 
-function cancelPlane() {
+async function cancelPlane() {
   if (!planeSession && (!planePrompt || planePrompt.hidden)) return;
   hidePlanePrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
 }
 
 function fillPlanePrompt(feature) {
@@ -33226,16 +33365,12 @@ function seedPlaneSessionFromSelection() {
   }
 }
 
-function beginPlane() {
+async function beginPlane() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "plane" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   planeSession = {
     featureId: "",
@@ -33254,15 +33389,11 @@ function beginPlane() {
   syncPlanePrompt();
 }
 
-function beginPlaneEdit(feature) {
+async function beginPlaneEdit(feature) {
   if (!isPlaneFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "plane" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   planeSession = {
@@ -33277,7 +33408,7 @@ function beginPlaneEdit(feature) {
   fillPlanePrompt(feature);
   if (planePrompt) planePrompt.hidden = false;
   if (planeButton) planeButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   rebuildConstructionPlanes();
   selectFeature(feature);
   syncPlanePrompt();
@@ -33297,50 +33428,53 @@ async function settlePlaneMeasures() {
 }
 
 async function commitPlane() {
-  if (!planeSession) return;
+  if (!planeSession || isBusy()) return;
   const settled = await settlePlaneMeasures();
+  if (!planeSession) return;
   if (!settled.ok) {
     setPlaneNote(settled.error || "Could not make that plane.");
     return;
   }
-  const draft = currentPlaneDraft();
-  const resolved = resolvePlaneFeature(draft);
-  if (!resolved) {
-    setPlaneNote(draft.error || "Could not make that plane.");
-    return;
-  }
-  historyNote();
-  let feature = planeSession.featureId ? featureById(planeSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextPlaneName(),
-      type: "plane",
-      extras: {},
-      error: "",
-      hidden: false,
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.method = draft.method;
-  feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
-  feature.planeRefB = draft.planeRefB ? structuredClone(draft.planeRefB) : null;
-  feature.lineRef = draft.lineRef ? structuredClone(draft.lineRef) : null;
-  feature.pointRef = draft.pointRef ? structuredClone(draft.pointRef) : null;
-  feature.offset = Number.isFinite(draft.offset) ? draft.offset : 0;
-  feature.offsetVariable = draft.offsetVariable || "";
-  feature.offsetExpression = draft.offsetExpression || "";
-  feature.offsetReverse = !!draft.offsetReverse;
-  feature.angle = Number.isFinite(draft.angle) ? draft.angle : 45;
-  feature.angleVariable = draft.angleVariable || "";
-  feature.angleExpression = draft.angleExpression || "";
-  feature.reverse = !!draft.reverse;
-  hidePlanePrompt();
-  clearEditorRollback();
-  rebuildFeatures({ fromId: feature.id });
-  rebuildTree();
-  selectFeature(feature);
+  await runBusy(async () => {
+    const draft = currentPlaneDraft();
+    const resolved = resolvePlaneFeature(draft);
+    if (!resolved) {
+      setPlaneNote(draft.error || "Could not make that plane.");
+      return;
+    }
+    historyNote();
+    let feature = planeSession.featureId ? featureById(planeSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextPlaneName(),
+        type: "plane",
+        extras: {},
+        error: "",
+        hidden: false,
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.method = draft.method;
+    feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
+    feature.planeRefB = draft.planeRefB ? structuredClone(draft.planeRefB) : null;
+    feature.lineRef = draft.lineRef ? structuredClone(draft.lineRef) : null;
+    feature.pointRef = draft.pointRef ? structuredClone(draft.pointRef) : null;
+    feature.offset = Number.isFinite(draft.offset) ? draft.offset : 0;
+    feature.offsetVariable = draft.offsetVariable || "";
+    feature.offsetExpression = draft.offsetExpression || "";
+    feature.offsetReverse = !!draft.offsetReverse;
+    feature.angle = Number.isFinite(draft.angle) ? draft.angle : 45;
+    feature.angleVariable = draft.angleVariable || "";
+    feature.angleExpression = draft.angleExpression || "";
+    feature.reverse = !!draft.reverse;
+    hidePlanePrompt();
+    clearEditorRollback();
+    await rebuildFeatures({ fromId: feature.id });
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function planeRefFromMesh(plane) {
@@ -33881,33 +34015,38 @@ async function exportTilePdf(image, sketch) {
   }
   pdfBusy = true;
   if (pdfGoButton) pdfGoButton.disabled = true;
-  status.textContent = loops.length === 1 ? "Making 1 page…" : `Making ${loops.length} pages…`;
+  const label = loops.length === 1 ? "Making 1 page…" : `Making ${loops.length} pages…`;
+  status.textContent = label;
   try {
-    const element = await loadImageElement(image.dataUrl);
-    const pages = [];
-    for (const loop of loops) {
-      const painted = paintImageTile(image, element, loop);
-      if (!painted) continue;
-      const jpeg = await canvasToJpeg(painted.canvas);
-      pages.push({
-        jpeg,
-        widthPx: painted.widthPx,
-        heightPx: painted.heightPx,
-        widthMm: painted.bounds.width,
-        heightMm: painted.bounds.height,
-      });
-    }
-    if (!pages.length) {
+    const built = await runBusy(async () => {
+      const element = await loadImageElement(image.dataUrl);
+      const pages = [];
+      for (const loop of loops) {
+        const painted = paintImageTile(image, element, loop);
+        if (!painted) continue;
+        const jpeg = await canvasToJpeg(painted.canvas);
+        pages.push({
+          jpeg,
+          widthPx: painted.widthPx,
+          heightPx: painted.heightPx,
+          widthMm: painted.bounds.width,
+          heightMm: painted.bounds.height,
+        });
+      }
+      if (!pages.length) return { pages: 0, blob: null };
+      return { pages: pages.length, blob: buildJpegPdf(pages) };
+    }, { label });
+    if (!built.pages || !built.blob) {
       status.textContent = "That sketch has no closed loops.";
       return;
     }
-    const saved = await savePdfBlob(buildJpegPdf(pages), tilePdfName(image));
+    const saved = await savePdfBlob(built.blob, tilePdfName(image));
     if (!saved) {
       if (status.textContent.startsWith("Making")) status.textContent = "";
       return;
     }
     hidePdfPrompt();
-    status.textContent = pages.length === 1 ? "Exported 1 page." : `Exported ${pages.length} pages.`;
+    status.textContent = built.pages === 1 ? "Exported 1 page." : `Exported ${built.pages} pages.`;
   } catch (error) {
     console.error(error);
     status.textContent = "Could not export the PDF.";
@@ -33981,8 +34120,10 @@ window.talkingHead = {
     },
     async open({ owner, repo, path, branch }) {
       try {
-        const ref = branch || (await getGithubRepo(owner, repo)).branch;
-        return await openGithubFile({ owner, repo, path, branch: ref });
+        return await runBusy(async () => {
+          const ref = branch || (await getGithubRepo(owner, repo)).branch;
+          return await openGithubFile({ owner, repo, path, branch: ref });
+        }, { label: "Loading from GitHub…" });
       } catch (error) {
         return { ok: false, error: githubFailure(error) };
       }
@@ -33995,10 +34136,10 @@ window.talkingHead = {
     },
   },
   undo() {
-    undoHistory();
+    return undoHistory();
   },
   redo() {
-    redoHistory();
+    return redoHistory();
   },
   topology() {
     return topologySummary();
@@ -34158,11 +34299,11 @@ function hideBooleanPrompt() {
   if (booleanButton) booleanButton.setAttribute("aria-pressed", "false");
 }
 
-function cancelBoolean() {
+async function cancelBoolean() {
   if (!booleanSession && (!booleanPrompt || booleanPrompt.hidden)) return;
   hideBooleanPrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
   rebuildTree();
   paintObjectSelection();
 }
@@ -34194,16 +34335,12 @@ function selectedPartSourceIds() {
   return selectedPartIds();
 }
 
-function beginBoolean() {
+async function beginBoolean() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "boolean" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   if (!meshes.length) {
     status.textContent = "Create a solid before using Boolean.";
@@ -34227,15 +34364,11 @@ function beginBoolean() {
   syncBooleanPrompt();
 }
 
-function beginBooleanEdit(feature) {
+async function beginBooleanEdit(feature) {
   if (!isBooleanFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "boolean" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   booleanSession = {
@@ -34252,45 +34385,47 @@ function beginBooleanEdit(feature) {
   if (booleanKeepToolsInput) booleanKeepToolsInput.checked = feature.keepTools !== false;
   if (booleanPrompt) booleanPrompt.hidden = false;
   if (booleanButton) booleanButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncBooleanPrompt();
 }
 
-function commitBoolean() {
-  if (!booleanSession) return;
-  const draft = currentBooleanDraft();
-  const preview = previewBooleanFeature(draft);
-  if (preview.error) {
-    setBooleanNote(preview.error);
-    return;
-  }
-  historyNote();
-  let feature = booleanSession.featureId ? featureById(booleanSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextBooleanName(),
-      type: "boolean",
-      extras: {},
-      error: "",
-      hidden: false,
-      partIds: [],
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.operation = draft.operation;
-  feature.toolIds = draft.toolIds.slice();
-  feature.targetIds = draft.targetIds.slice();
-  feature.toolModes = packedSourceModes(feature.toolIds, draft.toolModes);
-  feature.targetModes = packedSourceModes(feature.targetIds, draft.targetModes);
-  feature.keepTools = draft.keepTools;
-  hideBooleanPrompt();
-  clearEditorRollback();
-  rebuildFeatures();
-  rebuildTree();
-  selectFeature(feature);
+async function commitBoolean() {
+  if (!booleanSession || isBusy()) return;
+  await runBusy(async () => {
+    const draft = currentBooleanDraft();
+    const preview = previewBooleanFeature(draft);
+    if (preview.error) {
+      setBooleanNote(preview.error);
+      return;
+    }
+    historyNote();
+    let feature = booleanSession.featureId ? featureById(booleanSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextBooleanName(),
+        type: "boolean",
+        extras: {},
+        error: "",
+        hidden: false,
+        partIds: [],
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.operation = draft.operation;
+    feature.toolIds = draft.toolIds.slice();
+    feature.targetIds = draft.targetIds.slice();
+    feature.toolModes = packedSourceModes(feature.toolIds, draft.toolModes);
+    feature.targetModes = packedSourceModes(feature.targetIds, draft.targetModes);
+    feature.keepTools = draft.keepTools;
+    hideBooleanPrompt();
+    clearEditorRollback();
+    await rebuildFeatures();
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function pickBooleanSession(event) {
@@ -34453,25 +34588,21 @@ function hideMirrorPrompt() {
   if (mirrorButton) mirrorButton.setAttribute("aria-pressed", "false");
 }
 
-function cancelMirror() {
+async function cancelMirror() {
   if (!mirrorSession && (!mirrorPrompt || mirrorPrompt.hidden)) return;
   hideMirrorPrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
   rebuildTree();
   paintObjectSelection();
 }
 
-function beginMirror() {
+async function beginMirror() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "mirror" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   if (!meshes.length) {
     status.textContent = "Create a solid before using Mirror.";
@@ -34494,15 +34625,11 @@ function beginMirror() {
   syncMirrorPrompt();
 }
 
-function beginMirrorEdit(feature) {
+async function beginMirrorEdit(feature) {
   if (!isMirrorFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelLinearPattern();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "mirror" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   mirrorSession = {
@@ -34517,43 +34644,45 @@ function beginMirrorEdit(feature) {
   if (mirrorUniteInput) mirrorUniteInput.checked = !!feature.unite;
   if (mirrorPrompt) mirrorPrompt.hidden = false;
   if (mirrorButton) mirrorButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncMirrorPrompt();
 }
 
-function commitMirror() {
-  if (!mirrorSession) return;
-  const draft = currentMirrorDraft();
-  const preview = previewMirrorFeature(draft);
-  if (preview.error) {
-    setMirrorNote(preview.error);
-    return;
-  }
-  historyNote();
-  let feature = mirrorSession.featureId ? featureById(mirrorSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextMirrorName(),
-      type: "mirror",
-      extras: {},
-      error: "",
-      hidden: false,
-      partIds: [],
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.sourceIds = draft.sourceIds.slice();
-  feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
-  feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
-  feature.unite = draft.unite;
-  hideMirrorPrompt();
-  clearEditorRollback();
-  rebuildFeatures();
-  rebuildTree();
-  selectFeature(feature);
+async function commitMirror() {
+  if (!mirrorSession || isBusy()) return;
+  await runBusy(async () => {
+    const draft = currentMirrorDraft();
+    const preview = previewMirrorFeature(draft);
+    if (preview.error) {
+      setMirrorNote(preview.error);
+      return;
+    }
+    historyNote();
+    let feature = mirrorSession.featureId ? featureById(mirrorSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextMirrorName(),
+        type: "mirror",
+        extras: {},
+        error: "",
+        hidden: false,
+        partIds: [],
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.sourceIds = draft.sourceIds.slice();
+    feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
+    feature.planeRef = draft.planeRef ? structuredClone(draft.planeRef) : null;
+    feature.unite = draft.unite;
+    hideMirrorPrompt();
+    clearEditorRollback();
+    await rebuildFeatures();
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function setMirrorPlane(ref) {
@@ -35118,11 +35247,11 @@ function hideLinearPatternPrompt() {
   if (linearPatternButton) linearPatternButton.setAttribute("aria-pressed", "false");
 }
 
-function cancelLinearPattern() {
+async function cancelLinearPattern() {
   if (!linearPatternSession && (!linearPatternPrompt || linearPatternPrompt.hidden)) return;
   hideLinearPatternPrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
   rebuildTree();
   paintObjectSelection();
 }
@@ -35164,16 +35293,12 @@ function seedLinearPatternDirection() {
   }
 }
 
-function beginLinearPattern() {
+async function beginLinearPattern() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "linearPattern" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   if (!meshes.length) {
     status.textContent = "Create a solid before using Linear pattern.";
@@ -35198,15 +35323,11 @@ function beginLinearPattern() {
   syncLinearPatternPrompt();
 }
 
-function beginLinearPatternEdit(feature) {
+async function beginLinearPatternEdit(feature) {
   if (!isLinearPatternFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelTransform();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "linearPattern" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   linearPatternSession = {
@@ -35222,77 +35343,79 @@ function beginLinearPatternEdit(feature) {
   fillLinearPatternPrompt(feature);
   if (linearPatternPrompt) linearPatternPrompt.hidden = false;
   if (linearPatternButton) linearPatternButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   rebuildTree();
   selectFeature(feature);
   syncLinearPatternPrompt();
 }
 
 async function commitLinearPattern() {
-  if (!linearPatternSession) return;
+  if (!linearPatternSession || isBusy()) return;
   const settled = await settleLinearPatternMeasures();
   if (!linearPatternSession) return;
   if (!settled.ok) {
     setLinearPatternNote(settled.error || "Could not pattern those parts.");
     return;
   }
-  const draft = currentLinearPatternDraft();
-  if (!draft || draft.measureError) {
-    setLinearPatternNote((draft && draft.measureError) || "Could not pattern those parts.");
-    return;
-  }
-  const inputs = linearPatternFeatureInputs(draft);
-  if (inputs.error) {
-    setLinearPatternNote(inputs.error);
-    return;
-  }
-  const evaluated = evaluateLinearPatternFeature(draft, inputs);
-  if (evaluated.error) {
-    setLinearPatternNote(evaluated.error);
-    return;
-  }
-  for (const item of evaluated.results) {
-    if (item.shape) deleteShape(item.shape);
-  }
-  historyNote();
-  let feature = linearPatternSession.featureId ? featureById(linearPatternSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextLinearPatternName(),
-      type: "linearPattern",
-      extras: {},
-      error: "",
-      hidden: false,
-      partIds: [],
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.sourceIds = draft.sourceIds.slice();
-  feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
-  feature.direction = draft.direction ? structuredClone(draft.direction) : null;
-  feature.distance = draft.distance;
-  feature.distanceVariable = draft.distanceVariable || "";
-  feature.distanceExpression = draft.distanceExpression || "";
-  feature.count = draft.count;
-  feature.countVariable = draft.countVariable || "";
-  feature.countExpression = draft.countExpression || "";
-  feature.reverse = draft.reverse;
-  feature.second = draft.second;
-  feature.direction2 = draft.second && draft.direction2 ? structuredClone(draft.direction2) : null;
-  feature.distance2 = draft.distance2;
-  feature.distance2Variable = draft.distance2Variable || "";
-  feature.distance2Expression = draft.distance2Expression || "";
-  feature.count2 = draft.count2;
-  feature.count2Variable = draft.count2Variable || "";
-  feature.count2Expression = draft.count2Expression || "";
-  feature.reverse2 = draft.reverse2;
-  hideLinearPatternPrompt();
-  clearEditorRollback();
-  rebuildFeatures();
-  rebuildTree();
-  selectFeature(feature);
+  await runBusy(async () => {
+    const draft = currentLinearPatternDraft();
+    if (!draft || draft.measureError) {
+      setLinearPatternNote((draft && draft.measureError) || "Could not pattern those parts.");
+      return;
+    }
+    const inputs = linearPatternFeatureInputs(draft);
+    if (inputs.error) {
+      setLinearPatternNote(inputs.error);
+      return;
+    }
+    const evaluated = evaluateLinearPatternFeature(draft, inputs);
+    if (evaluated.error) {
+      setLinearPatternNote(evaluated.error);
+      return;
+    }
+    for (const item of evaluated.results) {
+      if (item.shape) deleteShape(item.shape);
+    }
+    historyNote();
+    let feature = linearPatternSession.featureId ? featureById(linearPatternSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextLinearPatternName(),
+        type: "linearPattern",
+        extras: {},
+        error: "",
+        hidden: false,
+        partIds: [],
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.sourceIds = draft.sourceIds.slice();
+    feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
+    feature.direction = draft.direction ? structuredClone(draft.direction) : null;
+    feature.distance = draft.distance;
+    feature.distanceVariable = draft.distanceVariable || "";
+    feature.distanceExpression = draft.distanceExpression || "";
+    feature.count = draft.count;
+    feature.countVariable = draft.countVariable || "";
+    feature.countExpression = draft.countExpression || "";
+    feature.reverse = draft.reverse;
+    feature.second = draft.second;
+    feature.direction2 = draft.second && draft.direction2 ? structuredClone(draft.direction2) : null;
+    feature.distance2 = draft.distance2;
+    feature.distance2Variable = draft.distance2Variable || "";
+    feature.distance2Expression = draft.distance2Expression || "";
+    feature.count2 = draft.count2;
+    feature.count2Variable = draft.count2Variable || "";
+    feature.count2Expression = draft.count2Expression || "";
+    feature.reverse2 = draft.reverse2;
+    hideLinearPatternPrompt();
+    clearEditorRollback();
+    await rebuildFeatures();
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function pickLinearPatternPlane(event) {
@@ -36772,11 +36895,11 @@ function hideMateConnectorPrompt() {
   rebuildMateConnectors();
 }
 
-function cancelMateConnector() {
+async function cancelMateConnector() {
   if (!mateConnectorSession && (!mateConnectorPrompt || mateConnectorPrompt.hidden)) return;
   hideMateConnectorPrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
 }
 
 function fillMateConnectorPrompt(feature) {
@@ -36804,16 +36927,12 @@ function seedMateConnectorOrigin() {
   }
 }
 
-function beginMateConnector() {
+async function beginMateConnector() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
+  const closing = cancelFeaturePrompts({ except: "mateConnector" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   mateConnectorSession = {
     featureId: "",
@@ -36834,15 +36953,11 @@ function beginMateConnector() {
   syncMateConnectorPrompt();
 }
 
-function beginMateConnectorEdit(feature) {
+async function beginMateConnectorEdit(feature) {
   if (!isMateConnectorFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelTransform();
+  const closing = cancelFeaturePrompts({ except: "mateConnector" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   mateConnectorSession = {
@@ -36859,44 +36974,46 @@ function beginMateConnectorEdit(feature) {
   fillMateConnectorPrompt(feature);
   if (mateConnectorPrompt) mateConnectorPrompt.hidden = false;
   if (mateConnectorButton) mateConnectorButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncMateConnectorPrompt();
 }
 
-function commitMateConnector() {
-  if (!mateConnectorSession) return;
-  const draft = currentMateConnectorDraft();
-  const resolved = resolveMateConnectorFeature(draft);
-  if (!resolved) {
-    setMateConnectorNote(draft.error || "Could not make that mate connector.");
-    return;
-  }
-  historyNote();
-  let feature = mateConnectorSession.featureId ? featureById(mateConnectorSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextMateConnectorName(),
-      type: "mateConnector",
-      extras: {},
-      error: "",
-      hidden: false,
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.originRef = draft.originRef ? structuredClone(draft.originRef) : null;
-  feature.realign = !!draft.realign;
-  feature.zRef = draft.zRef ? structuredClone(draft.zRef) : null;
-  feature.xRef = draft.xRef ? structuredClone(draft.xRef) : null;
-  feature.flipZ = !!draft.flipZ;
-  feature.rotate = draft.rotate || 0;
-  hideMateConnectorPrompt();
-  clearEditorRollback();
-  rebuildFeatures({ fromId: feature.id });
-  rebuildTree();
-  selectFeature(feature);
+async function commitMateConnector() {
+  if (!mateConnectorSession || isBusy()) return;
+  await runBusy(async () => {
+    const draft = currentMateConnectorDraft();
+    const resolved = resolveMateConnectorFeature(draft);
+    if (!resolved) {
+      setMateConnectorNote(draft.error || "Could not make that mate connector.");
+      return;
+    }
+    historyNote();
+    let feature = mateConnectorSession.featureId ? featureById(mateConnectorSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextMateConnectorName(),
+        type: "mateConnector",
+        extras: {},
+        error: "",
+        hidden: false,
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.originRef = draft.originRef ? structuredClone(draft.originRef) : null;
+    feature.realign = !!draft.realign;
+    feature.zRef = draft.zRef ? structuredClone(draft.zRef) : null;
+    feature.xRef = draft.xRef ? structuredClone(draft.xRef) : null;
+    feature.flipZ = !!draft.flipZ;
+    feature.rotate = draft.rotate || 0;
+    hideMateConnectorPrompt();
+    clearEditorRollback();
+    await rebuildFeatures({ fromId: feature.id });
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function mateRefFromEdge(edge) {
@@ -37379,11 +37496,11 @@ function hideTransformPrompt() {
   paintMateConnectors();
 }
 
-function cancelTransform() {
+async function cancelTransform() {
   if (!transformSession && (!transformPrompt || transformPrompt.hidden)) return;
   hideTransformPrompt();
   clearEditorRollback();
-  if (features.length) rebuildFeatures();
+  if (features.length) await rebuildFeatures({ label: "Restoring model…" });
   rebuildTree();
   paintObjectSelection();
 }
@@ -37400,16 +37517,12 @@ function seedTransformFromSelection() {
   }
 }
 
-function beginTransform() {
+async function beginTransform() {
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "transform" });
+  if (closing) await closing;
   closeMenu();
-  if (sketchEditActive()) exitDesignSketchEdit();
+  if (sketchEditActive()) await exitDesignSketchEdit();
   if (mode !== "3d") setMode("3d");
   if (!meshes.length) {
     status.textContent = "Create a solid before using Transform.";
@@ -37436,15 +37549,11 @@ function beginTransform() {
   syncTransformPrompt();
 }
 
-function beginTransformEdit(feature) {
+async function beginTransformEdit(feature) {
   if (!isTransformFeature(feature)) return;
   cancelSketchArm();
-  cancelExtrude();
-  cancelPlane();
-  cancelBoolean();
-  cancelMirror();
-  cancelLinearPattern();
-  cancelMateConnector();
+  const closing = cancelFeaturePrompts({ except: "transform" });
+  if (closing) await closing;
   closeMenu();
   if (mode !== "3d") setMode("3d");
   transformSession = {
@@ -37462,47 +37571,49 @@ function beginTransformEdit(feature) {
   fillTransformPrompt(feature);
   if (transformPrompt) transformPrompt.hidden = false;
   if (transformButton) transformButton.setAttribute("aria-pressed", "true");
-  beginFeatureEditorRollback(feature);
+  await beginFeatureEditorRollback(feature);
   selectFeature(feature);
   syncTransformPrompt();
 }
 
-function commitTransform() {
-  if (!transformSession) return;
-  const draft = currentTransformDraft();
-  const preview = previewTransformFeature(draft);
-  if (preview.error) {
-    setTransformNote(preview.error);
-    return;
-  }
-  historyNote();
-  let feature = transformSession.featureId ? featureById(transformSession.featureId) : null;
-  if (!feature) {
-    feature = {
-      id: newId(),
-      name: nextTransformName(),
-      type: "transform",
-      extras: {},
-      error: "",
-      hidden: false,
-      partIds: [],
-    };
-    features.push(feature);
-    rememberDesignItem("feature", feature.id);
-  }
-  feature.method = draft.method;
-  feature.sourceIds = draft.sourceIds.slice();
-  feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
-  feature.fromRef = draft.fromRef ? structuredClone(draft.fromRef) : null;
-  feature.toRef = draft.toRef ? structuredClone(draft.toRef) : null;
-  feature.copy = !!draft.copy;
-  feature.flipZ = !!draft.flipZ;
-  feature.rotate = draft.rotate || 0;
-  hideTransformPrompt();
-  clearEditorRollback();
-  rebuildFeatures();
-  rebuildTree();
-  selectFeature(feature);
+async function commitTransform() {
+  if (!transformSession || isBusy()) return;
+  await runBusy(async () => {
+    const draft = currentTransformDraft();
+    const preview = previewTransformFeature(draft);
+    if (preview.error) {
+      setTransformNote(preview.error);
+      return;
+    }
+    historyNote();
+    let feature = transformSession.featureId ? featureById(transformSession.featureId) : null;
+    if (!feature) {
+      feature = {
+        id: newId(),
+        name: nextTransformName(),
+        type: "transform",
+        extras: {},
+        error: "",
+        hidden: false,
+        partIds: [],
+      };
+      features.push(feature);
+      rememberDesignItem("feature", feature.id);
+    }
+    feature.method = draft.method;
+    feature.sourceIds = draft.sourceIds.slice();
+    feature.sourceModes = packedSourceModes(feature.sourceIds, draft.sourceModes);
+    feature.fromRef = draft.fromRef ? structuredClone(draft.fromRef) : null;
+    feature.toRef = draft.toRef ? structuredClone(draft.toRef) : null;
+    feature.copy = !!draft.copy;
+    feature.flipZ = !!draft.flipZ;
+    feature.rotate = draft.rotate || 0;
+    hideTransformPrompt();
+    clearEditorRollback();
+    await rebuildFeatures();
+    rebuildTree();
+    selectFeature(feature);
+  }, { label: "Updating model…" });
 }
 
 function assignTransformConnector(feature) {
